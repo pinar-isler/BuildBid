@@ -8,7 +8,7 @@ const LANDOWNER_ROUTES = [
   '/comparison-matrix',
 ];
 
-export function middleware(request: NextRequest) {
+export function proxy(request: NextRequest) {
   const role = request.cookies.get('buildbid_role')?.value;
   const { pathname } = request.nextUrl;
 
