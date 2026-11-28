@@ -4,6 +4,7 @@ import (
 	"buildbid/backend/internal/handlers"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gin-gonic/gin"
 )
 
 func SetupRoutes(app *fiber.App) {
@@ -34,4 +35,17 @@ func SetupRoutes(app *fiber.App) {
 	api.Get("/quotations/:id", handlers.GetQuotationByID)
 	api.Post("/quotations/:id/reconcile", handlers.RunReconciliation)
 	api.Patch("/reconciliations/:id", handlers.VerifyReconciliation)
+}
+func corsMiddleware() gin.HandlerFunc { // or http.Handler / Fiber middleware depending on router
+	return func(c *gin.Context) {
+		c.Writer.Header().Set("Access-Control-Allow-Origin", "http://localhost:3000")
+		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		c.Writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+		if c.Request.Method == "OPTIONS" {
+			c.AbortWithStatus(204)
+			return
+		}
+		c.Next()
+	}
 }
