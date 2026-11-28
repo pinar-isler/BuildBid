@@ -1,38 +1,94 @@
-"use client";
+'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { FileText, Map, List, BarChart2 } from 'lucide-react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 
-export default function TopNav({ projectId = "PRJ-1704829104" }: { projectId?: string }) {
+interface TopNavProps {
+  projectId?: string;
+}
+
+export default function TopNav({ projectId = 'PRJ-1704829104' }: TopNavProps) {
   const pathname = usePathname();
+  const router = useRouter();
+  const [role, setRole] = useState<string | null>(null);
 
-  const tabs = [
-    { href: `/workspace/${projectId}`, label: 'Ingestion Workspace', icon: FileText, matchKey: 'workspace' },
-    { href: `/title-deed-analysis/${projectId}`, label: 'Title Deed (Tapu)', icon: Map, matchKey: 'title-deed-analysis' },
-    { href: `/reconcile/QT-PENDING`, label: 'Item Reconciliation', icon: List, matchKey: 'reconcile' },
-    { href: `/comparison-matrix/${projectId}`, label: 'Comparison Matrix', icon: BarChart2, matchKey: 'comparison-matrix' },
+  useEffect(() => {
+    const match = document.cookie
+      .split('; ')
+      .find((row) => row.startsWith('buildbid_role='));
+    if (match) setRole(match.split('=')[1]);
+  }, [pathname]);
+
+  // Hide navigation bar on the /login screen
+  if (pathname?.startsWith('/login')) {
+    return null;
+  }
+
+  const handleLogout = () => {
+    document.cookie = 'buildbid_role=; path=/; max-age=0';
+    document.cookie = 'buildbid_user=; path=/; max-age=0';
+    router.push('/login');
+    router.refresh();
+  };
+
+  const navLinks = [
+    { href: `/workspace/${projectId}`, label: '1. Workspace & Upload' },
+    { href: `/title-deed-analysis/${projectId}`, label: '2. Tapu Analysis' },
+    { href: `/reconcile/QUO-001`, label: '3. Fuzzy Reconcile' },
+    { href: `/comparison-matrix/${projectId}`, label: '4. Comparison Matrix' },
   ];
 
   return (
-    <nav className="bg-white border-b border-gray-200 px-6 flex space-x-8 shadow-sm">
-      {tabs.map((tab) => {
-        const isActive = pathname.includes(tab.matchKey);
-        return (
-          <Link
-            key={tab.href}
-            href={tab.href}
-            className={`flex items-center space-x-2 py-4 border-b-2 font-medium text-sm transition-colors ${
-              isActive
-                ? 'border-blue-600 text-blue-600'
-                : 'border-transparent text-gray-500 hover:text-gray-800 hover:border-gray-300'
-            }`}
-          >
-            <tab.icon size={16} />
-            <span>{tab.label}</span>
+    <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur px-6 py-3">
+      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-6">
+          <Link href="/" className="text-lg font-bold text-white tracking-tight">
+            Build<span className="text-amber-400">Bid</span>
           </Link>
-        );
-      })}
-    </nav>
+
+          {role === 'LANDOWNER' && (
+            <nav className="hidden md:flex items-center gap-2">
+              {navLinks.map((link) => {
+                const active = pathname === link.href;
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      active
+                        ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {link.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          )}
+        </div>
+
+        {role && (
+          <div className="flex items-center gap-3">
+            <span
+              className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
+                role === 'LANDOWNER'
+                  ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                  : 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
+              }`}
+            >
+              {role === 'LANDOWNER' ? 'Landowner View' : 'Contractor View'}
+            </span>
+            <button
+              onClick={handleLogout}
+              className="text-xs text-slate-400 hover:text-white underline"
+            >
+              Switch Role
+            </button>
+          </div>
+        )}
+      </div>
+    </header>
   );
 }
