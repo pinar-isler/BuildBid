@@ -1,10 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { getLocalProjects } from '../../lib/projectStore';
 
 interface InvitedTender {
   projectId: string;
-  inviteCode: string;
   projectTitle: string;
   location: string;
   status: 'PENDING_BID' | 'SUBMITTED';
@@ -12,47 +12,69 @@ interface InvitedTender {
 }
 
 export default function ContractorPortalPage() {
-  const [inviteCode, setInviteCode] = useState('');
+  const [projectIdInput, setProjectIdInput] = useState('');
   const [error, setError] = useState('');
   const [tenders, setTenders] = useState<InvitedTender[]>([
     {
       projectId: 'PRJ-1704829104',
-      inviteCode: 'BB-8492',
       projectTitle: 'Şile Residential Complex — Kentsel Dönüşüm',
       location: 'Şile, İstanbul',
       status: 'PENDING_BID',
     },
   ]);
 
-  const handleJoinTender = (e: React.FormEvent) => {
+  const handleJoinTender = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleaned = inviteCode.trim().toUpperCase();
-    if (!cleaned) return;
+    const cleanedId = projectIdInput.trim();
+    if (!cleanedId) return;
 
-    if (tenders.some((t) => t.inviteCode === cleaned)) {
-      setError('You have already joined this tender.');
+    if (tenders.some((t) => t.projectId === cleanedId)) {
+      setError('You have already joined this project.');
       return;
     }
 
-    // TODO: Connect to Go Fiber endpoint (e.g., POST /api/v1/projects/join)
+    // 1. Check Go Fiber backend first, fallback to shared local project store
+    let matchedTitle = '';
+    let matchedLocation = 'İstanbul';
+
+    try {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+      const res = await fetch(`${apiBase}/projects/${cleanedId}`);
+      if (res.ok) {
+        const proj = await res.json();
+        matchedTitle = proj.title;
+        matchedLocation = proj.location || 'İstanbul';
+      }
+    } catch {
+      // Check shared local store created by Landowner view
+    }
+
+    if (!matchedTitle) {
+      const localMatch = getLocalProjects().find((p) => p.id === cleanedId);
+      if (!localMatch) {
+        setError(`No tender found with Project ID "${cleanedId}". Verify the ID with the landowner.`);
+        return;
+      }
+      matchedTitle = localMatch.title;
+      matchedLocation = localMatch.location;
+    }
+
     setError('');
     setTenders((prev) => [
       ...prev,
       {
-        projectId: `PRJ-${Date.now()}`,
-        inviteCode: cleaned,
-        projectTitle: `Invited Tender (${cleaned})`,
-        location: 'İstanbul',
+        projectId: cleanedId,
+        projectTitle: matchedTitle,
+        location: matchedLocation,
         status: 'PENDING_BID',
       },
     ]);
-    setInviteCode('');
+    setProjectIdInput('');
   };
 
   const handleBidUpload = (projectId: string, file?: File) => {
     if (!file) return;
 
-    // TODO: Send FormData to Pınar's quotation upload endpoint
     setTenders((prev) =>
       prev.map((t) =>
         t.projectId === projectId
@@ -64,28 +86,27 @@ export default function ContractorPortalPage() {
 
   return (
     <div className="space-y-8 text-slate-100">
-      {/* Header & Invite Code Join Box */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-white">Contractor Bid Portal</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Join an invited tender using the landowner&apos;s code and upload your quotation PDF.
+            Enter the landowner&apos;s Project ID to link your account and submit your quotation.
           </p>
         </div>
 
         <form onSubmit={handleJoinTender} className="flex items-center gap-2">
           <input
             type="text"
-            value={inviteCode}
-            onChange={(e) => setInviteCode(e.target.value)}
-            placeholder="Enter code (e.g. BB-9102)"
-            className="px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white uppercase focus:outline-none focus:border-blue-500"
+            value={projectIdInput}
+            onChange={(e) => setProjectIdInput(e.target.value)}
+            placeholder="Project ID (e.g. PRJ-1704829104)"
+            className="px-3.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white font-mono focus:outline-none focus:border-blue-500"
           />
           <button
             type="submit"
             className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition"
           >
-            Join Tender
+            Link Project
           </button>
         </form>
       </div>
@@ -96,7 +117,6 @@ export default function ContractorPortalPage() {
         </div>
       )}
 
-      {/* Invited Tenders List */}
       <div className="grid gap-4">
         {tenders.map((tender) => (
           <div
@@ -105,8 +125,8 @@ export default function ContractorPortalPage() {
           >
             <div>
               <div className="flex items-center gap-2.5">
-                <span className="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-slate-300">
-                  {tender.inviteCode}
+                <span className="px-2.5 py-0.5 text-xs font-mono rounded bg-slate-800 text-blue-400 border border-slate-700">
+                  Project ID: {tender.projectId}
                 </span>
                 <span
                   className={`px-2.5 py-0.5 text-xs font-medium rounded-full ${
