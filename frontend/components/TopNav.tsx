@@ -9,7 +9,7 @@ export default function TopNav() {
   const params = useParams();
   const router = useRouter();
   const [role, setRole] = useState<string | null>(null);
-  const [activeProjectId, setActiveProjectId] = useState<string>('1');
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
 
   useEffect(() => {
     const match = document.cookie
@@ -17,14 +17,13 @@ export default function TopNav() {
       .find((row) => row.startsWith('buildbid_role='));
     if (match) setRole(match.split('=')[1]);
 
-    // Sync activeProjectId from URL param or last visited project
     if (params?.projectId) {
       const id = String(params.projectId);
       setActiveProjectId(id);
       localStorage.setItem('buildbid_active_project', id);
     } else {
       const saved = localStorage.getItem('buildbid_active_project');
-      if (saved) setActiveProjectId(saved);
+      setActiveProjectId(saved || null);
     }
   }, [pathname, params]);
 
@@ -35,15 +34,18 @@ export default function TopNav() {
   const handleLogout = () => {
     document.cookie = 'buildbid_role=; path=/; max-age=0';
     document.cookie = 'buildbid_user=; path=/; max-age=0';
+    localStorage.removeItem('buildbid_active_project');
     router.push('/login');
     router.refresh();
   };
 
-  const navLinks = [
-    { href: `/workspace/${activeProjectId}`, label: '1. Workspace & Upload' },
-    { href: `/title-deed-analysis/${activeProjectId}`, label: '2. Tapu Analysis' },
-    { href: `/comparison-matrix/${activeProjectId}`, label: '3. Comparison Matrix' },
-  ];
+  const navLinks = activeProjectId
+    ? [
+        { href: `/workspace/${activeProjectId}`, label: '1. Workspace & Upload' },
+        { href: `/title-deed-analysis/${activeProjectId}`, label: '2. Tapu Analysis' },
+        { href: `/comparison-matrix/${activeProjectId}`, label: '3. Comparison Matrix' },
+      ]
+    : [];
 
   return (
     <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur px-6 py-3 sticky top-0 z-40">
@@ -53,7 +55,7 @@ export default function TopNav() {
             Build<span className="text-amber-400">Bid</span>
           </Link>
 
-          {role === 'LANDOWNER' && (
+          {role === 'LANDOWNER' && navLinks.length > 0 && (
             <nav className="hidden md:flex items-center gap-2">
               {navLinks.map((link) => {
                 const active = pathname === link.href;

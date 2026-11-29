@@ -12,7 +12,16 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
   });
 
   if (!res.ok) {
-    throw new Error((await res.text()) || `HTTP ${res.status}`);
+    let message = `Request failed (${res.status})`;
+    try {
+      const errData = await res.json();
+      message = errData.error || errData.message || message;
+    } catch {
+      const text = await res.text();
+      if (text) message = text;
+    }
+    throw new Error(message);
   }
+
   return res.status === 204 ? ({} as T) : res.json();
 }
