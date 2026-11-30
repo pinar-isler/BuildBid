@@ -1,11 +1,35 @@
 package services
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"strings"
 
 	"buildbid/backend/internal/models"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+// PriceVariance, yapay zekâdan bağımsız deterministik fiyat sapma metriklerini tutar.
+type PriceVariance struct {
+	QuotedUnitPrice    float64 `json:"quoted_unit_price"`
+	EstimatedUnitPrice float64 `json:"estimated_unit_price"`
+	UnitVariance       float64 `json:"unit_variance"`
+	VariancePercent    float64 `json:"variance_percent"`
+}
+
+// ReconciliationResult, tek bir teklif kalemi için eşleştirme ve varyans çıktısını temsil eder.
+type ReconciliationResult struct {
+	Record   models.ReconciliationRecord `json:"record"`
+	Variance PriceVariance               `json:"variance"`
+}
+
+func round2(val float64) float64 {
+	return math.Round(val*100) / 100
+}
 
 // LevenshteinDistance iki metin arasındaki karakter düzenleme mesafesini hesaplar (Türkçe karakter uyumlu).
 func LevenshteinDistance(a, b string) int {
@@ -95,7 +119,7 @@ func CalculateHybridScore(qItem models.QuotationItem, boqItem models.MasterBOQIt
 	priceScore := CalculatePriceScore(qItem.QuotedUnitPrice, boqItem.EstimatedUnitPrice)
 
 	hybrid := (textScore * 0.60) + (unitScore * 0.25) + (priceScore * 0.15)
-	return math.Round(hybrid*100) / 100
+	return round2(hybrid)
 }
 
 // DetermineMatchStatus hibrit skora göre eşleşme durumunu belirler.
@@ -108,4 +132,116 @@ func DetermineMatchStatus(score float64) string {
 	default:
 		return "DiscardedOrUncataloged"
 	}
+}
+
+// CalculatePriceVariance birim fiyat farkını ve yüzdesel sapmayı deterministik olarak hesaplar.
+func CalculatePriceVariance(quoted, estimated float64) PriceVariance {
+	q := round2(quoted)
+	e := round2(estimated)
+	diff := round2(q - e)
+
+	var pct float64
+	if e > 0 {
+		pct = round2((diff / e) * 100.0)
+	}
+
+	return PriceVariance{
+		QuotedUnitPrice:    q,
+		EstimatedUnitPrice: e,
+		UnitVariance:       diff,
+		VariancePercent:    pct,
+	}
+}
+
+// FindBestBOQMatch verilen teklif kalemi için en yüksek hibrit skora sahip MasterBOQItem'ı bulur.
+func FindBestBOQMatch(qItem models.QuotationItem, boqItems []models.MasterBOQItem) (models.MasterBOQItem, float64, error) {
+	if len(boqItems) == 0 {
+		return models.MasterBOQItem{}, 0, errors.New("karşılaştırılacak Master BOQ kalemi bulunamadı")
+	}
+
+	bestItem := boqItems[0]
+	bestScore := CalculateHybridScore(qItem, bestItem)
+
+	for i := 1; i < len(boqItems); i++ {
+		score := CalculateHybridScore(qItem, boqItems[i])
+		if score > bestScore {
+			bestScore = score
+			bestItem = boqItems[i]
+		}
+	}
+
+	return bestItem, bestScore, nil
+}
+
+// ReconcileQuotationItems teklif kalemlerini Master BOQ ile eşleştirir ve ACID transaction içinde kaydeder.
+func ReconcileQuotationItems(
+	db *gorm.DB,
+	quotationItems []models.QuotationItem,
+	boqItems []models.MasterBOQItem,
+) ([]ReconciliationResult, error) {
+	if db == nil {
+		return nil, errors.New("veritabanı bağlantısı boş olamaz")
+	}
+	if len(quotationItems) == 0 {
+		return []ReconciliationResult{}, nil
+	}
+	if len(boqItems) == 0 {
+		return nil, errors.New("proje için Master BOQ kalemi tanımlı değil")
+	}
+
+	results := make([]ReconciliationResult, 0, len(quotationItems))
+
+	err := db.Transaction(func(tx *gorm.DB) error {
+		for _, qItem := range quotationItems {
+			bestBOQ, score, err := FindBestBOQMatch(qItem, boqItems)
+			if err != nil {
+				return err
+			}
+
+			status := DetermineMatchStatus(score)
+			verified := status == "AutoMatched"
+
+			recID := fmt.Sprintf("REC-%s", uuid.NewString()[:8])
+
+			record := models.ReconciliationRecord{
+				QuotationItemID:  qItem.ID,
+				MasterBOQItemID:  bestBOQ.ID,
+				ReconciliationID: recID,
+				ConfidenceScore:  score,
+				MatchStatus:      status,
+				IsHumanVerified:  verified,
+			}
+
+			if err := tx.Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "quotation_item_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{
+					"master_boq_item_id",
+					"confidence_score",
+					"match_status",
+					"is_human_verified",
+					"updated_at",
+				}),
+			}).Create(&record).Error; err != nil {
+				return fmt.Errorf("reconciliation kaydı yazılamadı (quotation_item_id=%d): %w", qItem.ID, err)
+			}
+
+			if err := tx.Where("quotation_item_id = ?", qItem.ID).First(&record).Error; err != nil {
+				return err
+			}
+
+			variance := CalculatePriceVariance(qItem.QuotedUnitPrice, bestBOQ.EstimatedUnitPrice)
+
+			results = append(results, ReconciliationResult{
+				Record:   record,
+				Variance: variance,
+			})
+		}
+		return nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	return results, nil
 }
