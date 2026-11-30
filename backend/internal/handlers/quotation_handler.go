@@ -31,7 +31,7 @@ type CreateQuotationRequest struct {
 	Items              []CreateQuotationItemInput `json:"items"`
 }
 
-// CreateQuotation bir projeye tedarikçi teklifi ve satır kalemlerini ekler (SHA-256 cache destekli).
+
 func CreateQuotation(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
@@ -61,10 +61,9 @@ func CreateQuotation(c *fiber.Ctx) error {
 		})
 	}
 
-	// SHA-256 Cache Kontrolü
 	var existing models.VendorQuotation
 	err = config.DB.Preload("QuotationItems").
-		Where("document_hash_sha256 = ?", req.DocumentHashSHA256).
+		Where("document_hash_sha256 = ? AND procurement_project_id = ?", req.DocumentHashSHA256, uint(projectID)).
 		First(&existing).Error
 	if err == nil {
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{

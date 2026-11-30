@@ -13,7 +13,7 @@ type QuotationItem struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 
-	VendorQuotationID uint    `gorm:"not null;index:idx_quote_item" json:"vendor_quotation_id"`
+	VendorQuotationID uint    `gorm:"not null;index" json:"vendor_quotation_id"`
 	QuoteItemID       string  `gorm:"type:varchar(100);not null;uniqueIndex:idx_quote_item" json:"quote_item_id"`
 	RawDescription    string  `gorm:"type:text;not null" json:"raw_description"`
 	Quantity          float64 `gorm:"type:decimal(15,2);not null" json:"quantity"`

@@ -1,6 +1,8 @@
 package routes
 
 import (
+	"os"
+
 	"buildbid/backend/internal/handlers"
 
 	"github.com/gofiber/fiber/v2"
@@ -8,8 +10,13 @@ import (
 )
 
 func SetupRoutes(app *fiber.App) {
+	corsOrigin := os.Getenv("CORS_ORIGIN")
+	if corsOrigin == "" {
+		corsOrigin = "http://localhost:3000"
+	}
+
 	app.Use(cors.New(cors.Config{
-		AllowOrigins: "http://localhost:3000",
+		AllowOrigins: corsOrigin,
 		AllowHeaders: "Origin, Content-Type, Accept, Authorization",
 		AllowMethods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 	}))
@@ -31,14 +38,18 @@ func SetupRoutes(app *fiber.App) {
 	projects := api.Group("/projects")
 	projects.Post("/", handlers.CreateProject)
 	projects.Get("/", handlers.GetProjects)
+	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Get("/:id", handlers.GetProjectByID)
 	projects.Post("/:projectId/boq-items", handlers.CreateBOQItem)
 	projects.Get("/:projectId/boq-items", handlers.GetBOQItemsByProject)
 	projects.Post("/:projectId/quotations", handlers.CreateQuotation)
 	projects.Get("/:projectId/quotations", handlers.GetQuotationsByProject)
 	projects.Get("/:projectId/comparison-matrix", handlers.GetComparisonMatrix)
+	projects.Get("/:projectId/title-deed", handlers.GetTitleDeedByProject)
+	projects.Post("/:projectId/title-deed", handlers.UpsertTitleDeedByProject)
 
 	api.Get("/quotations/:id", handlers.GetQuotationByID)
+	api.Get("/quotations/:id/reconciliations", handlers.GetReconciliationsByQuotation)
 	api.Post("/quotations/:id/reconcile", handlers.RunReconciliation)
 	api.Patch("/reconciliations/:id", handlers.VerifyReconciliation)
 }

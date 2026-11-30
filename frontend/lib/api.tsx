@@ -12,13 +12,13 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
   });
 
   if (!res.ok) {
+    const raw = await res.text();
     let message = `Request failed (${res.status})`;
     try {
-      const errData = await res.json();
+      const errData = JSON.parse(raw);
       message = errData.error || errData.message || message;
     } catch {
-      const text = await res.text();
-      if (text) message = text;
+      if (raw) message = raw;
     }
     throw new Error(message);
   }

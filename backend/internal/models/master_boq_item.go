@@ -6,7 +6,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// MasterBOQItem, temel metraj cetvelindeki (baseline BOQ) referans kalemleri temsil eder.
 type MasterBOQItem struct {
 	ID        uint           `gorm:"primarykey" json:"id"`
 	CreatedAt time.Time      `json:"created_at"`
@@ -20,6 +19,5 @@ type MasterBOQItem struct {
 	EstimatedQuantity    float64 `gorm:"type:decimal(15,2);not null" json:"estimated_quantity"`
 	EstimatedUnitPrice   float64 `gorm:"type:decimal(15,2);not null" json:"estimated_unit_price"`
 
-	// İlişki (Belongs To)
 	ProcurementProject ProcurementProject `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
