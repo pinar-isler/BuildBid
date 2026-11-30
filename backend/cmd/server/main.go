@@ -7,6 +7,7 @@ import (
 	"buildbid/backend/internal/routes"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/joho/godotenv"
 )
 
@@ -23,6 +24,12 @@ func main() {
 	app := fiber.New(fiber.Config{
 		BodyLimit: 25 * 1024 * 1024,
 	})
+
+	app.Use(cors.New(cors.Config{
+		AllowOrigins: "http://localhost:3000, http://localhost:5173",
+		AllowHeaders: "Origin, Content-Type, Accept, Authorization",
+		AllowMethods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+	}))
 
 	// 3. API Rotalarını entegre et (Ball-and-socket arayüzleri)
 	routes.SetupRoutes(app)
