@@ -18,7 +18,35 @@ type VerifyReconciliationRequest struct {
 	MasterBOQItemID *uint  `json:"master_boq_item_id"`
 }
 
-// RunReconciliation bir teklif için algoritmik eşleştirmeyi çalıştırır ve ReconciliationRecord kayıtlarını oluşturur.
+// GetReconciliationsByQuotation bir teklife ait satırları ve eşleştirme kayıtlarını döndürür.
+func GetReconciliationsByQuotation(c *fiber.Ctx) error {
+	idParam := c.Params("id")
+	quotationID, err := strconv.ParseUint(idParam, 10, 64)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Geçersiz teklif ID",
+		})
+	}
+
+	var quotation models.VendorQuotation
+	if err := config.DB.
+		Preload("QuotationItems.ReconciliationRecord").
+		First(&quotation, uint(quotationID)).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Teklif bulunamadı",
+		})
+	}
+
+	var boqItems []models.MasterBOQItem
+	config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Find(&boqItems)
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"quotation":        quotation,
+		"master_boq_items": boqItems,
+	})
+}
+
+// RunReconciliation bir teklif için algoritmik eşleştirmeyi çalıştırır (insan onaylı kayıtları korur).
 func RunReconciliation(c *fiber.Ctx) error {
 	idParam := c.Params("id")
 	quotationID, err := strconv.ParseUint(idParam, 10, 64)
@@ -29,7 +57,7 @@ func RunReconciliation(c *fiber.Ctx) error {
 	}
 
 	var quotation models.VendorQuotation
-	if err := config.DB.Preload("QuotationItems").First(&quotation, uint(quotationID)).Error; err != nil {
+	if err := config.DB.Preload("QuotationItems.ReconciliationRecord").First(&quotation, uint(quotationID)).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
 			"error": "Teklif bulunamadı",
 		})
@@ -57,6 +85,12 @@ func RunReconciliation(c *fiber.Ctx) error {
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		for _, qItem := range quotation.QuotationItems {
+			// Mühendis tarafından doğrulanmış kayıtları ezme
+			if qItem.ReconciliationRecord != nil && qItem.ReconciliationRecord.IsHumanVerified {
+				records = append(records, *qItem.ReconciliationRecord)
+				continue
+			}
+
 			bestBOQ := boqItems[0]
 			bestScore := -1.0
 
@@ -77,10 +111,9 @@ func RunReconciliation(c *fiber.Ctx) error {
 				IsHumanVerified:  false,
 			}
 
-			// Aynı QuotationItemID için daha önce kayıt varsa güncelle (Upsert)
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "quotation_item_id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "confidence_score", "match_status", "is_human_verified"}),
+				DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified"}),
 			}).Create(&rec).Error; err != nil {
 				return err
 			}

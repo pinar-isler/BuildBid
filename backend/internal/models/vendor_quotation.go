@@ -8,16 +8,20 @@ import (
 
 // VendorQuotation, tedarikçiden gelen PDF/Excel teklif meta verilerini tutar.
 type VendorQuotation struct {
-	gorm.Model
-	ProcurementProjectID uint      `gorm:"not null;index"`
-	QuotationID          string    `gorm:"type:varchar(100);uniqueIndex;not null"`
-	VendorName           string    `gorm:"type:varchar(255);not null"`
-	DocumentHashSHA256   string    `gorm:"type:varchar(64);uniqueIndex;not null"`
-	SubmissionDate       time.Time `gorm:"type:timestamptz"`
-	TotalQuotedAmount    float64   `gorm:"type:decimal(15,2)"`
-	ExtractionStatus     string    `gorm:"type:varchar(50);default:'Pending'"`
+	ID        uint           `gorm:"primarykey" json:"id"`
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+
+	ProcurementProjectID uint      `gorm:"not null;uniqueIndex:idx_project_doc_hash" json:"procurement_project_id"`
+	QuotationID          string    `gorm:"type:varchar(100);uniqueIndex;not null" json:"quotation_id"`
+	VendorName           string    `gorm:"type:varchar(255);not null" json:"vendor_name"`
+	DocumentHashSHA256   string    `gorm:"type:varchar(64);uniqueIndex:idx_project_doc_hash;not null" json:"document_hash_sha256"`
+	SubmissionDate       time.Time `gorm:"type:timestamptz" json:"submission_date"`
+	TotalQuotedAmount    float64   `gorm:"type:decimal(15,2)" json:"total_quoted_amount"`
+	ExtractionStatus     string    `gorm:"type:varchar(50);default:'Pending'" json:"extraction_status"`
 
 	// İlişkiler
 	ProcurementProject ProcurementProject `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
-	QuotationItems     []QuotationItem    `gorm:"foreignKey:VendorQuotationID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE"`
+	QuotationItems     []QuotationItem    `gorm:"foreignKey:VendorQuotationID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"quotation_items,omitempty"`
 }

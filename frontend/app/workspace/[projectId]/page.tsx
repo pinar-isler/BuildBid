@@ -1,246 +1,466 @@
-"use client";
+'use client';
 
-import React, { useEffect, useRef, useState } from "react";
-import { useParams } from "next/navigation";
-import { UploadCloud, FileText, CheckCircle2, Clock } from "lucide-react";
-import { apiRequest } from "@/lib/api";
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import { useCallback, useEffect, useState } from 'react';
+import { apiRequest } from '@/lib/api';
 
-interface DocumentRow {
-  id: string;
-  name: string;
-  type: "BOQ" | "QUOTATION" | "TAPU";
-  status: string;
-  hash?: string;
-  amount?: string;
+interface MasterBOQItem {
+  id: number;
+  item_code: string;
+  description: string;
+  unit_of_measure: string;
+  estimated_quantity: number;
+  estimated_unit_price: number;
 }
 
-export default function WorkspacePage() {
-  const params = useParams<{ projectId: string }>();
-  const projectId = params?.projectId || "PRJ-DRAFT";
+interface VendorQuotation {
+  id: number;
+  quotation_id: string;
+  vendor_name: string;
+  total_quoted_amount: number;
+  extraction_status: string;
+  quotation_items?: { id: number }[];
+}
 
-  const [documents, setDocuments] = useState<DocumentRow[]>([]);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+interface ProjectDetail {
+  id: number;
+  project_id: string;
+  title: string;
+  client_name: string;
+  location: string;
+  currency: string;
+  status: string;
+  master_boq_items?: MasterBOQItem[];
+  vendor_quotations?: VendorQuotation[];
+}
 
-  const referenceInputRef = useRef<HTMLInputElement | null>(null);
-  const quoteInputRef = useRef<HTMLInputElement | null>(null);
+async function computeSha256(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
 
-  useEffect(() => {
-    let active = true;
+export default function ProjectWorkspacePage() {
+  const params = useParams();
+  const router = useRouter();
+  const projectId = String(params?.projectId || '');
 
-    async function loadWorkspace() {
-      try {
-        setErrorMessage(null);
-        // Adjust path if your backend uses /api/projects/:projectId instead of /api/v1/...
-        const data = await apiRequest<{ documents?: DocumentRow[] }>(
-          `/api/v1/projects/${projectId}`
-        );
-        if (active && Array.isArray(data.documents)) {
-          setDocuments(data.documents);
-        }
-      } catch {
-        // Leave queue empty if project has no documents yet or endpoint is still being connected
-        if (active) setDocuments([]);
-      }
+  const [project, setProject] = useState<ProjectDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [reconcilingId, setReconcilingId] = useState<number | null>(null);
+
+  // Add BOQ Item form state
+  const [itemCode, setItemCode] = useState('');
+  const [description, setDescription] = useState('');
+  const [unit, setUnit] = useState('m3');
+  const [estQty, setEstQty] = useState('');
+  const [estPrice, setEstPrice] = useState('');
+  const [savingBoq, setSavingBoq] = useState(false);
+
+  // Add Manual Vendor Quotation form state
+  const [vendorName, setVendorName] = useState('');
+  const [quoteDesc, setQuoteDesc] = useState('');
+  const [quoteUnit, setQuoteUnit] = useState('m3');
+  const [quoteQty, setQuoteQty] = useState('');
+  const [quotePrice, setQuotePrice] = useState('');
+  const [savingQuote, setSavingQuote] = useState(false);
+
+  const loadProject = useCallback(async () => {
+    if (!projectId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiRequest<ProjectDetail>(`/api/v1/projects/${projectId}`);
+      setProject(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load workspace');
+    } finally {
+      setLoading(false);
     }
-
-    loadWorkspace();
-    return () => {
-      active = false;
-    };
   }, [projectId]);
 
-  async function handleFileUpload(file: File, category: "REFERENCE" | "QUOTATION") {
+  useEffect(() => {
+    loadProject();
+  }, [loadProject]);
+
+  const handleAddBoq = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingBoq(true);
+    setError(null);
     try {
-      setUploading(true);
-      setErrorMessage(null);
-      setStatusMessage(null);
-
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("category", category);
-
-      const endpoint =
-        category === "QUOTATION"
-          ? `/api/v1/projects/${projectId}/quotations`
-          : `/api/v1/projects/${projectId}/boq`;
-
-      const res = await apiRequest<{ data?: DocumentRow; message?: string }>(endpoint, {
-        method: "POST",
-        body: formData,
+      await apiRequest(`/api/v1/projects/${projectId}/boq-items`, {
+        method: 'POST',
+        body: JSON.stringify({
+          item_code: itemCode.trim(),
+          description: description.trim(),
+          unit_of_measure: unit.trim(),
+          estimated_quantity: Number(estQty),
+          estimated_unit_price: Number(estPrice) || 0,
+        }),
       });
-
-      setStatusMessage(res.message || `Uploaded ${file.name} successfully.`);
-
-      if (res.data) {
-        setDocuments((prev) => [res.data!, ...prev]);
-      } else {
-        setDocuments((prev) => [
-          {
-            id: `${Date.now()}`,
-            name: file.name,
-            type: category === "QUOTATION" ? "QUOTATION" : "BOQ",
-            status: "UPLOADED",
-          },
-          ...prev,
-        ]);
-      }
+      setItemCode('');
+      setDescription('');
+      setEstQty('');
+      setEstPrice('');
+      await loadProject();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "File upload failed.");
+      setError(err instanceof Error ? err.message : 'Failed to add BOQ item');
     } finally {
-      setUploading(false);
+      setSavingBoq(false);
     }
+  };
+
+  const handleAddQuotation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingQuote(true);
+    setError(null);
+    try {
+      const itemPayload = {
+        quote_item_id: `QI-${Date.now()}`,
+        raw_description: quoteDesc.trim(),
+        unit_of_measure: quoteUnit.trim(),
+        quantity: Number(quoteQty),
+        quoted_unit_price: Number(quotePrice),
+        is_tax_included: false,
+      };
+      const hash = await computeSha256(
+        JSON.stringify({ projectId, vendor: vendorName.trim(), itemPayload })
+      );
+
+      await apiRequest(`/api/v1/projects/${projectId}/quotations`, {
+        method: 'POST',
+        body: JSON.stringify({
+          quotation_id: `QT-${Date.now()}`,
+          vendor_name: vendorName.trim(),
+          document_hash_sha256: hash,
+          extraction_status: 'Parsed',
+          items: [itemPayload],
+        }),
+      });
+      setVendorName('');
+      setQuoteDesc('');
+      setQuoteQty('');
+      setQuotePrice('');
+      await loadProject();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add quotation');
+    } finally {
+      setSavingQuote(false);
+    }
+  };
+
+  const handleRunReconcile = async (quotationId: number) => {
+    setReconcilingId(quotationId);
+    setError(null);
+    try {
+      await apiRequest(`/api/v1/quotations/${quotationId}/reconcile`, {
+        method: 'POST',
+      });
+      router.push(`/reconcile/${quotationId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Reconciliation failed');
+      setReconcilingId(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <main className="max-w-7xl mx-auto px-6 py-12 text-slate-400 text-sm">
+        Loading project workspace...
+      </main>
+    );
   }
 
+  if (!project) {
+    return (
+      <main className="max-w-7xl mx-auto px-6 py-12 space-y-4">
+        <div className="rounded-xl border border-red-500/40 bg-red-950/50 p-4 text-sm text-red-200">
+          {error || 'Project not found'}
+        </div>
+        <Link href="/" className="text-sm text-amber-400 hover:underline">
+          ← Back to Tenders
+        </Link>
+      </main>
+    );
+  }
+
+  const boqItems = project.master_boq_items || [];
+  const quotations = project.vendor_quotations || [];
+  const baselineTotal = boqItems.reduce(
+    (sum, item) => sum + item.estimated_quantity * item.estimated_unit_price,
+    0
+  );
+
   return (
-    <div className="space-y-6">
-      {/* Hidden File Inputs */}
-      <input
-        ref={referenceInputRef}
-        type="file"
-        accept=".xlsx,.csv,.pdf,.png,.jpg,.jpeg"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) handleFileUpload(file, "REFERENCE");
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={quoteInputRef}
-        type="file"
-        accept=".pdf,.xlsx,.csv,.png,.jpg,.jpeg"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) handleFileUpload(file, "QUOTATION");
-          e.target.value = "";
-        }}
-      />
-
-      {statusMessage && (
-        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-lg text-sm">
-          {statusMessage}
-        </div>
-      )}
-      {errorMessage && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">
-          {errorMessage}
-        </div>
-      )}
-
-      {/* KPI Header Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="bg-white p-4 border border-gray-200 rounded-lg shadow-sm">
-          <p className="text-xs text-gray-500 uppercase font-semibold">Project Identifier</p>
-          <p className="text-lg font-bold text-slate-800 mt-1">{projectId}</p>
-        </div>
-        <div className="bg-white p-4 border border-gray-200 rounded-lg shadow-sm">
-          <p className="text-xs text-gray-500 uppercase font-semibold">Baseline Estimate</p>
-          <p className="text-lg font-bold text-slate-800 mt-1">₺ 0.00</p>
-        </div>
-        <div className="bg-white p-4 border border-gray-200 rounded-lg shadow-sm">
-          <p className="text-xs text-gray-500 uppercase font-semibold">Tender Status</p>
-          <p className="text-sm font-semibold mt-1 flex items-center text-blue-600">
-            <span className="w-2 h-2 rounded-full bg-blue-500 mr-2"></span>
-            {uploading ? "Uploading..." : "Active Workspace"}
-          </p>
-        </div>
-        <div className="bg-white p-4 border border-green-200 bg-green-50 rounded-lg shadow-sm">
-          <p className="text-xs text-green-700 uppercase font-semibold">SHA-256 Cache Engine</p>
-          <p className="text-sm font-bold mt-1 text-green-800">Ready</p>
-        </div>
-      </div>
-
-      {/* Upload Dropzones */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div
-          onClick={() => referenceInputRef.current?.click()}
-          className="border-2 border-dashed border-gray-300 rounded-lg p-8 flex flex-col items-center justify-center bg-white hover:border-blue-500 transition cursor-pointer group"
-        >
-          <FileText className="text-gray-400 group-hover:text-blue-500 mb-3 transition" size={36} />
-          <h3 className="font-semibold text-gray-700">Master BOQ or Title Deed Scan</h3>
-          <p className="text-xs text-gray-500 mt-1">Upload project baseline Excel/CSV or Tapu PDF/Image</p>
-          <button
-            type="button"
-            disabled={uploading}
-            className="mt-4 bg-slate-800 text-white px-4 py-2 rounded text-sm hover:bg-slate-900 transition disabled:opacity-50"
-          >
-            Browse Files
-          </button>
-        </div>
-
-        <div
-          onClick={() => quoteInputRef.current?.click()}
-          className="border-2 border-dashed border-blue-300 rounded-lg p-8 flex flex-col items-center justify-center bg-blue-50/50 hover:border-blue-500 transition cursor-pointer group"
-        >
-          <UploadCloud className="text-blue-500 mb-3 group-hover:scale-105 transition" size={36} />
-          <h3 className="font-semibold text-blue-900">Subcontractor Proposal Packages</h3>
-          <p className="text-xs text-blue-600 mt-1">Upload multi-vendor quote files for parsing</p>
-          <button
-            type="button"
-            disabled={uploading}
-            className="mt-4 bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700 transition disabled:opacity-50"
-          >
-            Upload Quotations
-          </button>
-        </div>
-      </div>
-
-      {/* Ingested Document Queue Table */}
-      <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
-          <h3 className="font-semibold text-sm text-gray-800">Ingested Documents & Processing Queue</h3>
-          <span className="text-xs bg-gray-200 px-2.5 py-1 rounded-full font-medium">
-            {documents.length} Files Tracked
-          </span>
-        </div>
-
-        {documents.length === 0 ? (
-          <div className="p-8 text-center text-gray-500 text-sm">
-            No documents ingested yet for {projectId}.
+    <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-6">
+        <div>
+          <div className="flex items-center gap-3">
+            <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-400">
+              {project.project_id}
+            </span>
+            <span className="text-xs text-slate-400">
+              Client: <strong className="text-slate-200">{project.client_name}</strong>
+            </span>
+            <span className="text-xs text-slate-400">
+              Currency: <strong className="text-slate-200">{project.currency}</strong>
+            </span>
           </div>
-        ) : (
-          <table className="w-full text-sm text-left">
-            <thead className="bg-gray-100 text-gray-600 uppercase text-xs">
+          <h1 className="text-2xl font-bold text-white mt-2">{project.title}</h1>
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          <Link
+            href={`/title-deed-analysis/${project.id}`}
+            className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white transition"
+          >
+            Tapu / Title Deed →
+          </Link>
+          <Link
+            href={`/comparison-matrix/${project.id}`}
+            className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition"
+          >
+            Open Comparison Matrix →
+          </Link>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-200">
+          {error}
+        </div>
+      )}
+
+      {/* Section 1: Master BOQ Items */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold text-white">1. Master Bill of Quantities (BOQ)</h2>
+            <p className="text-xs text-slate-400">
+              Baseline reference items used to benchmark contractor quotes ({boqItems.length} items •
+              Baseline: {baselineTotal.toLocaleString()} {project.currency})
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleAddBoq} className="grid grid-cols-1 md:grid-cols-12 gap-2">
+          <input
+            type="text"
+            required
+            placeholder="Code (e.g. POZ-01)"
+            value={itemCode}
+            onChange={(e) => setItemCode(e.target.value)}
+            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="text"
+            required
+            placeholder="Description (e.g. C30/37 Beton Dökümü)"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="md:col-span-4 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="text"
+            required
+            placeholder="Unit (m3)"
+            value={unit}
+            onChange={(e) => setUnit(e.target.value)}
+            className="md:col-span-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="number"
+            step="any"
+            min="0.01"
+            required
+            placeholder="Est. Qty"
+            value={estQty}
+            onChange={(e) => setEstQty(e.target.value)}
+            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="number"
+            step="any"
+            min="0"
+            required
+            placeholder={`Est. Unit Price (${project.currency})`}
+            value={estPrice}
+            onChange={(e) => setEstPrice(e.target.value)}
+            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <button
+            type="submit"
+            disabled={savingBoq}
+            className="md:col-span-1 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-3 py-2 text-xs font-bold text-slate-950"
+          >
+            {savingBoq ? '...' : '+ Add'}
+          </button>
+        </form>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
-                <th className="px-6 py-3">Document Name</th>
-                <th className="px-6 py-3">Category</th>
-                <th className="px-6 py-3">SHA-256 Hash</th>
-                <th className="px-6 py-3">Status</th>
-                <th className="px-6 py-3 text-right">Extracted Total</th>
+                <th className="py-2.5 pr-4">Code</th>
+                <th className="py-2.5 pr-4">Description</th>
+                <th className="py-2.5 pr-4">Unit</th>
+                <th className="py-2.5 pr-4 text-right">Est. Qty</th>
+                <th className="py-2.5 pr-4 text-right">Baseline Unit</th>
+                <th className="py-2.5 text-right">Baseline Total</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-200">
-              {documents.map((doc) => (
-                <tr key={doc.id} className="hover:bg-gray-50 transition">
-                  <td className="px-6 py-4 font-medium text-gray-900 flex items-center">
-                    <FileText size={16} className="text-blue-600 mr-2" />
-                    {doc.name}
+            <tbody className="divide-y divide-slate-800/70 text-slate-200">
+              {boqItems.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
+                    No Master BOQ items yet. Add at least one reference item above.
                   </td>
-                  <td className="px-6 py-4">
-                    <span className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs">{doc.type}</span>
-                  </td>
-                  <td className="px-6 py-4 font-mono text-xs text-gray-500">{doc.hash || "—"}</td>
-                  <td className="px-6 py-4">
-                    {doc.status === "CACHED" || doc.status === "PARSED" ? (
-                      <span className="flex items-center text-green-700 text-xs font-semibold">
-                        <CheckCircle2 size={14} className="mr-1" /> {doc.status}
-                      </span>
-                    ) : (
-                      <span className="flex items-center text-blue-700 text-xs font-semibold">
-                        <Clock size={14} className="mr-1" /> {doc.status}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-6 py-4 text-right font-medium text-gray-900">{doc.amount || "—"}</td>
                 </tr>
-              ))}
+              ) : (
+                boqItems.map((item) => (
+                  <tr key={item.id}>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-amber-400">{item.item_code}</td>
+                    <td className="py-2.5 pr-4">{item.description}</td>
+                    <td className="py-2.5 pr-4 text-slate-400">{item.unit_of_measure}</td>
+                    <td className="py-2.5 pr-4 text-right">{item.estimated_quantity}</td>
+                    <td className="py-2.5 pr-4 text-right">
+                      {item.estimated_unit_price.toLocaleString()}
+                    </td>
+                    <td className="py-2.5 text-right font-semibold">
+                      {(item.estimated_quantity * item.estimated_unit_price).toLocaleString()}{' '}
+                      {project.currency}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
-        )}
-      </div>
-    </div>
+        </div>
+      </section>
+
+      {/* Section 2: Vendor Quotations */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
+        <div>
+          <h2 className="text-lg font-bold text-white">2. Vendor Quotations ({quotations.length})</h2>
+          <p className="text-xs text-slate-400">
+            Quotations submitted by contractors or entered manually. Run fuzzy reconciliation to map
+            line items to your Master BOQ.
+          </p>
+        </div>
+
+        <form onSubmit={handleAddQuotation} className="grid grid-cols-1 md:grid-cols-12 gap-2">
+          <input
+            type="text"
+            required
+            placeholder="Vendor Name"
+            value={vendorName}
+            onChange={(e) => setVendorName(e.target.value)}
+            className="md:col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="text"
+            required
+            placeholder="Quoted Item Description"
+            value={quoteDesc}
+            onChange={(e) => setQuoteDesc(e.target.value)}
+            className="md:col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="text"
+            required
+            placeholder="Unit"
+            value={quoteUnit}
+            onChange={(e) => setQuoteUnit(e.target.value)}
+            className="md:col-span-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="number"
+            step="any"
+            min="0.01"
+            required
+            placeholder="Qty"
+            value={quoteQty}
+            onChange={(e) => setQuoteQty(e.target.value)}
+            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <input
+            type="number"
+            step="any"
+            min="0"
+            required
+            placeholder="Unit Price"
+            value={quotePrice}
+            onChange={(e) => setQuotePrice(e.target.value)}
+            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+          />
+          <button
+            type="submit"
+            disabled={savingQuote}
+            className="md:col-span-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-2 text-xs font-bold text-white"
+          >
+            {savingQuote ? '...' : '+ Add'}
+          </button>
+        </form>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="py-2.5 pr-4">Quotation ID</th>
+                <th className="py-2.5 pr-4">Vendor</th>
+                <th className="py-2.5 pr-4">Items</th>
+                <th className="py-2.5 pr-4 text-right">Total Quoted</th>
+                <th className="py-2.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70 text-slate-200">
+              {quotations.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-xs text-slate-500">
+                    No quotations received yet. Share tender code{' '}
+                    <span className="font-mono text-amber-400">{project.project_id}</span> with
+                    contractors or add one above.
+                  </td>
+                </tr>
+              ) : (
+                quotations.map((q) => (
+                  <tr key={q.id}>
+                    <td className="py-3 pr-4 font-mono text-xs text-blue-400">{q.quotation_id}</td>
+                    <td className="py-3 pr-4 font-medium text-white">{q.vendor_name}</td>
+                    <td className="py-3 pr-4 text-slate-400">
+                      {q.quotation_items?.length ?? 0} line(s)
+                    </td>
+                    <td className="py-3 pr-4 text-right font-semibold">
+                      {q.total_quoted_amount.toLocaleString()} {project.currency}
+                    </td>
+                    <td className="py-3 text-right space-x-2">
+                      <button
+                        type="button"
+                        onClick={() => handleRunReconcile(q.id)}
+                        disabled={reconcilingId === q.id || boqItems.length === 0}
+                        className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition"
+                      >
+                        {reconcilingId === q.id ? 'Matching...' : 'Run Fuzzy Match'}
+                      </button>
+                      <Link
+                        href={`/reconcile/${q.id}`}
+                        className="inline-block rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200"
+                      >
+                        Review Matches
+                      </Link>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
   );
 }

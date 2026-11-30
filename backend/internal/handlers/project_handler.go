@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"strconv"
+	"strings"
 
 	"buildbid/backend/internal/config"
 	"buildbid/backend/internal/models"
@@ -18,7 +19,6 @@ type CreateProjectRequest struct {
 	Status     string `json:"status"`
 }
 
-// CreateProject yeni bir ihale çalışma alanı oluşturur.
 func CreateProject(c *fiber.Ctx) error {
 	var req CreateProjectRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -34,11 +34,11 @@ func CreateProject(c *fiber.Ctx) error {
 	}
 
 	project := models.ProcurementProject{
-		ProjectID:  req.ProjectID,
-		Title:      req.Title,
-		ClientName: req.ClientName,
-		Location:   req.Location,
-		Currency:   req.Currency,
+		ProjectID:  strings.ToUpper(strings.TrimSpace(req.ProjectID)),
+		Title:      strings.TrimSpace(req.Title),
+		ClientName: strings.TrimSpace(req.ClientName),
+		Location:   strings.TrimSpace(req.Location),
+		Currency:   strings.ToUpper(strings.TrimSpace(req.Currency)),
 	}
 	if req.Status != "" {
 		project.Status = req.Status
@@ -54,10 +54,9 @@ func CreateProject(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(project)
 }
 
-// GetProjects tüm ihale projelerini listeler.
 func GetProjects(c *fiber.Ctx) error {
 	var projects []models.ProcurementProject
-	if err := config.DB.Find(&projects).Error; err != nil {
+	if err := config.DB.Order("created_at desc").Find(&projects).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
 			"error":   "Projeler listelenemedi",
 			"details": err.Error(),
@@ -65,6 +64,32 @@ func GetProjects(c *fiber.Ctx) error {
 	}
 
 	return c.Status(fiber.StatusOK).JSON(projects)
+}
+
+// LookupProjectByCode tedarikçilerin yalnızca proje numarası ile sınırlı ihale bilgisini sorgulamasını sağlar.
+func LookupProjectByCode(c *fiber.Ctx) error {
+	code := strings.ToUpper(strings.TrimSpace(c.Params("code")))
+	if code == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Proje numarası zorunludur",
+		})
+	}
+
+	var project models.ProcurementProject
+	if err := config.DB.Where("UPPER(project_id) = ?", code).First(&project).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Bu proje numarasına ait ihale bulunamadı",
+		})
+	}
+
+	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		"id":          project.ID,
+		"project_id":  project.ProjectID,
+		"title":       project.Title,
+		"client_name": project.ClientName,
+		"currency":    project.Currency,
+		"status":      project.Status,
+	})
 }
 
 // GetProjectByID tek bir projenin detayını ve bağlı kayıtlarını getirir.
@@ -80,8 +105,8 @@ func GetProjectByID(c *fiber.Ctx) error {
 	var project models.ProcurementProject
 	err = config.DB.
 		Preload("MasterBOQItems").
-		Preload("VendorQuotations").
-		Preload("TitleDeedRecord").
+		Preload("VendorQuotations.QuotationItems").
+		Preload("TitleDeedRecord.ShareholderEquities").
 		First(&project, uint(id)).Error
 
 	if err != nil {

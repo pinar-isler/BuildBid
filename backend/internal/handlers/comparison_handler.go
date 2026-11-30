@@ -75,18 +75,17 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 		})
 	}
 
-	// Hızlı erişim haritası: [quotationID][masterBOQItemID] -> QuotationItem
-	reconciledMap := make(map[uint]map[uint]models.QuotationItem)
+	// Hızlı erişim haritası: [quotationID][masterBOQItemID] -> []QuotationItem
+	reconciledMap := make(map[uint]map[uint][]models.QuotationItem)
 	for _, q := range quotations {
-		reconciledMap[q.ID] = make(map[uint]models.QuotationItem)
+		reconciledMap[q.ID] = make(map[uint][]models.QuotationItem)
 		for _, item := range q.QuotationItems {
 			rec := item.ReconciliationRecord
 			if rec == nil {
 				continue
 			}
-			// Yalnızca geçerli eşleşmeleri matrise dahil et
 			if rec.MatchStatus == "AutoMatched" || rec.MatchStatus == "HumanApproved" || rec.MatchStatus == "ManuallyOverridden" {
-				reconciledMap[q.ID][rec.MasterBOQItemID] = item
+				reconciledMap[q.ID][rec.MasterBOQItemID] = append(reconciledMap[q.ID][rec.MasterBOQItemID], item)
 			}
 		}
 	}
@@ -115,8 +114,8 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 		hasValidBid := false
 
 		for _, q := range quotations {
-			qItem, exists := reconciledMap[q.ID][boq.ID]
-			if !exists {
+			items, exists := reconciledMap[q.ID][boq.ID]
+			if !exists || len(items) == 0 {
 				vendorOmitted[q.ID]++
 				row.VendorBids = append(row.VendorBids, VendorCell{
 					QuotationID: q.ID,
@@ -126,31 +125,39 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 				continue
 			}
 
-			lineTotal := qItem.Quantity * qItem.QuotedUnitPrice
+			totalQty := 0.0
+			lineTotal := 0.0
+			for _, it := range items {
+				totalQty += it.Quantity
+				lineTotal += it.Quantity * it.QuotedUnitPrice
+			}
+			avgUnitPrice := 0.0
+			if totalQty > 0 {
+				avgUnitPrice = lineTotal / totalQty
+			}
 			vendorTotals[q.ID] += lineTotal
 
 			variancePct := 0.0
 			if boq.EstimatedUnitPrice > 0 {
-				variancePct = ((qItem.QuotedUnitPrice - boq.EstimatedUnitPrice) / boq.EstimatedUnitPrice) * 100.0
+				variancePct = ((avgUnitPrice - boq.EstimatedUnitPrice) / boq.EstimatedUnitPrice) * 100.0
 			}
 
-			if qItem.QuotedUnitPrice < minPrice {
-				minPrice = qItem.QuotedUnitPrice
+			if avgUnitPrice < minPrice {
+				minPrice = avgUnitPrice
 				hasValidBid = true
 			}
 
 			row.VendorBids = append(row.VendorBids, VendorCell{
 				QuotationID:     q.ID,
 				VendorName:      q.VendorName,
-				QuotedUnitPrice: qItem.QuotedUnitPrice,
-				Quantity:        qItem.Quantity,
+				QuotedUnitPrice: math.Round(avgUnitPrice*100) / 100,
+				Quantity:        math.Round(totalQty*100) / 100,
 				LineTotal:       math.Round(lineTotal*100) / 100,
 				VariancePercent: math.Round(variancePct*100) / 100,
 				IsOmitted:       false,
 			})
 		}
 
-		// Satırdaki en düşük birim fiyatı işaretle
 		if hasValidBid {
 			for i := range row.VendorBids {
 				if !row.VendorBids[i].IsOmitted && row.VendorBids[i].QuotedUnitPrice == minPrice {
