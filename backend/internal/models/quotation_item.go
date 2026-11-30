@@ -18,7 +18,7 @@ type QuotationItem struct {
 	RawDescription    string  `gorm:"type:text;not null" json:"raw_description"`
 	Quantity          float64 `gorm:"type:decimal(15,2);not null" json:"quantity"`
 	UnitOfMeasure     string  `gorm:"type:varchar(20);not null" json:"unit_of_measure"`
-	QuotedUnitPrice   float64 `gorm:"type:decimal(15,2);not null" json:"quoted_unit_price"`
+	QuotedUnitPrice   int64   `gorm:"not null;default:0" json:"quoted_unit_price"`
 	IsTaxIncluded     bool    `gorm:"default:false" json:"is_tax_included"`
 
 	// İlişkiler

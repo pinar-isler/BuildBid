@@ -46,7 +46,6 @@ func GetReconciliationsByQuotation(c *fiber.Ctx) error {
 	})
 }
 
-// RunReconciliation bir teklif için algoritmik eşleştirmeyi çalıştırır (insan onaylı kayıtları korur).
 func RunReconciliation(c *fiber.Ctx) error {
 	idParam := c.Params("id")
 	quotationID, err := strconv.ParseUint(idParam, 10, 64)

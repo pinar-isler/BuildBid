@@ -1,8 +1,16 @@
 package handlers
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/csv"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"buildbid/backend/internal/config"
@@ -31,7 +39,7 @@ type CreateQuotationRequest struct {
 	Items              []CreateQuotationItemInput `json:"items"`
 }
 
-
+// CreateQuotation bir projeye tedarikçi teklifi ve satır kalemlerini ekler (SHA-256 cache destekli).
 func CreateQuotation(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
@@ -61,6 +69,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 		})
 	}
 
+	// SHA-256 Cache Kontrolü (Proje bazlı)
 	var existing models.VendorQuotation
 	err = config.DB.Preload("QuotationItems").
 		Where("document_hash_sha256 = ? AND procurement_project_id = ?", req.DocumentHashSHA256, uint(projectID)).
@@ -88,7 +97,6 @@ func CreateQuotation(c *fiber.Ctx) error {
 		extractionStatus = req.ExtractionStatus
 	}
 
-	// Toplam tutar gönderilmediyse satır kalemlerinden deterministik hesapla
 	totalAmount := req.TotalQuotedAmount
 	if totalAmount == 0 && len(req.Items) > 0 {
 		for _, it := range req.Items {
@@ -106,7 +114,6 @@ func CreateQuotation(c *fiber.Ctx) error {
 		ExtractionStatus:     extractionStatus,
 	}
 
-	// Atomik işlem (ACID): Teklif ve satır kalemlerini tek transaction içinde kaydet
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&quotation).Error; err != nil {
 			return err
@@ -143,6 +150,133 @@ func CreateQuotation(c *fiber.Ctx) error {
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 		"cached":    false,
+		"quotation": quotation,
+	})
+}
+
+// UploadQuotationFile PDF/Excel/CSV teklif dosyasını yükler, sunucuda SHA-256 hash hesaplar ve kaydeder.
+func UploadQuotationFile(c *fiber.Ctx) error {
+	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid project ID"})
+	}
+
+	var project models.ProcurementProject
+	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Project not found"})
+	}
+
+	vendorName := strings.TrimSpace(c.FormValue("vendor_name"))
+	if vendorName == "" {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "vendor_name is required"})
+	}
+
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Quotation document is required (field: file)"})
+	}
+
+	f, err := fileHeader.Open()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to read uploaded file"})
+	}
+	defer f.Close()
+
+	fileBytes, err := io.ReadAll(f)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to read file bytes"})
+	}
+
+	sum := sha256.Sum256(fileBytes)
+	docHash := hex.EncodeToString(sum[:])
+
+	var existing models.VendorQuotation
+	err = config.DB.Preload("QuotationItems").
+		Where("document_hash_sha256 = ? AND procurement_project_id = ?", docHash, uint(projectID)).
+		First(&existing).Error
+	if err == nil {
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+			"cached":    true,
+			"quotation": existing,
+		})
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Cache lookup failed"})
+	}
+
+	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	var parsedItems []models.QuotationItem
+	totalAmount := 0.0
+	extractionStatus := "PendingAI"
+
+	if ext == ".csv" {
+		reader := csv.NewReader(bytes.NewReader(fileBytes))
+		reader.FieldsPerRecord = -1
+		rows, csvErr := reader.ReadAll()
+		if csvErr == nil {
+			for i, row := range rows {
+				if len(row) < 4 {
+					continue
+				}
+				desc := strings.TrimSpace(row[0])
+				unit := strings.TrimSpace(row[1])
+				qty, qErr := strconv.ParseFloat(strings.TrimSpace(row[2]), 64)
+				unitPrice, pErr := strconv.ParseFloat(strings.TrimSpace(row[3]), 64)
+				if i == 0 && (qErr != nil || pErr != nil) {
+					continue
+				}
+				if desc == "" || qty <= 0 {
+					continue
+				}
+				totalAmount += qty * unitPrice
+				parsedItems = append(parsedItems, models.QuotationItem{
+					QuoteItemID:     fmt.Sprintf("QI-%d-%d", time.Now().UnixNano(), i+1),
+					RawDescription:  desc,
+					UnitOfMeasure:   unit,
+					Quantity:        qty,
+					QuotedUnitPrice: unitPrice,
+					IsTaxIncluded:   false,
+				})
+			}
+			if len(parsedItems) > 0 {
+				extractionStatus = "Parsed"
+			}
+		}
+	}
+
+	quotation := models.VendorQuotation{
+		ProcurementProjectID: uint(projectID),
+		QuotationID:          fmt.Sprintf("QT-%d", time.Now().UnixNano()),
+		VendorName:           vendorName,
+		DocumentHashSHA256:   docHash,
+		SubmissionDate:       time.Now(),
+		TotalQuotedAmount:    totalAmount,
+		ExtractionStatus:     extractionStatus,
+	}
+
+	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&quotation).Error; err != nil {
+			return err
+		}
+		if len(parsedItems) > 0 {
+			for i := range parsedItems {
+				parsedItems[i].VendorQuotationID = quotation.ID
+			}
+			if err := tx.Create(&parsedItems).Error; err != nil {
+				return err
+			}
+			quotation.QuotationItems = parsedItems
+		}
+		return nil
+	})
+
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to save uploaded quotation"})
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"cached":    false,
+		"filename":  fileHeader.Filename,
 		"quotation": quotation,
 	})
 }

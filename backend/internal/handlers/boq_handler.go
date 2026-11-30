@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"encoding/csv"
 	"strconv"
+	"strings"
 
 	"buildbid/backend/internal/config"
 	"buildbid/backend/internal/models"
@@ -64,6 +66,85 @@ func CreateBOQItem(c *fiber.Ctx) error {
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(item)
+}
+
+// UploadBOQCSV CSV dosyasından toplu MasterBOQItem yükler.
+func UploadBOQCSV(c *fiber.Ctx) error {
+	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid project ID"})
+	}
+
+	var project models.ProcurementProject
+	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Project not found"})
+	}
+
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "BOQ file is required (field: file)"})
+	}
+
+	file, err := fileHeader.Open()
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to open uploaded file"})
+	}
+	defer file.Close()
+
+	reader := csv.NewReader(file)
+	reader.FieldsPerRecord = -1
+	rows, err := reader.ReadAll()
+	if err != nil || len(rows) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid or empty CSV file"})
+	}
+
+	items := make([]models.MasterBOQItem, 0, len(rows))
+	for i, row := range rows {
+		if len(row) < 4 {
+			continue
+		}
+		code := strings.TrimSpace(row[0])
+		desc := strings.TrimSpace(row[1])
+		unit := strings.TrimSpace(row[2])
+		qty, qErr := strconv.ParseFloat(strings.TrimSpace(row[3]), 64)
+		price := 0.0
+		if len(row) >= 5 {
+			price, _ = strconv.ParseFloat(strings.TrimSpace(row[4]), 64)
+		}
+
+		if i == 0 && qErr != nil {
+			continue
+		}
+		if code == "" || desc == "" || unit == "" || qty <= 0 {
+			continue
+		}
+
+		items = append(items, models.MasterBOQItem{
+			ProcurementProjectID: uint(projectID),
+			ItemCode:             code,
+			Description:          desc,
+			UnitOfMeasure:        unit,
+			EstimatedQuantity:    qty,
+			EstimatedUnitPrice:   price,
+		})
+	}
+
+	if len(items) == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "No valid BOQ rows found. Expected CSV columns: item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price",
+		})
+	}
+
+	if err := config.DB.Create(&items).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": "Failed to save BOQ items (check for duplicate item_code values)",
+		})
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"uploaded": len(items),
+		"items":    items,
+	})
 }
 
 // GetBOQItemsByProject belirli bir projenin tüm metraj kalemlerini listeler.

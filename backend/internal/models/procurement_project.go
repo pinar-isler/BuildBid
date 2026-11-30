@@ -19,7 +19,7 @@ type ProcurementProject struct {
 	ClientName string `gorm:"type:varchar(255);not null" json:"client_name"`
 	Location   string `gorm:"type:varchar(255)" json:"location"`
 	Currency   string `gorm:"type:varchar(10);not null" json:"currency"`
-	Status     string `gorm:"type:varchar(50);default:'Draft'" json:"status"`
+	Status     string `gorm:"type:varchar(30);not null;default:'Open'" json:"status"`
 
 	// Bire-Çok (1-to-N) ve Bire-Bir (1-to-1) İlişkiler
 	MasterBOQItems   []MasterBOQItem   `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"master_boq_items,omitempty"`

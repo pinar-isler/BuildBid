@@ -8,8 +8,8 @@ import (
 	"buildbid/backend/internal/models"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
-
 type CreateProjectRequest struct {
 	ProjectID  string `json:"project_id"`
 	Title      string `json:"title"`
@@ -19,6 +19,7 @@ type CreateProjectRequest struct {
 	Status     string `json:"status"`
 }
 
+// CreateProject yeni bir ihale çalışma alanı oluşturur.
 func CreateProject(c *fiber.Ctx) error {
 	var req CreateProjectRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -54,6 +55,7 @@ func CreateProject(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusCreated).JSON(project)
 }
 
+// GetProjects tüm ihale projelerini listeler.
 func GetProjects(c *fiber.Ctx) error {
 	var projects []models.ProcurementProject
 	if err := config.DB.Order("created_at desc").Find(&projects).Error; err != nil {
@@ -116,4 +118,78 @@ func GetProjectByID(c *fiber.Ctx) error {
 	}
 
 	return c.Status(fiber.StatusOK).JSON(project)
+}
+
+// DeleteProject bir ihale çalışma alanını ve bağlı tüm kayıtlarını kalıcı olarak siler.
+func DeleteProject(c *fiber.Ctx) error {
+	idParam := c.Params("id")
+	id, err := strconv.ParseUint(idParam, 10, 64)
+	if err != nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": "Geçersiz proje ID",
+		})
+	}
+
+	var project models.ProcurementProject
+	if err := config.DB.First(&project, uint(id)).Error; err != nil {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": "Silinecek proje bulunamadı",
+		})
+	}
+
+	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		pid := uint(id)
+
+		// 1. Delete reconciliation_records referencing this project's BOQ items or quotation items
+		if err := tx.Exec(`
+			DELETE FROM reconciliation_records
+			WHERE master_boq_item_id IN (SELECT id FROM master_boq_items WHERE procurement_project_id = ?)
+			   OR quotation_item_id IN (
+			       SELECT qi.id FROM quotation_items qi
+			       JOIN vendor_quotations vq ON qi.vendor_quotation_id = vq.id
+			       WHERE vq.procurement_project_id = ?
+			   )
+		`, pid, pid).Error; err != nil {
+			return err
+		}
+
+		// 2. Delete quotation_items & vendor_quotations
+		if err := tx.Exec(`
+			DELETE FROM quotation_items
+			WHERE vendor_quotation_id IN (SELECT id FROM vendor_quotations WHERE procurement_project_id = ?)
+		`, pid).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("procurement_project_id = ?", pid).Delete(&models.VendorQuotation{}).Error; err != nil {
+			return err
+		}
+
+		// 3. Delete master_boq_items
+		if err := tx.Unscoped().Where("procurement_project_id = ?", pid).Delete(&models.MasterBOQItem{}).Error; err != nil {
+			return err
+		}
+
+		// 4. Delete shareholder_equities & title_deed_records
+		if err := tx.Exec(`
+			DELETE FROM shareholder_equities
+			WHERE title_deed_record_id IN (SELECT id FROM title_deed_records WHERE procurement_project_id = ?)
+		`, pid).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("procurement_project_id = ?", pid).Delete(&models.TitleDeedRecord{}).Error; err != nil {
+			return err
+		}
+
+		// 5. Finally delete the procurement_project
+		return tx.Unscoped().Delete(&project).Error
+	})
+
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error":   "Proje silinemedi",
+			"details": err.Error(),
+		})
+	}
+
+	return c.SendStatus(fiber.StatusNoContent)
 }

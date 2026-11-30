@@ -17,7 +17,7 @@ type MasterBOQItem struct {
 	Description          string  `gorm:"type:text;not null" json:"description"`
 	UnitOfMeasure        string  `gorm:"type:varchar(20);not null" json:"unit_of_measure"`
 	EstimatedQuantity    float64 `gorm:"type:decimal(15,2);not null" json:"estimated_quantity"`
-	EstimatedUnitPrice   float64 `gorm:"type:decimal(15,2);not null" json:"estimated_unit_price"`
+	EstimatedUnitPrice 	 int64   `gorm:"not null;default:0" json:"estimated_unit_price"`
 
 	ProcurementProject ProcurementProject `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE;" json:"-"`
 }
