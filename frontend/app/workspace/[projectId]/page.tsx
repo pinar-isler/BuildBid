@@ -35,14 +35,6 @@ interface ProjectDetail {
   vendor_quotations?: VendorQuotation[];
 }
 
-async function computeSha256(text: string): Promise<string> {
-  const data = new TextEncoder().encode(text);
-  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hashBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
 export default function ProjectWorkspacePage() {
   const params = useParams();
   const router = useRouter();
@@ -51,23 +43,41 @@ export default function ProjectWorkspacePage() {
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [reconcilingId, setReconcilingId] = useState<number | null>(null);
 
-  // Add BOQ Item form state
-  const [itemCode, setItemCode] = useState('');
-  const [description, setDescription] = useState('');
-  const [unit, setUnit] = useState('m3');
-  const [estQty, setEstQty] = useState('');
-  const [estPrice, setEstPrice] = useState('');
-  const [savingBoq, setSavingBoq] = useState(false);
+  // Master BOQ upload state
+  const [boqFile, setBoqFile] = useState<File | null>(null);
+  const [uploadingBoq, setUploadingBoq] = useState(false);
 
-  // Add Manual Vendor Quotation form state
+  // Vendor Quotation upload state
   const [vendorName, setVendorName] = useState('');
-  const [quoteDesc, setQuoteDesc] = useState('');
-  const [quoteUnit, setQuoteUnit] = useState('m3');
-  const [quoteQty, setQuoteQty] = useState('');
-  const [quotePrice, setQuotePrice] = useState('');
-  const [savingQuote, setSavingQuote] = useState(false);
+  const [quoteFile, setQuoteFile] = useState<File | null>(null);
+  const [uploadingQuote, setUploadingQuote] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDeleteProject = async () => {
+    if (!project) return;
+    const confirmed = window.confirm(
+      `Delete tender "${project.title}" (${project.project_id}) and all its BOQ items, quotations, and Tapu records?`
+    );
+    if (!confirmed) return;
+
+    setDeleting(true);
+    setError(null);
+    try {
+      await apiRequest(`/api/v1/projects/${project.id}`, {
+        method: 'DELETE',
+      });
+      if (localStorage.getItem('buildbid_active_project_id') === String(project.id)) {
+        localStorage.removeItem('buildbid_active_project_id');
+      }
+      router.push('/');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete tender');
+      setDeleting(false);
+    }
+  };
 
   const loadProject = useCallback(async () => {
     if (!projectId) return;
@@ -87,69 +97,69 @@ export default function ProjectWorkspacePage() {
     loadProject();
   }, [loadProject]);
 
-  const handleAddBoq = async (e: React.FormEvent) => {
+  const handleUploadBoq = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingBoq(true);
+    if (!boqFile) return;
+
+    setUploadingBoq(true);
     setError(null);
+    setInfoBanner(null);
     try {
-      await apiRequest(`/api/v1/projects/${projectId}/boq-items`, {
-        method: 'POST',
-        body: JSON.stringify({
-          item_code: itemCode.trim(),
-          description: description.trim(),
-          unit_of_measure: unit.trim(),
-          estimated_quantity: Number(estQty),
-          estimated_unit_price: Number(estPrice) || 0,
-        }),
-      });
-      setItemCode('');
-      setDescription('');
-      setEstQty('');
-      setEstPrice('');
+      const formData = new FormData();
+      formData.append('file', boqFile);
+
+      const res = await apiRequest<{ uploaded: number }>(
+        `/api/v1/projects/${projectId}/boq-items/upload`,
+        {
+          method: 'POST',
+          body: formData,
+        }
+      );
+      setInfoBanner(`Imported ${res.uploaded} Master BOQ items from "${boqFile.name}".`);
+      setBoqFile(null);
+      const input = document.getElementById('workspace-boq-file') as HTMLInputElement | null;
+      if (input) input.value = '';
       await loadProject();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add BOQ item');
+      setError(err instanceof Error ? err.message : 'Failed to upload Master BOQ');
     } finally {
-      setSavingBoq(false);
+      setUploadingBoq(false);
     }
   };
 
-  const handleAddQuotation = async (e: React.FormEvent) => {
+  const handleUploadQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingQuote(true);
-    setError(null);
-    try {
-      const itemPayload = {
-        quote_item_id: `QI-${Date.now()}`,
-        raw_description: quoteDesc.trim(),
-        unit_of_measure: quoteUnit.trim(),
-        quantity: Number(quoteQty),
-        quoted_unit_price: Number(quotePrice),
-        is_tax_included: false,
-      };
-      const hash = await computeSha256(
-        JSON.stringify({ projectId, vendor: vendorName.trim(), itemPayload })
-      );
+    if (!vendorName.trim() || !quoteFile) return;
 
-      await apiRequest(`/api/v1/projects/${projectId}/quotations`, {
-        method: 'POST',
-        body: JSON.stringify({
-          quotation_id: `QT-${Date.now()}`,
-          vendor_name: vendorName.trim(),
-          document_hash_sha256: hash,
-          extraction_status: 'Parsed',
-          items: [itemPayload],
-        }),
-      });
+    setUploadingQuote(true);
+    setError(null);
+    setInfoBanner(null);
+    try {
+      const formData = new FormData();
+      formData.append('vendor_name', vendorName.trim());
+      formData.append('file', quoteFile);
+
+      const res = await apiRequest<{ cached: boolean; quotation: { quotation_id: string } }>(
+        `/api/v1/projects/${projectId}/quotations/upload`,
+        {
+          method: 'POST',
+          body: formData,
+        }
+      );
+      setInfoBanner(
+        res.cached
+          ? `Identical document already exists in this project (${res.quotation.quotation_id}).`
+          : `Uploaded quotation "${quoteFile.name}" (${res.quotation.quotation_id}).`
+      );
       setVendorName('');
-      setQuoteDesc('');
-      setQuoteQty('');
-      setQuotePrice('');
+      setQuoteFile(null);
+      const input = document.getElementById('workspace-quote-file') as HTMLInputElement | null;
+      if (input) input.value = '';
       await loadProject();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add quotation');
+      setError(err instanceof Error ? err.message : 'Failed to upload vendor quotation');
     } finally {
-      setSavingQuote(false);
+      setUploadingQuote(false);
     }
   };
 
@@ -227,6 +237,14 @@ export default function ProjectWorkspacePage() {
           >
             Open Comparison Matrix →
           </Link>
+          <button
+            type="button"
+            onClick={handleDeleteProject}
+            disabled={deleting}
+            className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/60 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
+          >
+            {deleting ? 'Deleting...' : 'Delete Tender'}
+          </button>
         </div>
       </div>
 
@@ -236,69 +254,38 @@ export default function ProjectWorkspacePage() {
         </div>
       )}
 
-      {/* Section 1: Master BOQ Items */}
+      {infoBanner && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-3 text-sm text-emerald-200">
+          {infoBanner}
+        </div>
+      )}
+
+      {/* Section 1: Master BOQ Upload & Table */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-bold text-white">1. Master Bill of Quantities (BOQ)</h2>
-            <p className="text-xs text-slate-400">
-              Baseline reference items used to benchmark contractor quotes ({boqItems.length} items •
-              Baseline: {baselineTotal.toLocaleString()} {project.currency})
-            </p>
-          </div>
+        <div>
+          <h2 className="text-lg font-bold text-white">1. Master Bill of Quantities (BOQ)</h2>
+          <p className="text-xs text-slate-400">
+            Upload your baseline BOQ file (CSV: item_code, description, unit_of_measure,
+            estimated_quantity, estimated_unit_price) • {boqItems.length} items • Baseline:{' '}
+            {baselineTotal.toLocaleString()} {project.currency}
+          </p>
         </div>
 
-        <form onSubmit={handleAddBoq} className="grid grid-cols-1 md:grid-cols-12 gap-2">
+        <form onSubmit={handleUploadBoq} className="flex flex-col sm:flex-row gap-3 items-center">
           <input
-            type="text"
+            id="workspace-boq-file"
+            type="file"
             required
-            placeholder="Code (e.g. POZ-01)"
-            value={itemCode}
-            onChange={(e) => setItemCode(e.target.value)}
-            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Description (e.g. C30/37 Beton Dökümü)"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="md:col-span-4 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Unit (m3)"
-            value={unit}
-            onChange={(e) => setUnit(e.target.value)}
-            className="md:col-span-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
-          />
-          <input
-            type="number"
-            step="any"
-            min="0.01"
-            required
-            placeholder="Est. Qty"
-            value={estQty}
-            onChange={(e) => setEstQty(e.target.value)}
-            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
-          />
-          <input
-            type="number"
-            step="any"
-            min="0"
-            required
-            placeholder={`Est. Unit Price (${project.currency})`}
-            value={estPrice}
-            onChange={(e) => setEstPrice(e.target.value)}
-            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+            accept=".csv"
+            onChange={(e) => setBoqFile(e.target.files?.[0] || null)}
+            className="flex-1 w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-slate-300 file:mr-4 file:rounded-lg file:border-0 file:bg-amber-500 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-slate-950 hover:file:bg-amber-400"
           />
           <button
             type="submit"
-            disabled={savingBoq}
-            className="md:col-span-1 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-3 py-2 text-xs font-bold text-slate-950"
+            disabled={uploadingBoq || !boqFile}
+            className="w-full sm:w-auto rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-950 transition"
           >
-            {savingBoq ? '...' : '+ Add'}
+            {uploadingBoq ? 'Uploading...' : 'Upload Master BOQ'}
           </button>
         </form>
 
@@ -318,7 +305,7 @@ export default function ProjectWorkspacePage() {
               {boqItems.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
-                    No Master BOQ items yet. Add at least one reference item above.
+                    No Master BOQ uploaded yet. Choose a CSV file above to populate baseline items.
                   </td>
                 </tr>
               ) : (
@@ -343,67 +330,42 @@ export default function ProjectWorkspacePage() {
         </div>
       </section>
 
-      {/* Section 2: Vendor Quotations */}
+      {/* Section 2: Vendor Quotation Documents */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
         <div>
           <h2 className="text-lg font-bold text-white">2. Vendor Quotations ({quotations.length})</h2>
           <p className="text-xs text-slate-400">
-            Quotations submitted by contractors or entered manually. Run fuzzy reconciliation to map
-            line items to your Master BOQ.
+            Upload contractor quotation documents (PDF, Excel, or CSV) or receive submissions via
+            tender code <span className="font-mono text-amber-400">{project.project_id}</span>.
           </p>
         </div>
 
-        <form onSubmit={handleAddQuotation} className="grid grid-cols-1 md:grid-cols-12 gap-2">
+        <form
+          onSubmit={handleUploadQuotation}
+          className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
+        >
           <input
             type="text"
             required
-            placeholder="Vendor Name"
+            placeholder="Vendor / Contractor Name"
             value={vendorName}
             onChange={(e) => setVendorName(e.target.value)}
-            className="md:col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+            className="md:col-span-4 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500"
           />
           <input
-            type="text"
+            id="workspace-quote-file"
+            type="file"
             required
-            placeholder="Quoted Item Description"
-            value={quoteDesc}
-            onChange={(e) => setQuoteDesc(e.target.value)}
-            className="md:col-span-3 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Unit"
-            value={quoteUnit}
-            onChange={(e) => setQuoteUnit(e.target.value)}
-            className="md:col-span-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
-          />
-          <input
-            type="number"
-            step="any"
-            min="0.01"
-            required
-            placeholder="Qty"
-            value={quoteQty}
-            onChange={(e) => setQuoteQty(e.target.value)}
-            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
-          />
-          <input
-            type="number"
-            step="any"
-            min="0"
-            required
-            placeholder="Unit Price"
-            value={quotePrice}
-            onChange={(e) => setQuotePrice(e.target.value)}
-            className="md:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500"
+            accept=".pdf,.xlsx,.xls,.csv"
+            onChange={(e) => setQuoteFile(e.target.files?.[0] || null)}
+            className="md:col-span-6 rounded-xl border border-dashed border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
           />
           <button
             type="submit"
-            disabled={savingQuote}
-            className="md:col-span-1 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3 py-2 text-xs font-bold text-white"
+            disabled={uploadingQuote || !quoteFile}
+            className="md:col-span-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white transition"
           >
-            {savingQuote ? '...' : '+ Add'}
+            {uploadingQuote ? 'Uploading...' : 'Upload Quote'}
           </button>
         </form>
 
@@ -413,7 +375,7 @@ export default function ProjectWorkspacePage() {
               <tr>
                 <th className="py-2.5 pr-4">Quotation ID</th>
                 <th className="py-2.5 pr-4">Vendor</th>
-                <th className="py-2.5 pr-4">Items</th>
+                <th className="py-2.5 pr-4">Status / Items</th>
                 <th className="py-2.5 pr-4 text-right">Total Quoted</th>
                 <th className="py-2.5 text-right">Actions</th>
               </tr>
@@ -422,9 +384,8 @@ export default function ProjectWorkspacePage() {
               {quotations.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-xs text-slate-500">
-                    No quotations received yet. Share tender code{' '}
-                    <span className="font-mono text-amber-400">{project.project_id}</span> with
-                    contractors or add one above.
+                    No quotations uploaded yet. Upload a document above or share code{' '}
+                    <span className="font-mono text-amber-400">{project.project_id}</span>.
                   </td>
                 </tr>
               ) : (
@@ -432,8 +393,8 @@ export default function ProjectWorkspacePage() {
                   <tr key={q.id}>
                     <td className="py-3 pr-4 font-mono text-xs text-blue-400">{q.quotation_id}</td>
                     <td className="py-3 pr-4 font-medium text-white">{q.vendor_name}</td>
-                    <td className="py-3 pr-4 text-slate-400">
-                      {q.quotation_items?.length ?? 0} line(s)
+                    <td className="py-3 pr-4 text-xs text-slate-400">
+                      {q.extraction_status} • {q.quotation_items?.length ?? 0} line(s)
                     </td>
                     <td className="py-3 pr-4 text-right font-semibold">
                       {q.total_quoted_amount.toLocaleString()} {project.currency}
@@ -442,7 +403,11 @@ export default function ProjectWorkspacePage() {
                       <button
                         type="button"
                         onClick={() => handleRunReconcile(q.id)}
-                        disabled={reconcilingId === q.id || boqItems.length === 0}
+                        disabled={
+                          reconcilingId === q.id ||
+                          boqItems.length === 0 ||
+                          (q.quotation_items?.length ?? 0) === 0
+                        }
                         className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition"
                       >
                         {reconcilingId === q.id ? 'Matching...' : 'Run Fuzzy Match'}

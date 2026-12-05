@@ -21,7 +21,7 @@ function normalizeProject(raw: Record<string, unknown>): ProjectRecord {
     title: String(raw.title ?? raw.Title ?? raw.project_id ?? raw.ProjectID ?? 'Untitled Tender'),
     client_name: String(raw.client_name ?? raw.ClientName ?? 'Landowner'),
     currency: String(raw.currency ?? raw.Currency ?? 'TRY'),
-    status: String(raw.status ?? raw.Status ?? 'Draft'),
+    status: String(raw.status ?? raw.Status ?? 'Open'),
   };
 }
 
@@ -182,7 +182,7 @@ export default function LandownerHomePage() {
 
                 <h2 className="text-lg font-semibold text-white mt-3">{project.title}</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  Client: {project.client_name} • Internal ID: #{project.id}
+                  Client: {project.client_name}
                 </p>
               </div>
 

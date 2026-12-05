@@ -116,7 +116,7 @@ func CalculatePriceScore(quoted, estimated float64) float64 {
 func CalculateHybridScore(qItem models.QuotationItem, boqItem models.MasterBOQItem) float64 {
 	textScore := CalculateTextSimilarity(qItem.RawDescription, boqItem.Description)
 	unitScore := CalculateUnitScore(qItem.UnitOfMeasure, boqItem.UnitOfMeasure)
-	priceScore := CalculatePriceScore(qItem.QuotedUnitPrice, boqItem.EstimatedUnitPrice)
+	priceScore := CalculatePriceScore(float64(qItem.QuotedUnitPrice), float64(boqItem.EstimatedUnitPrice))
 
 	hybrid := (textScore * 0.60) + (unitScore * 0.25) + (priceScore * 0.15)
 	return round2(hybrid)
@@ -229,7 +229,7 @@ func ReconcileQuotationItems(
 				return err
 			}
 
-			variance := CalculatePriceVariance(qItem.QuotedUnitPrice, bestBOQ.EstimatedUnitPrice)
+			variance := CalculatePriceVariance(float64(qItem.QuotedUnitPrice), float64(bestBOQ.EstimatedUnitPrice))
 
 			results = append(results, ReconciliationResult{
 				Record:   record,

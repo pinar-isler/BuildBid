@@ -38,30 +38,29 @@ type VendorSummary struct {
 	TotalEvaluatedAmount float64 `json:"total_evaluated_amount"`
 	VariancePercent      float64 `json:"variance_percent"`
 	OmittedItemCount     int     `json:"omitted_item_count"`
-	IsIncomplete         bool    `json:"is_incomplete"`
 }
 
-// GetComparisonMatrix proje bazında çoklu tedarikçi karşılaştırma ve sapma matrisini deterministik olarak üretir.
+// GetComparisonMatrix produces a deterministic side-by-side vendor bid comparison matrix.
 func GetComparisonMatrix(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz proje ID",
+			"error": "Invalid project ID",
 		})
 	}
 
 	var project models.ProcurementProject
 	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Proje bulunamadı",
+			"error": "Project not found",
 		})
 	}
 
 	var boqItems []models.MasterBOQItem
 	if err := config.DB.Where("procurement_project_id = ?", uint(projectID)).Find(&boqItems).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Ana metraj kalemleri alınamadı",
+			"error": "Failed to load Master BOQ items",
 		})
 	}
 
@@ -71,21 +70,21 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 		Where("procurement_project_id = ?", uint(projectID)).
 		Find(&quotations).Error; err != nil {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Teklifler alınamadı",
+			"error": "Failed to load vendor quotations",
 		})
 	}
 
-	// Hızlı erişim haritası: [quotationID][masterBOQItemID] -> []QuotationItem
-	reconciledMap := make(map[uint]map[uint][]models.QuotationItem)
+	// Build lookup: quotationID -> masterBOQItemID -> []QuotationItem (approved matches only)
+	matchMap := make(map[uint]map[uint][]models.QuotationItem)
 	for _, q := range quotations {
-		reconciledMap[q.ID] = make(map[uint][]models.QuotationItem)
+		matchMap[q.ID] = make(map[uint][]models.QuotationItem)
 		for _, item := range q.QuotationItems {
 			rec := item.ReconciliationRecord
 			if rec == nil {
 				continue
 			}
 			if rec.MatchStatus == "AutoMatched" || rec.MatchStatus == "HumanApproved" || rec.MatchStatus == "ManuallyOverridden" {
-				reconciledMap[q.ID][rec.MasterBOQItemID] = append(reconciledMap[q.ID][rec.MasterBOQItemID], item)
+				matchMap[q.ID][rec.MasterBOQItemID] = append(matchMap[q.ID][rec.MasterBOQItemID], item)
 			}
 		}
 	}
@@ -114,7 +113,7 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 		hasValidBid := false
 
 		for _, q := range quotations {
-			items, exists := reconciledMap[q.ID][boq.ID]
+			items, exists := matchMap[q.ID][boq.ID]
 			if !exists || len(items) == 0 {
 				vendorOmitted[q.ID]++
 				row.VendorBids = append(row.VendorBids, VendorCell{
@@ -128,13 +127,16 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 			totalQty := 0.0
 			lineTotal := 0.0
 			for _, it := range items {
+				unitPriceMajor := float64(it.QuotedUnitPrice) / 100.0
 				totalQty += it.Quantity
-				lineTotal += it.Quantity * it.QuotedUnitPrice
+				lineTotal += it.Quantity * unitPriceMajor
 			}
+
 			avgUnitPrice := 0.0
 			if totalQty > 0 {
 				avgUnitPrice = lineTotal / totalQty
 			}
+
 			vendorTotals[q.ID] += lineTotal
 
 			variancePct := 0.0
@@ -171,20 +173,17 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 
 	summaries := make([]VendorSummary, 0, len(quotations))
 	for _, q := range quotations {
-		total := vendorTotals[q.ID]
-		omittedCount := vendorOmitted[q.ID]
+		tot := vendorTotals[q.ID]
 		variancePct := 0.0
 		if baselineTotal > 0 {
-			variancePct = ((total - baselineTotal) / baselineTotal) * 100.0
+			variancePct = ((tot - baselineTotal) / baselineTotal) * 100.0
 		}
-
 		summaries = append(summaries, VendorSummary{
 			QuotationID:          q.ID,
 			VendorName:           q.VendorName,
-			TotalEvaluatedAmount: math.Round(total*100) / 100,
+			TotalEvaluatedAmount: math.Round(tot*100) / 100,
 			VariancePercent:      math.Round(variancePct*100) / 100,
-			OmittedItemCount:     omittedCount,
-			IsIncomplete:         omittedCount > 0,
+			OmittedItemCount:     vendorOmitted[q.ID],
 		})
 	}
 
