@@ -386,7 +386,7 @@ func TestCanonicalSchemasRejectInvalidFixtureValues(t *testing.T) {
 		{TitleDeed, "", "totalAreaM2", json.Number("-1"), "minimum", "/totalAreaM2"},
 		{TitleDeed, "", "shareholders", map[string]any{}, "type", "/shareholders"},
 		{Quotation, "extractedItems", "quotedUnitPrice", nil, "required", "/extractedItems/0"},
-		{TitleDeed, "shareholders", "nationalId", nil, "required", "/shareholders/0"},
+		{TitleDeed, "shareholders", "fullName", nil, "required", "/shareholders/0"},
 	} {
 		t.Run(string(test.kind)+"/"+test.key, func(t *testing.T) {
 			name := "Q-DEV-01.json"

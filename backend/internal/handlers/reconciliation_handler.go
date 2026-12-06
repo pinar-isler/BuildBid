@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"fmt"
 	"strconv"
 
 	"buildbid/backend/internal/config"
@@ -80,44 +79,25 @@ func RunReconciliation(c *fiber.Ctx) error {
 		})
 	}
 
-	records := make([]models.ReconciliationRecord, 0, len(quotation.QuotationItems))
+	records, err := services.ReconcileWithValidationMatcher(quotation.QuotationItems, boqItems)
+	if err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error":   "Eşleştirme motoru çalıştırılamadı",
+			"details": err.Error(),
+		})
+	}
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
-		for _, qItem := range quotation.QuotationItems {
-			// Mühendis tarafından doğrulanmış kayıtları ezme
-			if qItem.ReconciliationRecord != nil && qItem.ReconciliationRecord.IsHumanVerified {
-				records = append(records, *qItem.ReconciliationRecord)
+		for i := range records {
+			if records[i].IsHumanVerified {
 				continue
 			}
-
-			bestBOQ := boqItems[0]
-			bestScore := -1.0
-
-			for _, boq := range boqItems {
-				score := services.CalculateHybridScore(qItem, boq)
-				if score > bestScore {
-					bestScore = score
-					bestBOQ = boq
-				}
-			}
-
-			rec := models.ReconciliationRecord{
-				QuotationItemID:  qItem.ID,
-				MasterBOQItemID:  bestBOQ.ID,
-				ReconciliationID: fmt.Sprintf("REC-Q%d-B%d", qItem.ID, bestBOQ.ID),
-				ConfidenceScore:  bestScore,
-				MatchStatus:      services.DetermineMatchStatus(bestScore),
-				IsHumanVerified:  false,
-			}
-
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "quotation_item_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified"}),
-			}).Create(&rec).Error; err != nil {
+			}).Create(&records[i]).Error; err != nil {
 				return err
 			}
-
-			records = append(records, rec)
 		}
 		return nil
 	})

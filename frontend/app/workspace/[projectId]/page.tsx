@@ -20,7 +20,7 @@ interface VendorQuotation {
   vendor_name: string;
   total_quoted_amount: number;
   extraction_status: string;
-  quotation_items?: { id: number }[];
+  quotation_items: { id: number }[];
 }
 
 interface ProjectDetail {
@@ -31,8 +31,50 @@ interface ProjectDetail {
   location: string;
   currency: string;
   status: string;
-  master_boq_items?: MasterBOQItem[];
-  vendor_quotations?: VendorQuotation[];
+  master_boq_items: MasterBOQItem[];
+  vendor_quotations: VendorQuotation[];
+}
+
+function normalizeBOQItem(raw: Record<string, unknown>, idx: number): MasterBOQItem {
+  return {
+    id: Number(raw.id ?? raw.ID ?? idx + 1),
+    item_code: String(raw.item_code ?? raw.ItemCode ?? ''),
+    description: String(raw.description ?? raw.Description ?? ''),
+    unit_of_measure: String(raw.unit_of_measure ?? raw.UnitOfMeasure ?? 'adet'),
+    estimated_quantity: Number(raw.estimated_quantity ?? raw.EstimatedQuantity ?? 0),
+    estimated_unit_price: Number(raw.estimated_unit_price ?? raw.EstimatedUnitPrice ?? 0),
+  };
+}
+
+function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQuotation {
+  const itemsRaw = (raw.quotation_items ?? raw.QuotationItems) as { id?: number; ID?: number }[] | undefined;
+  return {
+    id: Number(raw.id ?? raw.ID ?? idx + 1),
+    quotation_id: String(raw.quotation_id ?? raw.QuotationID ?? ''),
+    vendor_name: String(raw.vendor_name ?? raw.VendorName ?? 'Unknown Vendor'),
+    total_quoted_amount: Number(raw.total_quoted_amount ?? raw.TotalQuotedAmount ?? 0),
+    extraction_status: String(raw.extraction_status ?? raw.ExtractionStatus ?? 'Completed'),
+    quotation_items: Array.isArray(itemsRaw)
+      ? itemsRaw.map((it, i) => ({ id: Number(it.id ?? it.ID ?? i + 1) }))
+      : [],
+  };
+}
+
+function normalizeProjectDetail(raw: Record<string, unknown>): ProjectDetail {
+  const boqRaw = (raw.master_boq_items ?? raw.MasterBOQItems) as Record<string, unknown>[] | undefined;
+  const quotesRaw = (raw.vendor_quotations ?? raw.VendorQuotations) as Record<string, unknown>[] | undefined;
+
+  return {
+    id: Number(raw.id ?? raw.ID ?? 0),
+    project_id: String(raw.project_id ?? raw.ProjectID ?? ''),
+    title: String(raw.title ?? raw.Title ?? 'Untitled Tender'),
+    client_name: String(raw.client_name ?? raw.ClientName ?? ''),
+    location: String(raw.location ?? raw.Location ?? ''),
+    currency: String(raw.currency ?? raw.Currency ?? 'TRY'),
+    status: String(raw.status ?? raw.Status ?? 'Open'),
+    master_boq_items: Array.isArray(boqRaw) ? boqRaw.map(normalizeBOQItem) : [],
+    vendor_quotations: Array.isArray(quotesRaw) ? quotesRaw.map(normalizeQuotation) : [],
+  };
 }
 
 export default function ProjectWorkspacePage() {
@@ -46,11 +88,9 @@ export default function ProjectWorkspacePage() {
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [reconcilingId, setReconcilingId] = useState<number | null>(null);
 
-  // Master BOQ upload state
   const [boqFile, setBoqFile] = useState<File | null>(null);
   const [uploadingBoq, setUploadingBoq] = useState(false);
 
-  // Vendor Quotation upload state
   const [vendorName, setVendorName] = useState('');
   const [quoteFile, setQuoteFile] = useState<File | null>(null);
   const [uploadingQuote, setUploadingQuote] = useState(false);
@@ -84,8 +124,8 @@ export default function ProjectWorkspacePage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiRequest<ProjectDetail>(`/api/v1/projects/${projectId}`);
-      setProject(data);
+      const data = await apiRequest<Record<string, unknown>>(`/api/v1/projects/${projectId}`);
+      setProject(normalizeProjectDetail(data));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load workspace');
     } finally {
@@ -108,14 +148,19 @@ export default function ProjectWorkspacePage() {
       const formData = new FormData();
       formData.append('file', boqFile);
 
-      const res = await apiRequest<{ uploaded: number }>(
+      const res = await apiRequest<Record<string, unknown>>(
         `/api/v1/projects/${projectId}/boq-items/upload`,
         {
           method: 'POST',
           body: formData,
         }
       );
-      setInfoBanner(`Imported ${res.uploaded} Master BOQ items from "${boqFile.name}".`);
+      const uploadedCount = Number(res?.uploaded ?? res?.count ?? 0);
+      setInfoBanner(
+        uploadedCount > 0
+          ? `Imported ${uploadedCount} Master BOQ items from "${boqFile.name}".`
+          : `Uploaded Master BOQ from "${boqFile.name}".`
+      );
       setBoqFile(null);
       const input = document.getElementById('workspace-boq-file') as HTMLInputElement | null;
       if (input) input.value = '';
@@ -129,27 +174,35 @@ export default function ProjectWorkspacePage() {
 
   const handleUploadQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!vendorName.trim() || !quoteFile) return;
+    if (!quoteFile) return;
 
     setUploadingQuote(true);
     setError(null);
     setInfoBanner(null);
     try {
       const formData = new FormData();
-      formData.append('vendor_name', vendorName.trim());
+      if (vendorName.trim()) {
+        formData.append('vendor_name', vendorName.trim());
+      }
       formData.append('file', quoteFile);
 
-      const res = await apiRequest<{ cached: boolean; quotation: { quotation_id: string } }>(
+      const res = await apiRequest<Record<string, unknown>>(
         `/api/v1/projects/${projectId}/quotations/upload`,
         {
           method: 'POST',
           body: formData,
         }
       );
+      const nestedQuotation = (res?.quotation as Record<string, unknown> | undefined) ?? res;
+      const qCode = String(
+        nestedQuotation?.quotation_id ?? nestedQuotation?.QuotationID ?? ''
+      );
+      const isCached = Boolean(res?.cached);
+
       setInfoBanner(
-        res.cached
-          ? `Identical document already exists in this project (${res.quotation.quotation_id}).`
-          : `Uploaded quotation "${quoteFile.name}" (${res.quotation.quotation_id}).`
+        isCached
+          ? `Identical document already exists in this project${qCode ? ` (${qCode})` : ''}.`
+          : `Uploaded quotation "${quoteFile.name}"${qCode ? ` (${qCode})` : ''}.`
       );
       setVendorName('');
       setQuoteFile(null);
@@ -192,14 +245,14 @@ export default function ProjectWorkspacePage() {
           {error || 'Project not found'}
         </div>
         <Link href="/" className="text-sm text-amber-400 hover:underline">
-          ← Back to Tenders
+          &larr; Back to Tenders
         </Link>
       </main>
     );
   }
 
-  const boqItems = project.master_boq_items || [];
-  const quotations = project.vendor_quotations || [];
+  const boqItems = project.master_boq_items;
+  const quotations = project.vendor_quotations;
   const baselineTotal = boqItems.reduce(
     (sum, item) => sum + item.estimated_quantity * item.estimated_unit_price,
     0
@@ -207,7 +260,6 @@ export default function ProjectWorkspacePage() {
 
   return (
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
-      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
           <div className="flex items-center gap-3">
@@ -229,13 +281,13 @@ export default function ProjectWorkspacePage() {
             href={`/title-deed-analysis/${project.id}`}
             className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white transition"
           >
-            Tapu / Title Deed →
+            Tapu / Title Deed &rarr;
           </Link>
           <Link
             href={`/comparison-matrix/${project.id}`}
             className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition"
           >
-            Open Comparison Matrix →
+            Open Comparison Matrix &rarr;
           </Link>
           <button
             type="button"
@@ -260,13 +312,12 @@ export default function ProjectWorkspacePage() {
         </div>
       )}
 
-      {/* Section 1: Master BOQ Upload & Table */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
         <div>
           <h2 className="text-lg font-bold text-white">1. Master Bill of Quantities (BOQ)</h2>
           <p className="text-xs text-slate-400">
             Upload your baseline BOQ file (CSV: item_code, description, unit_of_measure,
-            estimated_quantity, estimated_unit_price) • {boqItems.length} items • Baseline:{' '}
+            estimated_quantity, estimated_unit_price) &bull; {boqItems.length} items &bull; Baseline:{' '}
             {baselineTotal.toLocaleString()} {project.currency}
           </p>
         </div>
@@ -314,12 +365,14 @@ export default function ProjectWorkspacePage() {
                     <td className="py-2.5 pr-4 font-mono text-xs text-amber-400">{item.item_code}</td>
                     <td className="py-2.5 pr-4">{item.description}</td>
                     <td className="py-2.5 pr-4 text-slate-400">{item.unit_of_measure}</td>
-                    <td className="py-2.5 pr-4 text-right">{item.estimated_quantity}</td>
                     <td className="py-2.5 pr-4 text-right">
-                      {item.estimated_unit_price.toLocaleString()}
+                      {(item.estimated_quantity ?? 0).toLocaleString()}
+                    </td>
+                    <td className="py-2.5 pr-4 text-right">
+                      {(item.estimated_unit_price ?? 0).toLocaleString()}
                     </td>
                     <td className="py-2.5 text-right font-semibold">
-                      {(item.estimated_quantity * item.estimated_unit_price).toLocaleString()}{' '}
+                      {((item.estimated_quantity ?? 0) * (item.estimated_unit_price ?? 0)).toLocaleString()}{' '}
                       {project.currency}
                     </td>
                   </tr>
@@ -330,12 +383,11 @@ export default function ProjectWorkspacePage() {
         </div>
       </section>
 
-      {/* Section 2: Vendor Quotation Documents */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
         <div>
           <h2 className="text-lg font-bold text-white">2. Vendor Quotations ({quotations.length})</h2>
           <p className="text-xs text-slate-400">
-            Upload contractor quotation documents (PDF, Excel, or CSV) or receive submissions via
+            Upload contractor quotation documents (PDF, Image, or CSV) or receive submissions via
             tender code <span className="font-mono text-amber-400">{project.project_id}</span>.
           </p>
         </div>
@@ -346,8 +398,7 @@ export default function ProjectWorkspacePage() {
         >
           <input
             type="text"
-            required
-            placeholder="Vendor / Contractor Name"
+            placeholder="Vendor Name (optional for AI PDF/scan)"
             value={vendorName}
             onChange={(e) => setVendorName(e.target.value)}
             className="md:col-span-4 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500"
@@ -356,7 +407,7 @@ export default function ProjectWorkspacePage() {
             id="workspace-quote-file"
             type="file"
             required
-            accept=".pdf,.xlsx,.xls,.csv"
+            accept=".pdf,.png,.jpg,.jpeg,.csv"
             onChange={(e) => setQuoteFile(e.target.files?.[0] || null)}
             className="md:col-span-6 rounded-xl border border-dashed border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
           />
@@ -365,7 +416,7 @@ export default function ProjectWorkspacePage() {
             disabled={uploadingQuote || !quoteFile}
             className="md:col-span-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white transition"
           >
-            {uploadingQuote ? 'Uploading...' : 'Upload Quote'}
+            {uploadingQuote ? 'Extracting...' : 'Upload Quote'}
           </button>
         </form>
 
@@ -394,10 +445,10 @@ export default function ProjectWorkspacePage() {
                     <td className="py-3 pr-4 font-mono text-xs text-blue-400">{q.quotation_id}</td>
                     <td className="py-3 pr-4 font-medium text-white">{q.vendor_name}</td>
                     <td className="py-3 pr-4 text-xs text-slate-400">
-                      {q.extraction_status} • {q.quotation_items?.length ?? 0} line(s)
+                      {q.extraction_status} &bull; {q.quotation_items.length} line(s)
                     </td>
                     <td className="py-3 pr-4 text-right font-semibold">
-                      {q.total_quoted_amount.toLocaleString()} {project.currency}
+                      {((q.total_quoted_amount ?? 0) / 100).toLocaleString()} {project.currency}
                     </td>
                     <td className="py-3 text-right space-x-2">
                       <button
@@ -406,7 +457,7 @@ export default function ProjectWorkspacePage() {
                         disabled={
                           reconcilingId === q.id ||
                           boqItems.length === 0 ||
-                          (q.quotation_items?.length ?? 0) === 0
+                          q.quotation_items.length === 0
                         }
                         className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition"
                       >

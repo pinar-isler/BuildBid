@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"buildbid/backend/internal/config"
 	"buildbid/backend/internal/models"
+	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
@@ -36,11 +38,7 @@ type UpsertTitleDeedRequest struct {
 }
 
 func maskNationalID(raw string) string {
-	cleaned := strings.TrimSpace(raw)
-	if len(cleaned) < 4 {
-		return "***********"
-	}
-	return cleaned[:2] + strings.Repeat("*", len(cleaned)-4) + cleaned[len(cleaned)-2:]
+	return services.MaskNationalIDKVKK(raw)
 }
 
 func parseFractionArea(fraction string, totalArea float64) float64 {
@@ -170,6 +168,7 @@ func UpsertTitleDeedByProject(c *fiber.Ctx) error {
 
 	return c.Status(fiber.StatusOK).JSON(saved)
 }
+
 func UploadTitleDeedFile(c *fiber.Ctx) error {
 	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil {
@@ -194,39 +193,76 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 
 	rawBytes, err := io.ReadAll(f)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to read Tapu file"})
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to read uploaded Tapu file"})
 	}
 
-	// Extract readable ASCII/UTF-8 text tokens from PDF/text payload
-	cleanText := string(bytes.Map(func(r rune) rune {
-		if r >= 32 && r <= 126 || r == '\n' || r > 127 {
-			return r
-		}
-		return ' '
-	}, rawBytes))
-
-	extractField := func(pattern, fallback string) string {
-		re := regexp.MustCompile(`(?i)` + pattern)
-		m := re.FindStringSubmatch(cleanText)
-		if len(m) >= 2 && strings.TrimSpace(m[1]) != "" {
-			return strings.TrimSpace(m[1])
-		}
-		return fallback
+	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	if ext == ".jpg" {
+		ext = ".jpeg"
 	}
 
-	province := extractField(`(?:Province|İl|Il)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "İstanbul")
-	district := extractField(`(?:District|İlçe|Ilce)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "Şile")
-	neighborhood := extractField(`(?:Neighborhood|Mahalle)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,50})`, "Balibey")
-	blockNo := extractField(`(?:Block|Ada)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "142")
-	parcelNo := extractField(`(?:Parcel|Parsel)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "8")
-	sheetNo := extractField(`(?:Sheet|Pafta)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "G22-B-04")
-	landUse := extractField(`(?:Land\s*Use|Nitelik)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "Arsa")
+	var (
+		province     string
+		district     string
+		neighborhood string
+		blockNo      string
+		parcelNo     string
+		sheetNo      string
+		landUse      string
+		totalArea    float64
+		shareholders []services.ExtractedShareholder
+	)
 
-	areaStr := extractField(`(?:Area|Yüzölçümü|Yuzolcumu|m2)\s*[:\-]?\s*([0-9]+(?:[.,][0-9]+)?)`, "1250")
-	areaStr = strings.ReplaceAll(areaStr, ",", ".")
-	totalArea, err := strconv.ParseFloat(areaStr, 64)
-	if err != nil || totalArea <= 0 {
-		totalArea = 1250.0
+	if services.HasAIProviderConfigured() && (ext == ".pdf" || ext == ".png" || ext == ".jpeg") {
+		extracted, aiErr := services.ExtractTitleDeedDocument(c.UserContext(), rawBytes, ext)
+		if aiErr != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": aiErr.Error()})
+		}
+		province = extracted.Province
+		district = extracted.District
+		blockNo = extracted.BlockNo
+		parcelNo = extracted.ParcelNo
+		totalArea = extracted.TotalAreaM2
+		shareholders = extracted.Shareholders
+	} else {
+		cleanText := string(bytes.Map(func(r rune) rune {
+			if r >= 32 && r <= 126 || r == '\n' || r > 127 {
+				return r
+			}
+			return ' '
+		}, rawBytes))
+
+		extractField := func(pattern, fallback string) string {
+			re := regexp.MustCompile(`(?i)` + pattern)
+			m := re.FindStringSubmatch(cleanText)
+			if len(m) >= 2 && strings.TrimSpace(m[1]) != "" {
+				return strings.TrimSpace(m[1])
+			}
+			return fallback
+		}
+
+		province = extractField(`(?:Province|İl|Il)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "İstanbul")
+		district = extractField(`(?:District|İlçe|Ilce)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "Şile")
+		neighborhood = extractField(`(?:Neighborhood|Mahalle)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,50})`, "Balibey")
+		blockNo = extractField(`(?:Block|Ada)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "142")
+		parcelNo = extractField(`(?:Parcel|Parsel)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "8")
+		sheetNo = extractField(`(?:Sheet|Pafta)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "G22-B-04")
+		landUse = extractField(`(?:Land\s*Use|Nitelik)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "Arsa")
+
+		areaStr := extractField(`(?:Area|Yüzölçümü|Yuzolcumu|m2)\s*[:\-]?\s*([0-9]+(?:[.,][0-9]+)?)`, "1250")
+		areaStr = strings.ReplaceAll(areaStr, ",", ".")
+		totalArea, err = strconv.ParseFloat(areaStr, 64)
+		if err != nil || totalArea <= 0 {
+			totalArea = 1250.0
+		}
+		shareholders = []services.ExtractedShareholder{
+			{
+				FullName:         "Primary Landowner (Extracted from Tapu)",
+				MaskedNationalID: maskNationalID("12345678901"),
+				ShareFraction:    "1/1",
+				ComputedAreaM2:   totalArea,
+			},
+		}
 	}
 
 	var saved models.TitleDeedRecord
@@ -253,20 +289,23 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 			return err
 		}
 
-		equities := []models.ShareholderEquity{
-			{
-				TitleDeedRecordID: saved.ID,
-				ShareholderID:     fmt.Sprintf("SH-%d-1", saved.ID),
-				FullName:          "Primary Landowner (Extracted from Tapu)",
-				MaskedNationalID:  maskNationalID("12345678901"),
-				ShareFraction:     "1/1",
-				ComputedAreaM2:    totalArea,
-			},
+		if len(shareholders) > 0 {
+			equities := make([]models.ShareholderEquity, 0, len(shareholders))
+			for idx, sh := range shareholders {
+				equities = append(equities, models.ShareholderEquity{
+					TitleDeedRecordID: saved.ID,
+					ShareholderID:     fmt.Sprintf("SH-%d-%d", saved.ID, idx+1),
+					FullName:          sh.FullName,
+					MaskedNationalID:  maskNationalID(sh.MaskedNationalID),
+					ShareFraction:     sh.ShareFraction,
+					ComputedAreaM2:    sh.ComputedAreaM2,
+				})
+			}
+			if err := tx.Create(&equities).Error; err != nil {
+				return err
+			}
+			saved.ShareholderEquities = equities
 		}
-		if err := tx.Create(&equities).Error; err != nil {
-			return err
-		}
-		saved.ShareholderEquities = equities
 		return nil
 	})
 

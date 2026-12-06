@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
-import TopNav from '@/components/TopNav';
+import { Suspense } from "react";
+import TopNav from "@/components/TopNav";
 
 export const metadata: Metadata = {
   title: 'BuildBid Dashboard',
@@ -15,8 +16,14 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-screen bg-slate-950 text-slate-100 antialiased">
-        <TopNav />
-        <main className="p-6 max-w-7xl mx-auto">{children}</main>
+        <Suspense fallback={<div className="h-16 border-b border-slate-800" />}>
+          <TopNav />
+        </Suspense>
+        <main className="p-6 max-w-7xl mx-auto">
+          <Suspense fallback={<div className="text-slate-400">Loading workspace...</div>}>
+            {children}
+          </Suspense>
+        </main>
       </body>
     </html>
   );

@@ -5,22 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/pinar-isler/BuildBid/validation/extraction"
+	"github.com/pinar-isler/BuildBid/validation/extraction/providers"
 )
 
-const usage = "Usage: extract DOCUMENT --kind quotation|title_deed [--mock-response PATH] [--repo-root PATH]"
+const usage = "Usage: extract DOCUMENT --kind quotation|title_deed [--provider mock|gemini|openai] [--fallback-provider gemini|openai] [--model NAME] [--mock-response PATH] [--repo-root PATH]"
 
 type options struct {
-	input        string
-	kind         string
-	response     string
-	repoRoot     string
-	explicit     bool
-	inputPresent bool
+	input            string
+	kind             string
+	provider         string
+	fallbackProvider string
+	model            string
+	response         string
+	repoRoot         string
+	explicit         bool
+	inputPresent     bool
 }
 
 func main() {
@@ -46,22 +52,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	validators, err := extraction.LoadValidators(os.DirFS(filepath.Join(root, "Schemas")))
+	loadDotEnvIfPresent(root)
+
+	schemasFS := os.DirFS(filepath.Join(root, "Schemas"))
+	validators, err := extraction.LoadValidators(schemasFS)
 	if err != nil {
 		fmt.Fprintln(stderr, "The local canonical extraction schemas could not be loaded.")
 		return 2
 	}
-	var provider extraction.Provider
-	if opt.explicit {
-		provider = extraction.MockResponseProvider{Path: opt.response}
-	} else {
-		provider, err = extraction.NewMockProvider(os.DirFS(filepath.Join(root, "validation", "corpus", "v1")))
-		if err != nil {
-			fmt.Fprintln(stderr, "The local extraction replay corpus could not be loaded.")
-			return 2
-		}
+
+	provider, err := buildProvider(opt, root, schemasFS)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
-	pipeline, err := extraction.NewPipeline(provider, validators, extraction.DefaultMaxBytes)
+
+	pipeline, err := extraction.NewPipeline(provider, validators, 25*1024*1024)
 	if err != nil {
 		fmt.Fprintln(stderr, "The local extraction pipeline could not be initialized.")
 		return 2
@@ -86,9 +92,95 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+func loadDotEnvIfPresent(root string) {
+	for _, p := range []string{".env", filepath.Join(root, ".env"), filepath.Join(root, "backend", ".env")} {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			k, v, ok := strings.Cut(line, "=")
+			if !ok {
+				continue
+			}
+			k = strings.TrimSpace(k)
+			v = strings.Trim(strings.TrimSpace(v), `"'`)
+			if k != "" && os.Getenv(k) == "" {
+				_ = os.Setenv(k, v)
+			}
+		}
+		return
+	}
+}
+
+func buildProvider(opt options, root string, schemasFS fs.FS) (extraction.Provider, error) {
+	mode := strings.ToLower(strings.TrimSpace(opt.provider))
+	if mode == "" {
+		mode = "mock"
+	}
+
+	if mode == "mock" {
+		if opt.explicit {
+			return extraction.MockResponseProvider{Path: opt.response}, nil
+		}
+		p, err := extraction.NewMockProvider(os.DirFS(filepath.Join(root, "validation", "corpus", "v1")))
+		if err != nil {
+			return nil, errors.New("The local extraction replay corpus could not be loaded.")
+		}
+		return p, nil
+	}
+
+	primary, err := makeLiveProvider(mode, opt.model, schemasFS)
+	if err != nil {
+		return nil, err
+	}
+
+	fbMode := strings.ToLower(strings.TrimSpace(opt.fallbackProvider))
+	if fbMode == "" {
+		return primary, nil
+	}
+	secondary, err := makeLiveProvider(fbMode, "", schemasFS)
+	if err != nil {
+		return nil, err
+	}
+	return providers.FallbackProvider{Primary: primary, Secondary: secondary}, nil
+}
+
+func makeLiveProvider(name, model string, schemasFS fs.FS) (extraction.Provider, error) {
+	opts := providers.Options{
+		Model:     model,
+		LookupEnv: os.LookupEnv,
+	}
+	switch name {
+	case "gemini":
+		if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) == "" && strings.TrimSpace(os.Getenv("GOOGLE_API_KEY")) == "" {
+			return nil, errors.New("GEMINI_API_KEY or GOOGLE_API_KEY must be set for --provider gemini")
+		}
+		return providers.NewGeminiProvider(http.DefaultTransport, schemasFS, opts)
+	case "openai":
+		if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) == "" {
+			return nil, errors.New("OPENAI_API_KEY must be set for --provider openai")
+		}
+		return providers.NewOpenAIProvider(http.DefaultTransport, schemasFS, opts)
+	default:
+		return nil, fmt.Errorf("unsupported provider %q (use mock, gemini, or openai)", name)
+	}
+}
+
 func parseArgs(args []string) (options, bool, error) {
 	var opt options
-	flags := map[string]*string{"--kind": &opt.kind, "--mock-response": &opt.response, "--repo-root": &opt.repoRoot}
+	flags := map[string]*string{
+		"--kind":              &opt.kind,
+		"--provider":          &opt.provider,
+		"--fallback-provider": &opt.fallbackProvider,
+		"--model":             &opt.model,
+		"--mock-response":     &opt.response,
+		"--repo-root":         &opt.repoRoot,
+	}
 	positionalOnly := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
