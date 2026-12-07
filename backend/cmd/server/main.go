@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -8,11 +9,15 @@ import (
 	"strings"
 
 	"buildbid/backend/internal/config"
+	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/routes"
+	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 )
 
@@ -27,8 +32,8 @@ func loadEnv() {
 	if _, callerFile, _, ok := runtime.Caller(0); ok {
 		serverDir := filepath.Dir(callerFile)
 		candidates = append(candidates,
-			filepath.Join(serverDir, "..", "..", ".env"),       // BuildBid/backend/.env
-			filepath.Join(serverDir, "..", "..", "..", ".env"), // BuildBid/.env
+			filepath.Join(serverDir, "..", "..", ".env"),
+			filepath.Join(serverDir, "..", "..", "..", ".env"),
 		)
 	}
 
@@ -44,16 +49,100 @@ func loadEnv() {
 	log.Println("No .env file loaded; using system environment variables")
 }
 
+func errorHandler(c *fiber.Ctx, err error) error {
+	reqID, _ := c.Locals("request_id").(string)
+	if reqID == "" {
+		reqID = uuid.NewString()
+		c.Set("X-Request-ID", reqID)
+	}
+
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) {
+		if appErr.Err != nil {
+			log.Printf("[req_id=%s] [%s] %s: %v", reqID, appErr.Code, appErr.Message, appErr.Err)
+		}
+		return c.Status(appErr.Status).JSON(apperrors.ErrorEnvelope{
+			Error: apperrors.ErrorBody{
+				Code:      appErr.Code,
+				Message:   appErr.Message,
+				Details:   appErr.Details,
+				RequestID: reqID,
+			},
+		})
+	}
+
+	var fiberErr *fiber.Error
+	if errors.As(err, &fiberErr) {
+		code := apperrors.CodeValidationFailed
+		switch fiberErr.Code {
+		case fiber.StatusRequestEntityTooLarge:
+			code = apperrors.CodeFileTooLarge
+		case fiber.StatusUnsupportedMediaType:
+			code = apperrors.CodeFileTypeNotAllowed
+		case fiber.StatusUnauthorized:
+			code = apperrors.CodeAuthUnauthorized
+		case fiber.StatusForbidden:
+			code = apperrors.CodeAuthForbidden
+		case fiber.StatusNotFound:
+			code = apperrors.CodeNotFound
+		case fiber.StatusConflict:
+			code = apperrors.CodeConflict
+		case fiber.StatusTooManyRequests:
+			code = apperrors.CodeRateLimited
+		case fiber.StatusInternalServerError:
+			code = apperrors.CodeInternalError
+		}
+		msg := strings.TrimSpace(fiberErr.Message)
+		if msg == "" || fiberErr.Code >= 500 {
+			msg = messages.ErrInternal
+		}
+		if fiberErr.Code >= 500 {
+			log.Printf("[req_id=%s] [%s] fiber error (%d): %v", reqID, code, fiberErr.Code, err)
+		}
+		return c.Status(fiberErr.Code).JSON(apperrors.ErrorEnvelope{
+			Error: apperrors.ErrorBody{
+				Code:      code,
+				Message:   msg,
+				RequestID: reqID,
+			},
+		})
+	}
+
+	log.Printf("[req_id=%s] [%s] unhandled error: %v", reqID, apperrors.CodeInternalError, err)
+	return c.Status(fiber.StatusInternalServerError).JSON(apperrors.ErrorEnvelope{
+		Error: apperrors.ErrorBody{
+			Code:      apperrors.CodeInternalError,
+			Message:   messages.ErrInternal,
+			RequestID: reqID,
+		},
+	})
+}
+
 func main() {
 	loadEnv()
 
+	if _, err := services.GetJWTSecret(); err != nil {
+		log.Fatalf("Startup failed: %v", err)
+	}
+
 	config.ConnectDatabase()
+	services.SeedInitialAdmin(config.DB)
 
 	app := fiber.New(fiber.Config{
-		AppName:   "BuildBid API",
-		BodyLimit: 25 * 1024 * 1024, // 25 MB max upload size
+		AppName:      "BuildBid API",
+		BodyLimit:    25 * 1024 * 1024,
+		ErrorHandler: errorHandler,
 	})
 
+	app.Use(func(c *fiber.Ctx) error {
+		reqID := strings.TrimSpace(c.Get("X-Request-ID"))
+		if reqID == "" {
+			reqID = uuid.NewString()
+		}
+		c.Locals("request_id", reqID)
+		c.Set("X-Request-ID", reqID)
+		return c.Next()
+	})
 	app.Use(recover.New())
 	app.Use(logger.New())
 

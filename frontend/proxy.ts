@@ -1,43 +1,78 @@
-import { NextResponse } from 'next/server';
-import type { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 
-const LANDOWNER_ROUTES = [
-  '/workspace',
-  '/title-deed-analysis',
-  '/reconcile',
-  '/comparison-matrix',
-];
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
-export function proxy(request: NextRequest) {
-  const role = request.cookies.get('buildbid_role')?.value;
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Allow login page and Next.js internal assets
-  if (pathname.startsWith('/login') || pathname.startsWith('/_next') || pathname === '/favicon.ico') {
+  if (
+    pathname.startsWith('/_next') ||
+    pathname.startsWith('/api') ||
+    pathname === '/favicon.ico'
+  ) {
     return NextResponse.next();
   }
 
-  // 1. No verified role cookie -> send to /login
-  if (!role) {
+  const isAuthPage = pathname === '/login' || pathname === '/signup';
+  const cookieHeader = request.headers.get('cookie') || '';
+
+  if (!cookieHeader) {
+    if (isAuthPage) {
+      return NextResponse.next();
+    }
     return NextResponse.redirect(new URL('/login', request.url));
   }
 
-  // 2. Contractor trying to access Landowner routes -> redirect to /contractor
-  const isLandownerRoute =
-    pathname === '/' || LANDOWNER_ROUTES.some((route) => pathname.startsWith(route));
+  try {
+    const meRes = await fetch(`${API_BASE}/auth/me`, {
+      method: 'GET',
+      headers: {
+        Cookie: cookieHeader,
+      },
+      cache: 'no-store',
+    });
 
-  if (role === 'CONTRACTOR' && isLandownerRoute) {
-    return NextResponse.redirect(new URL('/contractor', request.url));
+    if (!meRes.ok) {
+      if (isAuthPage) {
+        return NextResponse.next();
+      }
+      return NextResponse.redirect(new URL('/login', request.url));
+    }
+
+    const mePayload = await meRes.json();
+    const role = String(mePayload?.data?.role || mePayload?.role || '').toUpperCase();
+
+    if (isAuthPage) {
+      const target =
+        role === 'ADMIN' ? '/admin' : role === 'CONTRACTOR' ? '/contractor' : '/';
+      return NextResponse.redirect(new URL(target, request.url));
+    }
+
+    if (pathname.startsWith('/admin') && role !== 'ADMIN') {
+      const fallback = role === 'CONTRACTOR' ? '/contractor' : '/';
+      return NextResponse.redirect(new URL(fallback, request.url));
+    }
+
+    const isLandownerOnlyRoute =
+      pathname === '/' ||
+      pathname.startsWith('/workspace') ||
+      pathname.startsWith('/title-deed-analysis') ||
+      pathname.startsWith('/comparison-matrix') ||
+      pathname.startsWith('/reconcile');
+
+    if (role === 'CONTRACTOR' && isLandownerOnlyRoute) {
+      return NextResponse.redirect(new URL('/contractor', request.url));
+    }
+
+    return NextResponse.next();
+  } catch {
+    if (isAuthPage) {
+      return NextResponse.next();
+    }
+    return NextResponse.redirect(new URL('/login', request.url));
   }
-
-  // 3. Landowner trying to access Contractor portal -> redirect to /
-  if (role === 'LANDOWNER' && pathname.startsWith('/contractor')) {
-    return NextResponse.redirect(new URL('/', request.url));
-  }
-
-  return NextResponse.next();
 }
 
 export const config = {
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
 };

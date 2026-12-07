@@ -1,43 +1,64 @@
-'use client';
+﻿'use client';
 
-import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useState } from 'react';
 
-type UserRole = 'LANDOWNER' | 'CONTRACTOR';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export default function LoginPage() {
   const router = useRouter();
-  const [selectedRole, setSelectedRole] = useState<UserRole>('LANDOWNER');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
+    setError(null);
 
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      // TODO: Swap with real Go Fiber endpoint once Pınar exposes /api/v1/auth/login
-      // const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/auth/login`, { ... });
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          email: trimmedEmail,
+          password,
+        }),
+      });
 
-      const mockUser = {
-        name: selectedRole === 'LANDOWNER' ? 'Malek Mozayen' : 'Yıldız İnşaat A.Ş.',
-        email: email || (selectedRole === 'LANDOWNER' ? 'landowner@buildbid.tr' : 'teklif@yildizinsaat.tr'),
-        role: selectedRole,
-      };
+      const payload = await res.json();
+      if (!res.ok) {
+        setError(payload?.error?.message || 'Invalid email or password.');
+        return;
+      }
 
-      // Set cookies so Next.js Edge Middleware can enforce role-based routing
-      document.cookie = `buildbid_role=${selectedRole}; path=/; max-age=86400; SameSite=Lax`;
-      document.cookie = `buildbid_user=${encodeURIComponent(JSON.stringify(mockUser))}; path=/; max-age=86400; SameSite=Lax`;
-
-      if (selectedRole === 'LANDOWNER') {
-        router.push('/');
-      } else {
+      const role = String(payload?.data?.role || 'LANDOWNER').toUpperCase();
+      if (role === 'ADMIN') {
+        router.push('/admin');
+      } else if (role === 'CONTRACTOR') {
         router.push('/contractor');
+      } else {
+        router.push('/');
       }
       router.refresh();
+    } catch {
+      setError('Unable to reach the authentication service. Please try again.');
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
@@ -48,44 +69,17 @@ export default function LoginPage() {
           <span className="inline-block px-3 py-1 text-xs font-semibold tracking-wider uppercase rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 mb-3">
             BuildBid Procurement Portal
           </span>
-          <h1 className="text-2xl font-bold text-white">Select Role & Sign In</h1>
+          <h1 className="text-2xl font-bold text-white">Sign In</h1>
           <p className="text-sm text-slate-400 mt-1">
-            Verify your workspace role to continue
+            Sign in with your email and password to access your workspace
           </p>
         </div>
 
-        {/* Role Selector Cards */}
-        <div className="grid grid-cols-2 gap-3 mb-6">
-          <button
-            type="button"
-            onClick={() => setSelectedRole('LANDOWNER')}
-            className={`p-4 rounded-xl border text-left transition ${
-              selectedRole === 'LANDOWNER'
-                ? 'border-amber-500 bg-amber-500/10 text-white'
-                : 'border-slate-800 bg-slate-950/50 text-slate-400 hover:border-slate-700'
-            }`}
-          >
-            <div className="font-semibold text-sm">Landowner</div>
-            <div className="text-xs text-slate-400 mt-1">
-              Arsa Sahibi • Tapu & Bid Comparison
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSelectedRole('CONTRACTOR')}
-            className={`p-4 rounded-xl border text-left transition ${
-              selectedRole === 'CONTRACTOR'
-                ? 'border-blue-500 bg-blue-500/10 text-white'
-                : 'border-slate-800 bg-slate-950/50 text-slate-400 hover:border-slate-700'
-            }`}
-          >
-            <div className="font-semibold text-sm">Contractor</div>
-            <div className="text-xs text-slate-400 mt-1">
-              Müteahhit • Submit Tender Quote
-            </div>
-          </button>
-        </div>
+        {error && (
+          <div className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleLogin} className="space-y-4">
           <div>
@@ -94,13 +88,11 @@ export default function LoginPage() {
             </label>
             <input
               type="email"
+              required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder={
-                selectedRole === 'LANDOWNER'
-                  ? 'landowner@buildbid.tr'
-                  : 'teklif@contractor.tr'
-              }
+              placeholder="name@example.com"
               className="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-amber-500"
             />
           </div>
@@ -109,25 +101,41 @@ export default function LoginPage() {
             <label className="block text-xs font-medium text-slate-300 mb-1">
               Password
             </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-amber-500"
-            />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter your password"
+                className="w-full px-3.5 py-2.5 pr-16 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-amber-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white"
+              >
+                {showPassword ? 'Hide' : 'Show'}
+              </button>
+            </div>
           </div>
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={submitting}
             className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
           >
-            {loading
-              ? 'Verifying Role...'
-              : `Continue as ${selectedRole === 'LANDOWNER' ? 'Landowner' : 'Contractor'}`}
+            {submitting ? 'Signing In...' : 'Sign In'}
           </button>
         </form>
+
+        <p className="mt-6 text-center text-xs text-slate-400">
+          Need an account?{' '}
+          <Link href="/signup" className="font-semibold text-amber-400 hover:underline">
+            Create an account
+          </Link>
+        </p>
       </div>
     </div>
   );

@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,7 +34,7 @@ const (
 // ExtractionCacheEntry stores raw validated AI extraction responses keyed by
 // document SHA-256 + prompt version + model + schema version.
 type ExtractionCacheEntry struct {
-	ID              uint      `gorm:"primaryKey"`
+	ID              uint `gorm:"primaryKey"`
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	CacheKey        string `gorm:"size:128;uniqueIndex;not null"`
@@ -410,7 +412,7 @@ func computeFractionArea(fraction string, totalArea float64) float64 {
 // (0.60 candidate / 0.68 auto-match / 0.08 ambiguity margin + Turkish spec & unit rules).
 func ReconcileWithValidationMatcher(qItems []models.QuotationItem, boqItems []models.MasterBOQItem) ([]models.ReconciliationRecord, error) {
 	if len(boqItems) == 0 {
-		return nil, errors.New("proje için Master BOQ kalemi tanımlı değil")
+		return nil, errors.New("no Master BOQ items defined for project")
 	}
 
 	boqByCode := make(map[string]models.MasterBOQItem, len(boqItems))
@@ -471,4 +473,8 @@ func ReconcileWithValidationMatcher(qItems []models.QuotationItem, boqItems []mo
 	}
 
 	return records, nil
+}
+func ComputeSHA256(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }

@@ -58,7 +58,10 @@ export default function TendersOverviewPage() {
   }, []);
 
   useEffect(() => {
-    loadTenders();
+    const timer = setTimeout(() => {
+      void loadTenders();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [loadTenders]);
 
   const handleOpenWorkspace = (id: number) => {

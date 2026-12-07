@@ -2,58 +2,100 @@ package routes
 
 import (
 	"os"
+	"strings"
+	"time"
 
+	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/handlers"
+	"buildbid/backend/internal/messages"
+	"buildbid/backend/internal/middleware"
+	"buildbid/backend/internal/models"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/limiter"
 )
 
 func SetupRoutes(app *fiber.App) {
 	corsOrigin := os.Getenv("CORS_ORIGIN")
-	if corsOrigin == "" {
+	if strings.TrimSpace(corsOrigin) == "" {
 		corsOrigin = "http://localhost:3000"
 	}
 
 	app.Use(cors.New(cors.Config{
-		AllowOrigins: corsOrigin,
-		AllowHeaders: "Origin, Content-Type, Accept, Authorization",
-		AllowMethods: "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+		AllowOrigins:     corsOrigin,
+		AllowCredentials: true,
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, X-Request-ID",
+		AllowMethods:     "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 	}))
 
 	app.Get("/health", func(c *fiber.Ctx) error {
-		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+		return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
 			"status":  "ok",
 			"service": "buildbid-backend",
-		})
+		}, "Service healthy.")
 	})
 
 	api := app.Group("/api/v1")
 	api.Get("/", func(c *fiber.Ctx) error {
-		return c.JSON(fiber.Map{
-			"message": "BuildBid API v1 ready",
-		})
+		return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+			"service": "buildbid-api",
+			"version": "v1",
+		}, "BuildBid API v1 ready.")
 	})
 
-	projects := api.Group("/projects")
-	projects.Post("/", handlers.CreateProject)
+	authRateLimit := limiter.New(limiter.Config{
+		Max:        20,
+		Expiration: 1 * time.Minute,
+		LimitReached: func(c *fiber.Ctx) error {
+			return apperrors.New(fiber.StatusTooManyRequests, apperrors.CodeRateLimited, messages.ErrRateLimited)
+		},
+	})
+
+	auth := api.Group("/auth")
+	auth.Post("/signup", authRateLimit, handlers.Signup)
+	auth.Post("/login", authRateLimit, handlers.Login)
+	auth.Post("/logout", handlers.Logout)
+	auth.Get("/me", middleware.RequireAuth, handlers.Me)
+
+	protected := api.Group("/", middleware.RequireAuth)
+
+	notifications := protected.Group("/notifications")
+	notifications.Get("/", handlers.GetNotifications)
+	notifications.Patch("/read-all", handlers.MarkAllNotificationsRead)
+	notifications.Patch("/:id/read", handlers.MarkNotificationRead)
+
+	projects := protected.Group("/projects")
+	projects.Post("/", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateProject)
 	projects.Get("/", handlers.GetProjects)
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Get("/:id", handlers.GetProjectByID)
-	projects.Post("/:projectId/boq-items", handlers.CreateBOQItem)
-	projects.Post("/:projectId/boq-items/upload", handlers.UploadBOQCSV)
-	projects.Get("/:projectId/boq-items", handlers.GetBOQItemsByProject)
-	projects.Post("/:projectId/quotations", handlers.CreateQuotation)
-	projects.Post("/:projectId/quotations/upload", handlers.UploadQuotationFile)
-	projects.Get("/:projectId/quotations", handlers.GetQuotationsByProject)
-	projects.Get("/:projectId/comparison-matrix", handlers.GetComparisonMatrix)
-	projects.Get("/:projectId/title-deed", handlers.GetTitleDeedByProject)
-	projects.Post("/:projectId/title-deed", handlers.UpsertTitleDeedByProject)
-	projects.Post("/:projectId/title-deed/upload", handlers.UploadTitleDeedFile)
-	projects.Delete("/:id", handlers.DeleteProject)
+	projects.Delete("/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteProject)
 
-	api.Get("/quotations/:id", handlers.GetQuotationByID)
-	api.Get("/quotations/:id/reconciliations", handlers.GetReconciliationsByQuotation)
-	api.Post("/quotations/:id/reconcile", handlers.RunReconciliation)
-	api.Patch("/reconciliations/:id", handlers.VerifyReconciliation)
+	projects.Post("/:projectId/boq-items", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateBOQItem)
+	projects.Post("/:projectId/boq-items/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadBOQCSV)
+	projects.Get("/:projectId/boq-items", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetBOQItemsByProject)
+
+	projects.Post("/:projectId/quotations", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.CreateQuotation)
+	projects.Post("/:projectId/quotations/upload", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.UploadQuotationFile)
+	projects.Get("/:projectId/quotations", handlers.GetQuotationsByProject)
+
+	projects.Get("/:projectId/comparison-matrix", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetComparisonMatrix)
+	projects.Get("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetTitleDeedByProject)
+	projects.Post("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UpsertTitleDeedByProject)
+	projects.Post("/:projectId/title-deed/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadTitleDeedFile)
+
+	protected.Get("/quotations/:id", handlers.GetQuotationByID)
+	protected.Get("/quotations/:id/reconciliations", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetReconciliationsByQuotation)
+	protected.Post("/quotations/:id/reconcile", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.RunReconciliation)
+	protected.Patch("/reconciliations/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.VerifyReconciliation)
+
+	admin := protected.Group("/admin", middleware.RequireRole(models.RoleAdmin))
+	admin.Get("/users", handlers.AdminListUsers)
+	admin.Patch("/users/:id/role", handlers.AdminUpdateUserRole)
+	admin.Patch("/users/:id/status", handlers.AdminUpdateUserStatus)
+	admin.Delete("/users/:id", handlers.AdminDeleteUser)
+	admin.Get("/tenders", handlers.AdminListTenders)
+	admin.Delete("/tenders/:id", handlers.AdminDeleteTender)
+	admin.Get("/stats", handlers.AdminGetStats)
 }

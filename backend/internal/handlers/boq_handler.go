@@ -6,11 +6,14 @@ import (
 	"strings"
 
 	"buildbid/backend/internal/config"
+	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/models"
 
 	"github.com/gofiber/fiber/v2"
 )
 
+// CreateBOQItemRequest defines the input payload for adding a single Master BOQ item.
 type CreateBOQItemRequest struct {
 	ItemCode           string  `json:"item_code"`
 	Description        string  `json:"description"`
@@ -19,34 +22,29 @@ type CreateBOQItemRequest struct {
 	EstimatedUnitPrice float64 `json:"estimated_unit_price"`
 }
 
-// CreateBOQItem belirli bir projeye yeni bir MasterBOQItem ekler.
+// CreateBOQItem adds a MasterBOQItem to a tender project.
 func CreateBOQItem(c *fiber.Ctx) error {
-	projectIDParam := c.Params("projectId")
-	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
+	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz proje ID",
-		})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
 	var project models.ProcurementProject
 	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Bağlı proje bulunamadı",
-		})
+		return apperrors.NotFound(messages.ErrProjectNotFound)
 	}
 
 	var req CreateBOQItemRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz JSON gövdesi",
-		})
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
 
+	req.ItemCode = strings.TrimSpace(req.ItemCode)
+	req.Description = strings.TrimSpace(req.Description)
+	req.UnitOfMeasure = strings.TrimSpace(req.UnitOfMeasure)
+
 	if req.ItemCode == "" || req.Description == "" || req.UnitOfMeasure == "" || req.EstimatedQuantity <= 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "item_code, description, unit_of_measure ve pozitif estimated_quantity alanları zorunludur",
-		})
+		return apperrors.BadRequest(messages.ErrValidationFailed)
 	}
 
 	item := models.MasterBOQItem{
@@ -59,35 +57,32 @@ func CreateBOQItem(c *fiber.Ctx) error {
 	}
 
 	if err := config.DB.Create(&item).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":   "Metraj kalemi kaydedilemedi",
-			"details": err.Error(),
-		})
+		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(item)
+	return apperrors.WriteSuccess(c, fiber.StatusCreated, item, messages.MsgBOQUploaded)
 }
 
-// UploadBOQCSV CSV dosyasından toplu MasterBOQItem yükler.
+// UploadBOQCSV bulk-imports MasterBOQItem rows from a CSV file.
 func UploadBOQCSV(c *fiber.Ctx) error {
 	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid project ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
 	var project models.ProcurementProject
 	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Project not found"})
+		return apperrors.NotFound(messages.ErrProjectNotFound)
 	}
 
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "BOQ file is required (field: file)"})
+		return apperrors.BadRequest(messages.ErrFileRequired)
 	}
 
 	file, err := fileHeader.Open()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to open uploaded file"})
+		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
 	defer file.Close()
 
@@ -95,7 +90,7 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 	reader.FieldsPerRecord = -1
 	rows, err := reader.ReadAll()
 	if err != nil || len(rows) == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid or empty CSV file"})
+		return apperrors.New(422, apperrors.CodeFileCorrupt, messages.ErrFileCorrupt)
 	}
 
 	items := make([]models.MasterBOQItem, 0, len(rows))
@@ -130,40 +125,36 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 	}
 
 	if len(items) == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "No valid BOQ rows found. Expected CSV columns: item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price",
-		})
+		return apperrors.BadRequest(messages.ErrValidationFailed)
 	}
 
 	if err := config.DB.Create(&items).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to save BOQ items (check for duplicate item_code values)",
-		})
+		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+	return apperrors.WriteSuccess(c, fiber.StatusCreated, fiber.Map{
 		"uploaded": len(items),
 		"items":    items,
-	})
+	}, messages.MsgBOQUploaded)
 }
 
-// GetBOQItemsByProject belirli bir projenin tüm metraj kalemlerini listeler.
+// GetBOQItemsByProject lists all Master BOQ items for a tender project.
 func GetBOQItemsByProject(c *fiber.Ctx) error {
-	projectIDParam := c.Params("projectId")
-	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
+	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz proje ID",
-		})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
 	var items []models.MasterBOQItem
 	if err := config.DB.Where("procurement_project_id = ?", uint(projectID)).Find(&items).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":   "Metraj kalemleri listelenemedi",
-			"details": err.Error(),
-		})
+		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
 
-	return c.Status(fiber.StatusOK).JSON(items)
+	return apperrors.WriteList(
+		c,
+		fiber.StatusOK,
+		items,
+		fiber.Map{"total": len(items)},
+		messages.MsgBOQRetrieved,
+	)
 }

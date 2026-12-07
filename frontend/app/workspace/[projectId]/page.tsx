@@ -126,7 +126,10 @@ export default function ProjectWorkspacePage() {
   }, [projectId]);
 
   useEffect(() => {
-    loadProject();
+    const timer = setTimeout(() => {
+      void loadProject();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [loadProject]);
 
   const handleDeleteProject = async () => {
@@ -180,7 +183,7 @@ export default function ProjectWorkspacePage() {
       const uploadedCount = Number(res?.uploaded ?? res?.count ?? 0);
       setInfoBanner(
         uploadedCount > 0
-          ? `Imported ${uploadedCount} Master BOQ items from "${boqFile.name}".`
+          ? `Imported ${uploadedCount} Master BOQ items from "${boqFile.name}".` //fix extension 
           : `Uploaded Master BOQ from "${boqFile.name}".`
       );
       setBoqFile(null);

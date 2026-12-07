@@ -55,7 +55,10 @@ export default function TitleDeedAnalysisPage() {
   }, [projectId]);
 
   useEffect(() => {
-    loadTitleDeed();
+    const timer = setTimeout(() => {
+      void loadTitleDeed();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [loadTitleDeed]);
 
   const handleUploadTapu = async (e: React.FormEvent) => {

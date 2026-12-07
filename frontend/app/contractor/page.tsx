@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
 
 interface TenderSummary {
@@ -12,7 +12,21 @@ interface TenderSummary {
   status: string;
 }
 
+interface AuthUser {
+  id?: number | string;
+  email?: string;
+}
+
+const LEGACY_STORAGE_KEY = 'buildbid_contractor_tenders';
+
+function getStorageKey(user: AuthUser | null): string | null {
+  if (!user) return null;
+  const identifier = String(user.id ?? user.email ?? '').trim().toLowerCase();
+  return identifier ? `buildbid_contractor_tenders:${identifier}` : null;
+}
+
 export default function ContractorPortalPage() {
+  const [storageKey, setStorageKey] = useState<string | null>(null);
   const [searchCode, setSearchCode] = useState('');
   const [joinedTenders, setJoinedTenders] = useState<TenderSummary[]>([]);
   const [selectedTender, setSelectedTender] = useState<TenderSummary | null>(null);
@@ -24,18 +38,58 @@ export default function ContractorPortalPage() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+
     try {
-      const saved = localStorage.getItem('buildbid_contractor_tenders');
-      if (saved) setJoinedTenders(JSON.parse(saved));
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
     } catch {
-      // ignore corrupted storage
+      // ignore storage errors
     }
+
+    (async () => {
+      try {
+        const me = await apiRequest<AuthUser>('/api/v1/auth/me');
+        if (!active) return;
+
+        const key = getStorageKey(me);
+        setStorageKey(key);
+        setJoinedTenders([]);
+        setSelectedTender(null);
+
+        if (key) {
+          const saved = localStorage.getItem(key);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) {
+              setJoinedTenders(parsed);
+            }
+          }
+        }
+      } catch {
+        if (!active) return;
+        setStorageKey(null);
+        setJoinedTenders([]);
+        setSelectedTender(null);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const persistTenders = (list: TenderSummary[]) => {
-    setJoinedTenders(list);
-    localStorage.setItem('buildbid_contractor_tenders', JSON.stringify(list));
-  };
+  const persistTenders = useCallback(
+    (list: TenderSummary[]) => {
+      setJoinedTenders(list);
+      if (!storageKey) return;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(list));
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [storageKey]
+  );
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -16,19 +16,19 @@ var DB *gorm.DB
 func ConnectDatabase() {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
-		log.Fatal("DATABASE_URL ortam değişkeni bulunamadı.")
+		log.Fatal("DATABASE_URL environment variable is not set")
 	}
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Info),
 	})
 	if err != nil {
-		log.Fatalf("Veritabanı bağlantısı kurulamadı: %v", err)
+		log.Fatalf("Failed to connect to database: %v", err)
 	}
 
 	sqlDB, err := db.DB()
 	if err != nil {
-		log.Fatalf("Veritabanı instance'ı alınamadı: %v", err)
+		log.Fatalf("Failed to obtain underlying SQL DB instance: %v", err)
 	}
 
 	sqlDB.SetMaxIdleConns(10)
@@ -36,6 +36,7 @@ func ConnectDatabase() {
 	sqlDB.SetConnMaxLifetime(time.Hour)
 
 	if err := db.AutoMigrate(
+		&models.User{},
 		&models.ProcurementProject{},
 		&models.TitleDeedRecord{},
 		&models.MasterBOQItem{},
@@ -43,10 +44,11 @@ func ConnectDatabase() {
 		&models.ShareholderEquity{},
 		&models.QuotationItem{},
 		&models.ReconciliationRecord{},
+		&models.Notification{},
 	); err != nil {
-		log.Fatalf("Veritabanı tabloları migrate edilemedi: %v", err)
+		log.Fatalf("Failed to migrate database schema: %v", err)
 	}
 
 	DB = db
-	log.Println("PostgreSQL veritabanı bağlantısı ve migration işlemleri başarıyla tamamlandı.")
+	log.Println("Database connection and migrations completed successfully")
 }

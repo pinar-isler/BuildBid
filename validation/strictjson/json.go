@@ -83,8 +83,6 @@ func readValue(decoder *json.Decoder, depth int) (any, error) {
 	}
 }
 
-// The standard tokenizer replaces lone escaped surrogates with U+FFFD.
-// Check those escapes first, leaving all other syntax checks to the decoder.
 func validStringEscapes(data []byte) bool {
 	inString := false
 	for i := 0; i < len(data); i++ {

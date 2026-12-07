@@ -1,10 +1,39 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+
+function extractErrorMessage(raw: string, status: number): string {
+  const fallback = `Request failed (${status})`;
+  if (!raw) return fallback;
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message;
+    }
+    if (parsed.error && typeof parsed.error === 'object') {
+      const errObj = parsed.error as Record<string, unknown>;
+      if (typeof errObj.message === 'string' && errObj.message.trim()) {
+        return errObj.message;
+      }
+      if (typeof errObj.code === 'string' && errObj.code.trim()) {
+        return errObj.code;
+      }
+    } else if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error;
+    }
+    return fallback;
+  } catch {
+    return raw.trim() || fallback;
+  }
+}
 
 export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const isFormData = options?.body instanceof FormData;
+  const normalizedPath = path.startsWith('/api/v1') ? path.slice('/api/v1'.length) : path;
+  const url = `${API_BASE}${normalizedPath.startsWith('/') ? '' : '/'}${normalizedPath}`;
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(url, {
     ...options,
+    credentials: options?.credentials ?? 'include',
     headers: {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
       ...options?.headers,
@@ -13,15 +42,16 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
 
   if (!res.ok) {
     const raw = await res.text();
-    let message = `Request failed (${res.status})`;
-    try {
-      const errData = JSON.parse(raw);
-      message = errData.error || errData.message || message;
-    } catch {
-      if (raw) message = raw;
-    }
-    throw new Error(message);
+    throw new Error(extractErrorMessage(raw, res.status));
   }
 
-  return res.status === 204 ? ({} as T) : res.json();
+  if (res.status === 204) {
+    return {} as T;
+  }
+
+  const json = await res.json();
+  if (json && typeof json === 'object' && 'data' in json) {
+    return (json as { data: T }).data;
+  }
+  return json as T;
 }

@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"strconv"
+	"strings"
 
 	"buildbid/backend/internal/config"
+	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/models"
 	"buildbid/backend/internal/services"
 
@@ -12,79 +15,64 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// VerifyReconciliationRequest defines the human-in-the-loop verification action payload.
 type VerifyReconciliationRequest struct {
-	Action          string `json:"action"` // "approve", "override", "discard"
+	Action          string `json:"action"` // "approve", "override", or "discard"
 	MasterBOQItemID *uint  `json:"master_boq_item_id"`
 }
 
-// GetReconciliationsByQuotation bir teklife ait satırları ve eşleştirme kayıtlarını döndürür.
+// GetReconciliationsByQuotation returns quotation items, reconciliation records, and project BOQ items.
 func GetReconciliationsByQuotation(c *fiber.Ctx) error {
-	idParam := c.Params("id")
-	quotationID, err := strconv.ParseUint(idParam, 10, 64)
+	quotationID, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz teklif ID",
-		})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
 	var quotation models.VendorQuotation
 	if err := config.DB.
 		Preload("QuotationItems.ReconciliationRecord").
 		First(&quotation, uint(quotationID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Teklif bulunamadı",
-		})
-	}
-
-	var boqItems []models.MasterBOQItem
-	config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Find(&boqItems)
-
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
-		"quotation":        quotation,
-		"master_boq_items": boqItems,
-	})
-}
-
-func RunReconciliation(c *fiber.Ctx) error {
-	idParam := c.Params("id")
-	quotationID, err := strconv.ParseUint(idParam, 10, 64)
-	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz teklif ID",
-		})
-	}
-
-	var quotation models.VendorQuotation
-	if err := config.DB.Preload("QuotationItems.ReconciliationRecord").First(&quotation, uint(quotationID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Teklif bulunamadı",
-		})
-	}
-
-	if len(quotation.QuotationItems) == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Eşleştirilecek teklif satır kalemi bulunamadı",
-		})
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
 
 	var boqItems []models.MasterBOQItem
 	if err := config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Find(&boqItems).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Ana metraj kalemleri alınamadı",
-		})
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"quotation":        quotation,
+		"master_boq_items": boqItems,
+	}, messages.MsgReconcileRetrieved)
+}
+
+// RunReconciliation executes automated matching for a quotation against its project's Master BOQ.
+func RunReconciliation(c *fiber.Ctx) error {
+	quotationID, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	var quotation models.VendorQuotation
+	if err := config.DB.Preload("QuotationItems.ReconciliationRecord").First(&quotation, uint(quotationID)).Error; err != nil {
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	if len(quotation.QuotationItems) == 0 {
+		return apperrors.BadRequest(messages.ErrValidationFailed)
+	}
+
+	var boqItems []models.MasterBOQItem
+	if err := config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Find(&boqItems).Error; err != nil {
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
 	if len(boqItems) == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Bu projeye ait MasterBOQItem bulunamadı",
-		})
+		return apperrors.BadRequest(messages.ErrNoBOQItems)
 	}
 
 	records, err := services.ReconcileWithValidationMatcher(quotation.QuotationItems, boqItems)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":   "Eşleştirme motoru çalıştırılamadı",
-			"details": err.Error(),
-		})
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
@@ -103,52 +91,40 @@ func RunReconciliation(c *fiber.Ctx) error {
 	})
 
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":   "Eşleştirme kayıtları oluşturulamadı",
-			"details": err.Error(),
-		})
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
 
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
 		"quotation_id": quotation.ID,
 		"reconciled":   len(records),
 		"records":      records,
-	})
+	}, messages.MsgReconcileCompleted)
 }
 
-// VerifyReconciliation mühendisin eşleşmeyi onaylamasını, değiştirmesini veya reddetmesini sağlar (HITL).
+// VerifyReconciliation applies a human approval, override, or discard decision to a match record.
 func VerifyReconciliation(c *fiber.Ctx) error {
-	idParam := c.Params("id")
-	recID, err := strconv.ParseUint(idParam, 10, 64)
+	recID, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz eşleştirme ID",
-		})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
 	var req VerifyReconciliationRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz JSON gövdesi",
-		})
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
 
 	var record models.ReconciliationRecord
 	if err := config.DB.First(&record, uint(recID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Eşleştirme kaydı bulunamadı",
-		})
+		return apperrors.NotFound(messages.ErrMatchNotFound)
 	}
 
-	switch req.Action {
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
 	case "approve":
 		record.MatchStatus = "HumanApproved"
 		record.IsHumanVerified = true
 	case "override":
-		if req.MasterBOQItemID == nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "override işlemi için master_boq_item_id zorunludur",
-			})
+		if req.MasterBOQItemID == nil || *req.MasterBOQItemID == 0 {
+			return apperrors.BadRequest(messages.ErrValidationFailed)
 		}
 		record.MasterBOQItemID = *req.MasterBOQItemID
 		record.ConfidenceScore = 100.0
@@ -158,17 +134,12 @@ func VerifyReconciliation(c *fiber.Ctx) error {
 		record.MatchStatus = "DiscardedOrUncataloged"
 		record.IsHumanVerified = true
 	default:
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Geçersiz action. Beklenen değerler: approve, override, discard",
-		})
+		return apperrors.BadRequest(messages.ErrValidationFailed)
 	}
 
 	if err := config.DB.Save(&record).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":   "Eşleştirme güncellenemedi",
-			"details": err.Error(),
-		})
+		return apperrors.Internal(messages.ErrMatchUpdateFailed, err)
 	}
 
-	return c.Status(fiber.StatusOK).JSON(record)
+	return apperrors.WriteSuccess(c, fiber.StatusOK, record, messages.MsgMatchUpdated)
 }
