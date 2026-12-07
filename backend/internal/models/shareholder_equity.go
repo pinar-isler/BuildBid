@@ -8,7 +8,7 @@ import (
 
 // ShareholderEquity, bir tapu parselindeki (TitleDeedRecord) bireysel paydaş mülkiyet oranlarını temsil eder.
 type ShareholderEquity struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
+	ID        uint           `gorm:"primarykey" json:"-"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`

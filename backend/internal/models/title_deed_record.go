@@ -8,7 +8,7 @@ import (
 
 // TitleDeedRecord, bir projeye veya taşınmaza ait tapu sicil bilgilerini temsil eder.
 type TitleDeedRecord struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
+	ID        uint           `gorm:"primarykey" json:"-"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
@@ -19,9 +19,9 @@ type TitleDeedRecord struct {
 	Province     string  `gorm:"type:varchar(100);not null" json:"province"`
 	District     string  `gorm:"type:varchar(100);not null" json:"district"`
 	Neighborhood string  `gorm:"type:varchar(150)" json:"neighborhood"`
-	BlockNo      string  `gorm:"type:varchar(50);not null" json:"block_no"` // Ada
+	BlockNo      string  `gorm:"type:varchar(50);not null" json:"block_no"`  // Ada
 	ParcelNo     string  `gorm:"type:varchar(50);not null" json:"parcel_no"` // Parsel
-	SheetNo      string  `gorm:"type:varchar(50)" json:"sheet_no"`          // Pafta
+	SheetNo      string  `gorm:"type:varchar(50)" json:"sheet_no"`           // Pafta
 	TotalAreaM2  float64 `gorm:"type:decimal(15,2);not null" json:"total_area_m2"`
 	LandUseType  string  `gorm:"type:varchar(100)" json:"land_use_type"`
 

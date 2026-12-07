@@ -110,7 +110,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 		VendorName:           req.VendorName,
 		DocumentHashSHA256:   req.DocumentHashSHA256,
 		SubmissionDate:       submissionDate,
-		TotalQuotedAmount:    totalAmount,
+		TotalQuotedAmount:    int64(totalAmount),
 		ExtractionStatus:     extractionStatus,
 	}
 
@@ -128,7 +128,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 					RawDescription:    it.RawDescription,
 					Quantity:          it.Quantity,
 					UnitOfMeasure:     it.UnitOfMeasure,
-					QuotedUnitPrice:   it.QuotedUnitPrice,
+					QuotedUnitPrice:   int64(it.QuotedUnitPrice),
 					IsTaxIncluded:     it.IsTaxIncluded,
 				})
 			}
@@ -234,7 +234,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 					RawDescription:  desc,
 					UnitOfMeasure:   unit,
 					Quantity:        qty,
-					QuotedUnitPrice: unitPrice,
+					QuotedUnitPrice: int64(unitPrice),
 					IsTaxIncluded:   false,
 				})
 			}
@@ -250,7 +250,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 		VendorName:           vendorName,
 		DocumentHashSHA256:   docHash,
 		SubmissionDate:       time.Now(),
-		TotalQuotedAmount:    totalAmount,
+		TotalQuotedAmount:    int64(totalAmount),
 		ExtractionStatus:     extractionStatus,
 	}
 

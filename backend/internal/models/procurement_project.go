@@ -9,7 +9,7 @@ import (
 // ProcurementProject, ihale çalışma alanını (tender workspace) temsil eder ve
 // projeye ait temel meta verileri barındırır.
 type ProcurementProject struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
+	ID        uint           `gorm:"primarykey" json:"-"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`

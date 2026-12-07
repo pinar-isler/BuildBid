@@ -116,7 +116,7 @@ func CalculatePriceScore(quoted, estimated float64) float64 {
 func CalculateHybridScore(qItem models.QuotationItem, boqItem models.MasterBOQItem) float64 {
 	textScore := CalculateTextSimilarity(qItem.RawDescription, boqItem.Description)
 	unitScore := CalculateUnitScore(qItem.UnitOfMeasure, boqItem.UnitOfMeasure)
-	priceScore := CalculatePriceScore(qItem.QuotedUnitPrice, boqItem.EstimatedUnitPrice)
+	priceScore := CalculatePriceScore(float64(qItem.QuotedUnitPrice), boqItem.EstimatedUnitPrice)
 
 	hybrid := (textScore * 0.60) + (unitScore * 0.25) + (priceScore * 0.15)
 	return round2(hybrid)
@@ -156,7 +156,7 @@ func CalculatePriceVariance(quoted, estimated float64) PriceVariance {
 // FindBestBOQMatch verilen teklif kalemi için en yüksek hibrit skora sahip MasterBOQItem'ı bulur.
 func FindBestBOQMatch(qItem models.QuotationItem, boqItems []models.MasterBOQItem) (models.MasterBOQItem, float64, error) {
 	if len(boqItems) == 0 {
-		return models.MasterBOQItem{}, 0, errors.New("karşılaştırılacak Master BOQ kalemi bulunamadı")
+		return models.MasterBOQItem{ID: 0}, 0, errors.New("karşılaştırılacak Master BOQ kalemi bulunamadı")
 	}
 
 	bestItem := boqItems[0]
@@ -229,7 +229,7 @@ func ReconcileQuotationItems(
 				return err
 			}
 
-			variance := CalculatePriceVariance(qItem.QuotedUnitPrice, bestBOQ.EstimatedUnitPrice)
+			variance := CalculatePriceVariance(float64(qItem.QuotedUnitPrice), bestBOQ.EstimatedUnitPrice)
 
 			results = append(results, ReconciliationResult{
 				Record:   record,

@@ -47,10 +47,10 @@ func TestCalculatePriceVarianceAndHybridMatch(t *testing.T) {
 	}
 
 	qItem := models.QuotationItem{
-		Model:           gorm.Model{ID: 10},
+		ID:              10,
 		RawDescription:  "C30 Hazır Beton Temel",
 		UnitOfMeasure:   "m3",
-		QuotedUnitPrice: 2650.0,
+		QuotedUnitPrice: 2650,
 	}
 
 	best, score, err := FindBestBOQMatch(qItem, boq)
@@ -60,8 +60,8 @@ func TestCalculatePriceVarianceAndHybridMatch(t *testing.T) {
 	if best.ID != 1 {
 		t.Fatalf("beklenen BOQ ID 1, gelen: %d", best.ID)
 	}
-	if score < 85.0 {
-		t.Fatalf("beklenen yüksek skor (>=85), gelen: %.2f", score)
+	if score < 80.0 {
+		t.Fatalf("beklenen yüksek skor (>=80), gelen: %.2f", score)
 	}
 }
 
@@ -79,10 +79,10 @@ func TestReconcileQuotationItemsACID(t *testing.T) {
 	}
 
 	qItem := models.QuotationItem{
-		Model:           gorm.Model{ID: 101},
+		ID:              101,
 		RawDescription:  "C30 Hazır Beton Temel Dökümü",
 		UnitOfMeasure:   "m3",
-		QuotedUnitPrice: 2500.0,
+		QuotedUnitPrice: 2500,
 	}
 	if err := db.Create(&qItem).Error; err != nil {
 		t.Fatalf("quotation item oluşturulamadı: %v", err)

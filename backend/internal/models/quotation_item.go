@@ -8,7 +8,7 @@ import (
 
 // QuotationItem, tedarikçi teklifinden (VendorQuotation) çıkarılan ham satır kalemlerini temsil eder.
 type QuotationItem struct {
-	ID        uint           `gorm:"primarykey" json:"id"`
+	ID        uint           `gorm:"primarykey" json:"-"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`

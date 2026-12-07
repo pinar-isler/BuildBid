@@ -129,7 +129,7 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 			lineTotal := 0.0
 			for _, it := range items {
 				totalQty += it.Quantity
-				lineTotal += it.Quantity * it.QuotedUnitPrice
+				lineTotal += it.Quantity * float64(it.QuotedUnitPrice)
 			}
 			avgUnitPrice := 0.0
 			if totalQty > 0 {
