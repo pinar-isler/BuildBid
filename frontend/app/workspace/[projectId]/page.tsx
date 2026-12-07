@@ -47,7 +47,9 @@ function normalizeBOQItem(raw: Record<string, unknown>, idx: number): MasterBOQI
 }
 
 function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQuotation {
-  const itemsRaw = (raw.quotation_items ?? raw.QuotationItems) as { id?: number; ID?: number }[] | undefined;
+  const itemsRaw = (raw.quotation_items ?? raw.QuotationItems) as
+    | { id?: number; ID?: number }[]
+    | undefined;
   return {
     id: Number(raw.id ?? raw.ID ?? idx + 1),
     quotation_id: String(raw.quotation_id ?? raw.QuotationID ?? ''),
@@ -61,8 +63,12 @@ function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQu
 }
 
 function normalizeProjectDetail(raw: Record<string, unknown>): ProjectDetail {
-  const boqRaw = (raw.master_boq_items ?? raw.MasterBOQItems) as Record<string, unknown>[] | undefined;
-  const quotesRaw = (raw.vendor_quotations ?? raw.VendorQuotations) as Record<string, unknown>[] | undefined;
+  const boqRaw = (raw.master_boq_items ?? raw.MasterBOQItems) as
+    | Record<string, unknown>[]
+    | undefined;
+  const quotesRaw = (raw.vendor_quotations ?? raw.VendorQuotations) as
+    | Record<string, unknown>[]
+    | undefined;
 
   return {
     id: Number(raw.id ?? raw.ID ?? 0),
@@ -96,6 +102,33 @@ export default function ProjectWorkspacePage() {
   const [uploadingQuote, setUploadingQuote] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const loadProject = useCallback(async () => {
+    if (!projectId) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiRequest<Record<string, unknown>>(`/api/v1/projects/${projectId}`);
+      setProject(normalizeProjectDetail(data));
+      try {
+        localStorage.setItem('buildbid_active_project', projectId);
+        localStorage.setItem('buildbid_active_project_id', projectId);
+      } catch {
+        // ignore storage errors
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load workspace');
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    loadProject();
+  }, [loadProject]);
+
   const handleDeleteProject = async () => {
     if (!project) return;
     const confirmed = window.confirm(
@@ -109,8 +142,15 @@ export default function ProjectWorkspacePage() {
       await apiRequest(`/api/v1/projects/${project.id}`, {
         method: 'DELETE',
       });
-      if (localStorage.getItem('buildbid_active_project_id') === String(project.id)) {
-        localStorage.removeItem('buildbid_active_project_id');
+      try {
+        if (localStorage.getItem('buildbid_active_project') === String(project.id)) {
+          localStorage.removeItem('buildbid_active_project');
+        }
+        if (localStorage.getItem('buildbid_active_project_id') === String(project.id)) {
+          localStorage.removeItem('buildbid_active_project_id');
+        }
+      } catch {
+        // ignore storage errors
       }
       router.push('/');
     } catch (err) {
@@ -119,27 +159,9 @@ export default function ProjectWorkspacePage() {
     }
   };
 
-  const loadProject = useCallback(async () => {
-    if (!projectId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await apiRequest<Record<string, unknown>>(`/api/v1/projects/${projectId}`);
-      setProject(normalizeProjectDetail(data));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load workspace');
-    } finally {
-      setLoading(false);
-    }
-  }, [projectId]);
-
-  useEffect(() => {
-    loadProject();
-  }, [loadProject]);
-
   const handleUploadBoq = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!boqFile) return;
+    if (!boqFile || !projectId) return;
 
     setUploadingBoq(true);
     setError(null);
@@ -174,7 +196,7 @@ export default function ProjectWorkspacePage() {
 
   const handleUploadQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quoteFile) return;
+    if (!quoteFile || !projectId) return;
 
     setUploadingQuote(true);
     setError(null);
@@ -257,46 +279,61 @@ export default function ProjectWorkspacePage() {
     (sum, item) => sum + item.estimated_quantity * item.estimated_unit_price,
     0
   );
+  const currencySymbol =
+    project.currency === 'USD' ? '$' : project.currency === 'EUR' ? '€' : '₺';
 
   return (
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-6">
+      <div className="space-y-4 border-b border-slate-800 pb-6">
         <div>
-          <div className="flex items-center gap-3">
-            <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-400">
-              {project.project_id}
-            </span>
-            <span className="text-xs text-slate-400">
-              Client: <strong className="text-slate-200">{project.client_name}</strong>
-            </span>
-            <span className="text-xs text-slate-400">
-              Currency: <strong className="text-slate-200">{project.currency}</strong>
-            </span>
-          </div>
-          <h1 className="text-2xl font-bold text-white mt-2">{project.title}</h1>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-200 transition"
+          >
+            &larr; Back to Tenders
+          </Link>
         </div>
 
-        <div className="flex flex-wrap gap-3">
-          <Link
-            href={`/title-deed-analysis/${project.id}`}
-            className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white transition"
-          >
-            Tapu / Title Deed &rarr;
-          </Link>
-          <Link
-            href={`/comparison-matrix/${project.id}`}
-            className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition"
-          >
-            Open Comparison Matrix &rarr;
-          </Link>
-          <button
-            type="button"
-            onClick={handleDeleteProject}
-            disabled={deleting}
-            className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/60 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
-          >
-            {deleting ? 'Deleting...' : 'Delete Tender'}
-          </button>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-3">
+              <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300">
+                {project.project_id}
+              </span>
+              <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
+                {project.status}
+              </span>
+            </div>
+            <h1 className="text-2xl font-bold text-white">{project.title}</h1>
+            <p className="text-xs text-slate-400">
+              Client: <span className="text-slate-200">{project.client_name || '—'}</span>
+              {project.location ? ` • Location: ${project.location}` : ''} • Currency:{' '}
+              <span className="font-mono text-slate-200">{project.currency}</span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href={`/title-deed-analysis/${project.id}`}
+              className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition"
+            >
+              Tapu Analysis
+            </Link>
+            <Link
+              href={`/comparison-matrix/${project.id}`}
+              className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition"
+            >
+              Open Comparison Matrix &rarr;
+            </Link>
+            <button
+              type="button"
+              onClick={handleDeleteProject}
+              disabled={deleting}
+              className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
+            >
+              {deleting ? 'Deleting...' : 'Delete Tender'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -312,170 +349,171 @@ export default function ProjectWorkspacePage() {
         </div>
       )}
 
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
-        <div>
-          <h2 className="text-lg font-bold text-white">1. Master Bill of Quantities (BOQ)</h2>
-          <p className="text-xs text-slate-400">
-            Upload your baseline BOQ file (CSV: item_code, description, unit_of_measure,
-            estimated_quantity, estimated_unit_price) &bull; {boqItems.length} items &bull; Baseline:{' '}
-            {baselineTotal.toLocaleString()} {project.currency}
-          </p>
-        </div>
-
-        <form onSubmit={handleUploadBoq} className="flex flex-col sm:flex-row gap-3 items-center">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <form
+          onSubmit={handleUploadBoq}
+          className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4"
+        >
+          <div>
+            <h2 className="text-base font-bold text-white">1. Master BOQ Upload</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Upload a CSV file containing baseline bill of quantities items.
+            </p>
+          </div>
           <input
             id="workspace-boq-file"
             type="file"
-            required
             accept=".csv"
             onChange={(e) => setBoqFile(e.target.files?.[0] || null)}
-            className="flex-1 w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-slate-300 file:mr-4 file:rounded-lg file:border-0 file:bg-amber-500 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-slate-950 hover:file:bg-amber-400"
+            className="w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-3 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-500 file:px-3 py-1.5 file:text-xs file:font-semibold file:text-slate-950"
           />
-          <button
-            type="submit"
-            disabled={uploadingBoq || !boqFile}
-            className="w-full sm:w-auto rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-950 transition"
-          >
-            {uploadingBoq ? 'Uploading...' : 'Upload Master BOQ'}
-          </button>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={!boqFile || uploadingBoq}
+              className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
+            >
+              {uploadingBoq ? 'Uploading BOQ...' : 'Upload Master BOQ'}
+            </button>
+          </div>
         </form>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr>
-                <th className="py-2.5 pr-4">Code</th>
-                <th className="py-2.5 pr-4">Description</th>
-                <th className="py-2.5 pr-4">Unit</th>
-                <th className="py-2.5 pr-4 text-right">Est. Qty</th>
-                <th className="py-2.5 pr-4 text-right">Baseline Unit</th>
-                <th className="py-2.5 text-right">Baseline Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70 text-slate-200">
-              {boqItems.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-6 text-center text-xs text-slate-500">
-                    No Master BOQ uploaded yet. Choose a CSV file above to populate baseline items.
-                  </td>
-                </tr>
-              ) : (
-                boqItems.map((item) => (
-                  <tr key={item.id}>
-                    <td className="py-2.5 pr-4 font-mono text-xs text-amber-400">{item.item_code}</td>
-                    <td className="py-2.5 pr-4">{item.description}</td>
-                    <td className="py-2.5 pr-4 text-slate-400">{item.unit_of_measure}</td>
-                    <td className="py-2.5 pr-4 text-right">
-                      {(item.estimated_quantity ?? 0).toLocaleString()}
-                    </td>
-                    <td className="py-2.5 pr-4 text-right">
-                      {(item.estimated_unit_price ?? 0).toLocaleString()}
-                    </td>
-                    <td className="py-2.5 text-right font-semibold">
-                      {((item.estimated_quantity ?? 0) * (item.estimated_unit_price ?? 0)).toLocaleString()}{' '}
-                      {project.currency}
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-5">
-        <div>
-          <h2 className="text-lg font-bold text-white">2. Vendor Quotations ({quotations.length})</h2>
-          <p className="text-xs text-slate-400">
-            Upload contractor quotation documents (PDF, Image, or CSV) or receive submissions via
-            tender code <span className="font-mono text-amber-400">{project.project_id}</span>.
-          </p>
-        </div>
 
         <form
           onSubmit={handleUploadQuotation}
-          className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
+          className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4"
         >
+          <div>
+            <h2 className="text-base font-bold text-white">2. Vendor Quotation Upload</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Upload a contractor quotation (.pdf, .png, .jpg, or .csv) for extraction.
+            </p>
+          </div>
           <input
             type="text"
-            placeholder="Vendor Name (optional for AI PDF/scan)"
             value={vendorName}
             onChange={(e) => setVendorName(e.target.value)}
-            className="md:col-span-4 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500"
+            placeholder="Vendor / Contractor Name (optional for AI PDF/image extraction)"
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
           />
           <input
             id="workspace-quote-file"
             type="file"
-            required
             accept=".pdf,.png,.jpg,.jpeg,.csv"
             onChange={(e) => setQuoteFile(e.target.files?.[0] || null)}
-            className="md:col-span-6 rounded-xl border border-dashed border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
+            className="w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-3 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 py-1.5 file:text-xs file:font-semibold file:text-white"
           />
-          <button
-            type="submit"
-            disabled={uploadingQuote || !quoteFile}
-            className="md:col-span-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2.5 text-xs font-bold text-white transition"
-          >
-            {uploadingQuote ? 'Extracting...' : 'Upload Quote'}
-          </button>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={!quoteFile || uploadingQuote}
+              className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
+            >
+              {uploadingQuote ? 'Uploading Quotation...' : 'Upload Quotation'}
+            </button>
+          </div>
         </form>
+      </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr>
-                <th className="py-2.5 pr-4">Quotation ID</th>
-                <th className="py-2.5 pr-4">Vendor</th>
-                <th className="py-2.5 pr-4">Status / Items</th>
-                <th className="py-2.5 pr-4 text-right">Total Quoted</th>
-                <th className="py-2.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70 text-slate-200">
-              {quotations.length === 0 ? (
+      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-white">
+              Vendor Quotations ({quotations.length})
+            </h2>
+            <p className="text-xs text-slate-400">
+              Run reconciliation to match extracted quote items against the {boqItems.length} Master
+              BOQ items.
+            </p>
+          </div>
+        </div>
+
+        {quotations.length === 0 ? (
+          <p className="text-sm text-slate-400 py-4">No vendor quotations uploaded yet.</p>
+        ) : (
+          <div className="divide-y divide-slate-800">
+            {quotations.map((q) => (
+              <div
+                key={q.id}
+                className="py-3.5 flex flex-wrap items-center justify-between gap-4"
+              >
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-sm text-white">{q.vendor_name}</span>
+                    <span className="font-mono text-xs text-slate-400">{q.quotation_id}</span>
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                      {q.extraction_status}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {q.quotation_items.length} line items • Total:{' '}
+                    <span className="font-mono text-slate-200">
+                      {currencySymbol}
+                      {(q.total_quoted_amount / 100).toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRunReconcile(q.id)}
+                    disabled={reconcilingId === q.id}
+                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
+                  >
+                    {reconcilingId === q.id ? 'Reconciling...' : 'Run Fuzzy Match'}
+                  </button>
+                  <Link
+                    href={`/reconcile/${q.id}`}
+                    className="rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition"
+                  >
+                    Inspect
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
+        <h2 className="text-base font-bold text-white">Master BOQ Items ({boqItems.length})</h2>
+        {boqItems.length === 0 ? (
+          <p className="text-sm text-slate-400 py-4">No Master BOQ items imported yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="border-b border-slate-800 text-slate-400 uppercase">
                 <tr>
-                  <td colSpan={5} className="py-6 text-center text-xs text-slate-500">
-                    No quotations uploaded yet. Upload a document above or share code{' '}
-                    <span className="font-mono text-amber-400">{project.project_id}</span>.
-                  </td>
+                  <th className="py-2.5 pr-4">Code</th>
+                  <th className="py-2.5 pr-4">Description</th>
+                  <th className="py-2.5 pr-4">Qty</th>
+                  <th className="py-2.5 pr-4">Unit</th>
+                  <th className="py-2.5 text-right">Est. Unit Price</th>
                 </tr>
-              ) : (
-                quotations.map((q) => (
-                  <tr key={q.id}>
-                    <td className="py-3 pr-4 font-mono text-xs text-blue-400">{q.quotation_id}</td>
-                    <td className="py-3 pr-4 font-medium text-white">{q.vendor_name}</td>
-                    <td className="py-3 pr-4 text-xs text-slate-400">
-                      {q.extraction_status} &bull; {q.quotation_items.length} line(s)
-                    </td>
-                    <td className="py-3 pr-4 text-right font-semibold">
-                      {((q.total_quoted_amount ?? 0) / 100).toLocaleString()} {project.currency}
-                    </td>
-                    <td className="py-3 text-right space-x-2">
-                      <button
-                        type="button"
-                        onClick={() => handleRunReconcile(q.id)}
-                        disabled={
-                          reconcilingId === q.id ||
-                          boqItems.length === 0 ||
-                          q.quotation_items.length === 0
-                        }
-                        className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-3 py-1.5 text-xs font-semibold text-white transition"
-                      >
-                        {reconcilingId === q.id ? 'Matching...' : 'Run Fuzzy Match'}
-                      </button>
-                      <Link
-                        href={`/reconcile/${q.id}`}
-                        className="inline-block rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200"
-                      >
-                        Review Matches
-                      </Link>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {boqItems.map((item) => (
+                  <tr key={item.id}>
+                    <td className="py-2.5 pr-4 font-mono text-amber-300">{item.item_code}</td>
+                    <td className="py-2.5 pr-4 text-white">{item.description}</td>
+                    <td className="py-2.5 pr-4 font-mono">{item.estimated_quantity}</td>
+                    <td className="py-2.5 pr-4">{item.unit_of_measure}</td>
+                    <td className="py-2.5 text-right font-mono">
+                      {currencySymbol}
+                      {item.estimated_unit_price.toLocaleString(undefined, {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </main>
   );
