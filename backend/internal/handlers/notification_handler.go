@@ -1,79 +1,205 @@
 package handlers
 
 import (
+	"fmt"
 	"strconv"
-	"strings"
+	"time"
 
-	"buildbid/backend/internal/config"
-	apperrors "buildbid/backend/internal/errors"
-	"buildbid/backend/internal/messages"
-	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/models"
-
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
 
-func CreateNotification(userID uint, title, msg, notifType, linkPath string) {
-	if config.DB == nil || userID == 0 {
-		return
-	}
-	t := strings.TrimSpace(notifType)
-	if t == "" {
-		t = "info"
-	}
-	n := models.Notification{
-		UserID:   userID,
-		Title:    strings.TrimSpace(title),
-		Message:  strings.TrimSpace(msg),
-		Type:     t,
-		LinkPath: strings.TrimSpace(linkPath),
-		IsRead:   false,
-	}
-	_ = config.DB.Create(&n).Error
+type NotificationHandler struct {
+	db *gorm.DB
 }
 
-func GetNotifications(c *fiber.Ctx) error {
-	userID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+func NewNotificationHandler(db *gorm.DB) *NotificationHandler {
+	return &NotificationHandler{db: db}
+}
+
+// CreateQuotationNotificationsInTx inserts owner alerts inside the same transaction
+// that persists a contractor's quotation.
+func CreateQuotationNotificationsInTx(
+	tx *gorm.DB,
+	project *models.Project,
+	quotation *models.VendorQuotation,
+) error {
+	if tx == nil || project == nil || quotation == nil || project.OwnerID == 0 {
+		return nil
+	}
+
+	now := time.Now().UTC()
+	projectID := project.ID
+	quotationID := quotation.ID
+
+	submitted := models.Notification{
+		UserID:      project.OwnerID,
+		ProjectID:   &projectID,
+		QuotationID: &quotationID,
+		Type:        models.NotificationQuotationSubmitted,
+		Title:       "New quotation received",
+		Body:        fmt.Sprintf("%s submitted a quotation for tender %s.", quotation.VendorName, project.ProjectID),
+		Link:        fmt.Sprintf("/workspace/%d", project.ID),
+		IsRead:      false,
+		CreatedAt:   now,
+	}
+	if err := tx.Create(&submitted).Error; err != nil {
+		return err
+	}
+
+	if quotation.ExtractionStatus == "NeedsReview" {
+		needsReview := models.Notification{
+			UserID:      project.OwnerID,
+			ProjectID:   &projectID,
+			QuotationID: &quotationID,
+			Type:        models.NotificationQuotationNeedsReview,
+			Title:       "Quotation needs review",
+			Body:        fmt.Sprintf("Extraction for %s on tender %s requires manual review.", quotation.VendorName, project.ProjectID),
+			Link:        fmt.Sprintf("/reconcile/%d", quotation.ID),
+			IsRead:      false,
+			CreatedAt:   now,
+		}
+		if err := tx.Create(&needsReview).Error; err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (h *NotificationHandler) List(c *fiber.Ctx) error {
+	userID, ok := c.Locals("user_id").(uint)
+	if !ok || userID == 0 {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": fiber.Map{"code": "AUTH_REQUIRED", "message": "Authentication required."},
+		})
+	}
+
 	var items []models.Notification
-	if err := config.DB.Where("user_id = ?", userID).Order("created_at desc").Limit(50).Find(&items).Error; err != nil {
-		return apperrors.Internal(messages.ErrInternal, err)
+	if err := h.db.Where("user_id = ?", userID).
+		Order("created_at DESC, id DESC").
+		Limit(50).
+		Find(&items).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": fiber.Map{"code": "INTERNAL_ERROR", "message": "Failed to load notifications."},
+		})
 	}
-	var unreadCount int64
-	_ = config.DB.Model(&models.Notification{}).Where("user_id = ? AND is_read = ?", userID, false).Count(&unreadCount).Error
 
-	return apperrors.WriteList(
-		c,
-		fiber.StatusOK,
-		items,
-		fiber.Map{"unread_count": unreadCount, "total": len(items)},
-		"Notifications retrieved successfully.",
-	)
+	return c.JSON(fiber.Map{"data": items, "message": "OK"})
 }
 
-func MarkNotificationRead(c *fiber.Ctx) error {
-	userID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+func (h *NotificationHandler) MarkRead(c *fiber.Ctx) error {
+	userID, ok := c.Locals("user_id").(uint)
+	if !ok || userID == 0 {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": fiber.Map{"code": "AUTH_REQUIRED", "message": "Authentication required."},
+		})
+	}
+
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return apperrors.BadRequest(messages.ErrInvalidID)
+	if err != nil || id == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fiber.Map{"code": "INVALID_ID", "message": "Invalid notification ID."},
+		})
 	}
 
-	var item models.Notification
-	if err := config.DB.Where("id = ? AND user_id = ?", uint(id), userID).First(&item).Error; err != nil {
-		return apperrors.NotFound("Notification not found.")
+	now := time.Now().UTC()
+	res := h.db.Model(&models.Notification{}).
+		Where("id = ? AND user_id = ?", uint(id), userID).
+		Updates(map[string]any{"is_read": true, "read_at": &now})
+	if res.Error != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": fiber.Map{"code": "INTERNAL_ERROR", "message": "Failed to update notification."},
+		})
 	}
-	if err := config.DB.Model(&item).Update("is_read", true).Error; err != nil {
-		return apperrors.Internal(messages.ErrInternal, err)
+	if res.RowsAffected == 0 {
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+			"error": fiber.Map{"code": "NOT_FOUND", "message": "Notification not found."},
+		})
 	}
-	item.IsRead = true
-	return apperrors.WriteSuccess(c, fiber.StatusOK, item, "Notification marked as read.")
+
+	return c.JSON(fiber.Map{"data": fiber.Map{"id": id, "is_read": true}, "message": "Notification marked as read."})
 }
 
-func MarkAllNotificationsRead(c *fiber.Ctx) error {
-	userID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
-	if err := config.DB.Model(&models.Notification{}).
-		Where("user_id = ? AND is_read = ?", userID, false).
-		Update("is_read", true).Error; err != nil {
-		return apperrors.Internal(messages.ErrInternal, err)
+func (h *NotificationHandler) GetUnreadCount(c *fiber.Ctx) error {
+	userID, ok := c.Locals("user_id").(uint)
+	if !ok || userID == 0 {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": fiber.Map{"code": "AUTH_REQUIRED", "message": "Authentication required."},
+		})
 	}
-	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "All notifications marked as read.")
+
+	var count int64
+	if err := h.db.Model(&models.Notification{}).
+		Where("user_id = ? AND is_read = ?", userID, false).
+		Count(&count).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": fiber.Map{"code": "INTERNAL_ERROR", "message": "Failed to load unread count."},
+		})
+	}
+
+	return c.JSON(fiber.Map{"data": fiber.Map{"unread_count": count}, "message": "OK"})
+}
+
+func (h *NotificationHandler) GetProjectsUnreadSummary(c *fiber.Ctx) error {
+	userID, ok := c.Locals("user_id").(uint)
+	if !ok || userID == 0 {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": fiber.Map{"code": "AUTH_REQUIRED", "message": "Authentication required."},
+		})
+	}
+
+	type row struct {
+		ProjectID uint
+		Count     int64
+	}
+	var rows []row
+	if err := h.db.Model(&models.Notification{}).
+		Select("project_id, COUNT(*) AS count").
+		Where("user_id = ? AND is_read = ? AND project_id IS NOT NULL", userID, false).
+		Group("project_id").
+		Scan(&rows).Error; err != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": fiber.Map{"code": "INTERNAL_ERROR", "message": "Failed to load unread summary."},
+		})
+	}
+
+	counts := make(map[string]int64, len(rows))
+	for _, r := range rows {
+		counts[strconv.FormatUint(uint64(r.ProjectID), 10)] = r.Count
+	}
+
+	return c.JSON(fiber.Map{"data": fiber.Map{"counts": counts}, "message": "OK"})
+}
+
+func (h *NotificationHandler) MarkProjectNotificationsRead(c *fiber.Ctx) error {
+	userID, ok := c.Locals("user_id").(uint)
+	if !ok || userID == 0 {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+			"error": fiber.Map{"code": "AUTH_REQUIRED", "message": "Authentication required."},
+		})
+	}
+
+	projectID, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || projectID == 0 {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+			"error": fiber.Map{"code": "INVALID_ID", "message": "Invalid project ID."},
+		})
+	}
+
+	now := time.Now().UTC()
+	res := h.db.Model(&models.Notification{}).
+		Where("user_id = ? AND project_id = ? AND is_read = ?", userID, uint(projectID), false).
+		Updates(map[string]any{"is_read": true, "read_at": &now})
+	if res.Error != nil {
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
+			"error": fiber.Map{"code": "INTERNAL_ERROR", "message": "Failed to mark project notifications as read."},
+		})
+	}
+
+	return c.JSON(fiber.Map{
+		"data":    fiber.Map{"updated": res.RowsAffected},
+		"message": "Notifications marked as read.",
+	})
 }

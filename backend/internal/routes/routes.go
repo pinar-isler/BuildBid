@@ -63,14 +63,17 @@ func SetupRoutes(app *fiber.App) {
 
 	notifications := protected.Group("/notifications")
 	notifications.Get("/", handlers.GetNotifications)
+	notifications.Get("/unread-count", handlers.GetUnreadNotificationCount)
 	notifications.Patch("/read-all", handlers.MarkAllNotificationsRead)
 	notifications.Patch("/:id/read", handlers.MarkNotificationRead)
 
 	projects := protected.Group("/projects")
 	projects.Post("/", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateProject)
 	projects.Get("/", handlers.GetProjects)
+	projects.Get("/unread-summary", handlers.GetProjectsUnreadSummary)
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Post("/:id/join", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.JoinProject)
+	projects.Post("/:id/notifications/read", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.MarkProjectNotificationsRead)
 	projects.Get("/:id", handlers.GetProjectByID)
 	projects.Delete("/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteProject)
 
