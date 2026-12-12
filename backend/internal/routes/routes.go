@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/handlers"
 	"buildbid/backend/internal/messages"
@@ -60,20 +61,21 @@ func SetupRoutes(app *fiber.App) {
 	auth.Post("/change-password", middleware.RequireAuth, handlers.ChangePassword)
 
 	protected := api.Group("/", middleware.RequireAuth)
+	nh := handlers.NewNotificationHandler(config.DB)
 
 	notifications := protected.Group("/notifications")
-	notifications.Get("/", handlers.GetNotifications)
-	notifications.Get("/unread-count", handlers.GetUnreadNotificationCount)
-	notifications.Patch("/read-all", handlers.MarkAllNotificationsRead)
-	notifications.Patch("/:id/read", handlers.MarkNotificationRead)
+	notifications.Get("/", nh.List)
+	notifications.Get("/unread-count", nh.GetUnreadCount)
+	notifications.Patch("/read-all", nh.MarkAllRead)
+	notifications.Patch("/:id/read", nh.MarkRead)
 
 	projects := protected.Group("/projects")
 	projects.Post("/", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateProject)
 	projects.Get("/", handlers.GetProjects)
-	projects.Get("/unread-summary", handlers.GetProjectsUnreadSummary)
+	projects.Get("/unread-summary", nh.GetProjectsUnreadSummary)
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Post("/:id/join", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.JoinProject)
-	projects.Post("/:id/notifications/read", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.MarkProjectNotificationsRead)
+	projects.Post("/:id/notifications/read", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), nh.MarkProjectNotificationsRead)
 	projects.Get("/:id", handlers.GetProjectByID)
 	projects.Delete("/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteProject)
 

@@ -1,11 +1,11 @@
 package handlers
 
 import (
+	"buildbid/backend/internal/models"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
-	"buildbid/backend/internal/models"
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -16,7 +16,7 @@ func TestQuotationSubmissionCreatesSingleOwnerNotification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.Project{}, &models.VendorQuotation{}, &models.Notification{}); err != nil {
+	if err := db.AutoMigrate(&models.ProcurementProject{}, &models.VendorQuotation{}, &models.Notification{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -24,27 +24,31 @@ func TestQuotationSubmissionCreatesSingleOwnerNotification(t *testing.T) {
 	contractorID := uint(2)
 	bystanderID := uint(3)
 
-	project := models.Project{
-		ProjectID: "TND-2026-01",
-		Title:     "Harbor Residence",
-		OwnerID:   ownerID,
+	project := models.ProcurementProject{
+		OwnerID:    &ownerID,
+		ProjectID:  "TND-2026-01",
+		Title:      "Harbor Residence",
+		ClientName: "Harbor Client",
+		Currency:   "TRY",
 	}
 	if err := db.Create(&project).Error; err != nil {
 		t.Fatalf("create project: %v", err)
 	}
 
 	quote := models.VendorQuotation{
-		ProjectID:         project.ID,
-		SubmittedByUserID: &contractorID,
-		VendorName:        "Kuzey Construction",
-		ExtractionStatus:  "Completed",
+		ProcurementProjectID: project.ID,
+		SubmittedByUserID:    &contractorID,
+		QuotationID:          "Q-2026-01",
+		VendorName:           "Kuzey Construction",
+		DocumentHashSHA256:   "hash-tnd-2026-01-q1",
+		ExtractionStatus:     "Completed",
 	}
 
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&quote).Error; err != nil {
 			return err
 		}
-		return createQuotationNotifications(tx, &project, &quote)
+		return CreateQuotationNotificationsInTx(tx, &project, &quote)
 	}); err != nil {
 		t.Fatalf("tx failed: %v", err)
 	}
