@@ -9,6 +9,7 @@ import (
 	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/models"
+	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -29,9 +30,10 @@ func CreateBOQItem(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return apperrors.NotFound(messages.ErrProjectNotFound)
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
 	}
 
 	var req CreateBOQItemRequest
@@ -48,7 +50,7 @@ func CreateBOQItem(c *fiber.Ctx) error {
 	}
 
 	item := models.MasterBOQItem{
-		ProcurementProjectID: uint(projectID),
+		ProcurementProjectID: project.ID,
 		ItemCode:             req.ItemCode,
 		Description:          req.Description,
 		UnitOfMeasure:        req.UnitOfMeasure,
@@ -70,9 +72,10 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return apperrors.NotFound(messages.ErrProjectNotFound)
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
 	}
 
 	fileHeader, err := c.FormFile("file")
@@ -115,7 +118,7 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 		}
 
 		items = append(items, models.MasterBOQItem{
-			ProcurementProjectID: uint(projectID),
+			ProcurementProjectID: project.ID,
 			ItemCode:             code,
 			Description:          desc,
 			UnitOfMeasure:        unit,
@@ -145,8 +148,14 @@ func GetBOQItemsByProject(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
+	}
+
 	var items []models.MasterBOQItem
-	if err := config.DB.Where("procurement_project_id = ?", uint(projectID)).Find(&items).Error; err != nil {
+	if err := config.DB.Where("procurement_project_id = ?", project.ID).Find(&items).Error; err != nil {
 		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
 

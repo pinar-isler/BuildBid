@@ -5,7 +5,10 @@ import (
 	"strconv"
 
 	"buildbid/backend/internal/config"
+	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/models"
+	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -45,33 +48,26 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Invalid project ID",
-		})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
-			"error": "Project not found",
-		})
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
 	}
 
 	var boqItems []models.MasterBOQItem
-	if err := config.DB.Where("procurement_project_id = ?", uint(projectID)).Find(&boqItems).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to load Master BOQ items",
-		})
+	if err := config.DB.Where("procurement_project_id = ?", project.ID).Find(&boqItems).Error; err != nil {
+		return apperrors.Internal("Failed to load Master BOQ items.", err)
 	}
 
 	var quotations []models.VendorQuotation
 	if err := config.DB.
 		Preload("QuotationItems.ReconciliationRecord").
-		Where("procurement_project_id = ?", uint(projectID)).
+		Where("procurement_project_id = ?", project.ID).
 		Find(&quotations).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error": "Failed to load vendor quotations",
-		})
+		return apperrors.Internal("Failed to load vendor quotations.", err)
 	}
 
 	// Build lookup: quotationID -> masterBOQItemID -> []QuotationItem (approved matches only)
@@ -187,12 +183,12 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 		})
 	}
 
-	return c.Status(fiber.StatusOK).JSON(fiber.Map{
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
 		"project_id":       project.ID,
 		"project_title":    project.Title,
 		"currency":         project.Currency,
 		"baseline_total":   math.Round(baselineTotal*100) / 100,
 		"rows":             rows,
 		"vendor_summaries": summaries,
-	})
+	}, "Comparison matrix retrieved.")
 }

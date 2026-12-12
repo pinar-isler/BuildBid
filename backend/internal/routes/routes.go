@@ -57,6 +57,7 @@ func SetupRoutes(app *fiber.App) {
 	auth.Post("/login", authRateLimit, handlers.Login)
 	auth.Post("/logout", handlers.Logout)
 	auth.Get("/me", middleware.RequireAuth, handlers.Me)
+	auth.Post("/change-password", middleware.RequireAuth, handlers.ChangePassword)
 
 	protected := api.Group("/", middleware.RequireAuth)
 
@@ -69,6 +70,7 @@ func SetupRoutes(app *fiber.App) {
 	projects.Post("/", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateProject)
 	projects.Get("/", handlers.GetProjects)
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
+	projects.Post("/:id/join", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.JoinProject)
 	projects.Get("/:id", handlers.GetProjectByID)
 	projects.Delete("/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteProject)
 
@@ -78,14 +80,14 @@ func SetupRoutes(app *fiber.App) {
 
 	projects.Post("/:projectId/quotations", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.CreateQuotation)
 	projects.Post("/:projectId/quotations/upload", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.UploadQuotationFile)
-	projects.Get("/:projectId/quotations", handlers.GetQuotationsByProject)
+	projects.Get("/:projectId/quotations", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationsByProject)
 
 	projects.Get("/:projectId/comparison-matrix", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetComparisonMatrix)
 	projects.Get("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetTitleDeedByProject)
 	projects.Post("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UpsertTitleDeedByProject)
 	projects.Post("/:projectId/title-deed/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadTitleDeedFile)
 
-	protected.Get("/quotations/:id", handlers.GetQuotationByID)
+	protected.Get("/quotations/:id", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationByID)
 	protected.Get("/quotations/:id/reconciliations", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetReconciliationsByQuotation)
 	protected.Post("/quotations/:id/reconcile", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.RunReconciliation)
 	protected.Patch("/reconciliations/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.VerifyReconciliation)

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"buildbid/backend/internal/config"
+	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/models"
 	"buildbid/backend/internal/services"
 
@@ -54,51 +56,56 @@ func parseFractionArea(fraction string, totalArea float64) float64 {
 	return math.Round((totalArea*(num/den))*100) / 100
 }
 
-// GetTitleDeedByProject projeye ait tapu ve paydaş mülkiyet bilgilerini döndürür.
+// GetTitleDeedByProject returns the title deed and shareholder equity records for a project.
 func GetTitleDeedByProject(c *fiber.Ctx) error {
 	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Geçersiz proje ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
 	}
 
 	var deed models.TitleDeedRecord
 	if err := config.DB.
 		Preload("ShareholderEquities").
-		Where("procurement_project_id = ?", uint(projectID)).
+		Where("procurement_project_id = ?", project.ID).
 		First(&deed).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Bu proje için henüz tapu kaydı oluşturulmamış"})
+		return apperrors.NotFound("Title deed record not found for this tender.")
 	}
 
 	return c.Status(fiber.StatusOK).JSON(deed)
 }
 
-// UpsertTitleDeedByProject projeye ait tapu ve paydaş kayıtlarını oluşturur veya günceller.
+// UpsertTitleDeedByProject creates or updates the title deed and shareholder records for a project.
 func UpsertTitleDeedByProject(c *fiber.Ctx) error {
 	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Geçersiz proje ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Proje bulunamadı"})
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
 	}
 
 	var req UpsertTitleDeedRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Geçersiz JSON gövdesi"})
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
 
 	if req.Province == "" || req.District == "" || req.BlockNo == "" || req.ParcelNo == "" || req.TotalAreaM2 <= 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "province, district, block_no, parcel_no ve pozitif total_area_m2 zorunludur",
-		})
+		return apperrors.BadRequest("province, district, block_no, parcel_no, and positive total_area_m2 are required.")
 	}
 
 	var saved models.TitleDeedRecord
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		var existing models.TitleDeedRecord
-		findErr := tx.Where("procurement_project_id = ?", uint(projectID)).First(&existing).Error
+		findErr := tx.Where("procurement_project_id = ?", project.ID).First(&existing).Error
 
 		if findErr == nil {
 			existing.Province = req.Province
@@ -118,8 +125,8 @@ func UpsertTitleDeedByProject(c *fiber.Ctx) error {
 			saved = existing
 		} else {
 			saved = models.TitleDeedRecord{
-				ProcurementProjectID: uint(projectID),
-				TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s", projectID, req.BlockNo, req.ParcelNo),
+				ProcurementProjectID: project.ID,
+				TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s", project.ID, req.BlockNo, req.ParcelNo),
 				Province:             req.Province,
 				District:             req.District,
 				Neighborhood:         req.Neighborhood,
@@ -160,10 +167,7 @@ func UpsertTitleDeedByProject(c *fiber.Ctx) error {
 	})
 
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{
-			"error":   "Tapu kaydı kaydedilemedi",
-			"details": err.Error(),
-		})
+		return apperrors.Internal("Failed to save title deed record.", err)
 	}
 
 	return c.Status(fiber.StatusOK).JSON(saved)
@@ -172,28 +176,29 @@ func UpsertTitleDeedByProject(c *fiber.Ctx) error {
 func UploadTitleDeedFile(c *fiber.Ctx) error {
 	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid project ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Project not found"})
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
 	}
 
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Title deed document is required (field: file)"})
+		return apperrors.BadRequest(messages.ErrFileRequired)
 	}
 
 	f, err := fileHeader.Open()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to open uploaded Tapu file"})
+		return apperrors.Internal("Failed to open uploaded Tapu file.", err)
 	}
 	defer f.Close()
 
 	rawBytes, err := io.ReadAll(f)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to read uploaded Tapu file"})
+		return apperrors.Internal("Failed to read uploaded Tapu file.", err)
 	}
 
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
@@ -216,7 +221,7 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 	if services.HasAIProviderConfigured() && (ext == ".pdf" || ext == ".png" || ext == ".jpeg") {
 		extracted, aiErr := services.ExtractTitleDeedDocument(c.UserContext(), rawBytes, ext)
 		if aiErr != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": aiErr.Error()})
+			return apperrors.BadRequest(aiErr.Error())
 		}
 		province = extracted.Province
 		district = extracted.District
@@ -268,14 +273,14 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 	var saved models.TitleDeedRecord
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		var existing models.TitleDeedRecord
-		if tx.Where("procurement_project_id = ?", uint(projectID)).First(&existing).Error == nil {
+		if tx.Where("procurement_project_id = ?", project.ID).First(&existing).Error == nil {
 			tx.Unscoped().Where("title_deed_record_id = ?", existing.ID).Delete(&models.ShareholderEquity{})
 			tx.Unscoped().Delete(&existing)
 		}
 
 		saved = models.TitleDeedRecord{
-			ProcurementProjectID: uint(projectID),
-			TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s", projectID, blockNo, parcelNo),
+			ProcurementProjectID: project.ID,
+			TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s", project.ID, blockNo, parcelNo),
 			Province:             province,
 			District:             district,
 			Neighborhood:         neighborhood,
@@ -310,7 +315,7 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 	})
 
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to process uploaded Tapu document"})
+		return apperrors.Internal("Failed to process uploaded Tapu document.", err)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(saved)

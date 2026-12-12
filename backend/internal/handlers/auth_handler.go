@@ -30,6 +30,11 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
 type UpdateRoleRequest struct {
 	Role string `json:"role"`
 }
@@ -71,6 +76,14 @@ func clearAuthCookie(c *fiber.Ctx) {
 		Secure:   isSecureCookie(c),
 		SameSite: fiber.CookieSameSiteLaxMode,
 	})
+}
+
+func countOtherActiveAdmins(excludeUserID uint) (int64, error) {
+	var count int64
+	err := config.DB.Model(&models.User{}).
+		Where("role = ? AND is_active = ? AND id <> ?", models.RoleAdmin, true, excludeUserID).
+		Count(&count).Error
+	return count, err
 }
 
 func Signup(c *fiber.Ctx) error {
@@ -197,6 +210,49 @@ func Me(c *fiber.Ctx) error {
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Session verified.")
 }
 
+func ChangePassword(c *fiber.Ctx) error {
+	actorID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	if actorID == 0 {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	}
+
+	var req ChangePasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+
+	var details []apperrors.FieldDetail
+	if req.CurrentPassword == "" {
+		details = append(details, apperrors.FieldDetail{Field: "current_password", Message: "Current password is required."})
+	}
+	if err := services.ValidatePassword(req.NewPassword); err != nil {
+		details = append(details, apperrors.FieldDetail{Field: "new_password", Message: err.Error()})
+	}
+	if len(details) > 0 {
+		return apperrors.BadRequest(messages.ErrValidationFailed, details...)
+	}
+
+	var user models.User
+	if err := config.DB.First(&user, actorID).Error; err != nil {
+		return apperrors.NotFound("User not found.")
+	}
+
+	if !services.VerifyPassword(user.PasswordHash, req.CurrentPassword) {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthInvalidCreds, "Current password is incorrect.")
+	}
+
+	hash, err := services.HashPassword(req.NewPassword)
+	if err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+
+	if err := config.DB.Model(&user).Update("password_hash", hash).Error; err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "Password updated successfully.")
+}
+
 func AdminListUsers(c *fiber.Ctx) error {
 	q := strings.TrimSpace(strings.ToLower(c.Query("q")))
 	roleFilter := strings.ToUpper(strings.TrimSpace(c.Query("role")))
@@ -235,6 +291,21 @@ func AdminUpdateUserRole(c *fiber.Ctx) error {
 	if err := config.DB.First(&user, uint(id)).Error; err != nil {
 		return apperrors.NotFound("User not found.")
 	}
+
+	currentUserID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	if currentUserID == user.ID && newRole != models.RoleAdmin {
+		return apperrors.Conflict("You cannot demote your own administrator account.")
+	}
+	if user.Role == models.RoleAdmin && newRole != models.RoleAdmin {
+		remaining, err := countOtherActiveAdmins(user.ID)
+		if err != nil {
+			return apperrors.Internal(messages.ErrInternal, err)
+		}
+		if remaining == 0 {
+			return apperrors.Conflict("Cannot remove the last active administrator account.")
+		}
+	}
+
 	if err := config.DB.Model(&user).Update("role", newRole).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
@@ -256,6 +327,23 @@ func AdminUpdateUserStatus(c *fiber.Ctx) error {
 	if err := config.DB.First(&user, uint(id)).Error; err != nil {
 		return apperrors.NotFound("User not found.")
 	}
+
+	currentUserID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	if !req.IsActive {
+		if currentUserID == user.ID {
+			return apperrors.Conflict("You cannot deactivate your own administrator account.")
+		}
+		if user.Role == models.RoleAdmin {
+			remaining, err := countOtherActiveAdmins(user.ID)
+			if err != nil {
+				return apperrors.Internal(messages.ErrInternal, err)
+			}
+			if remaining == 0 {
+				return apperrors.Conflict("Cannot deactivate the last active administrator account.")
+			}
+		}
+	}
+
 	if err := config.DB.Model(&user).Update("is_active", req.IsActive).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
@@ -270,13 +358,23 @@ func AdminDeleteUser(c *fiber.Ctx) error {
 	}
 	currentUserID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
 	if currentUserID == uint(id) {
-		return apperrors.BadRequest("You cannot delete your own administrator account.")
+		return apperrors.Conflict("You cannot delete your own administrator account.")
 	}
 
 	var user models.User
 	if err := config.DB.First(&user, uint(id)).Error; err != nil {
 		return apperrors.NotFound("User not found.")
 	}
+	if user.Role == models.RoleAdmin {
+		remaining, err := countOtherActiveAdmins(user.ID)
+		if err != nil {
+			return apperrors.Internal(messages.ErrInternal, err)
+		}
+		if remaining == 0 {
+			return apperrors.Conflict("Cannot delete the last active administrator account.")
+		}
+	}
+
 	if err := config.DB.Delete(&user).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}

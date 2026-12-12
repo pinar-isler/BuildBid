@@ -9,6 +9,7 @@ import (
 	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/models"
+	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
@@ -24,27 +25,20 @@ type CreateProjectRequest struct {
 	Status     string `json:"status"`
 }
 
+type ContractorProjectSummary struct {
+	ID         uint   `json:"id"`
+	ProjectID  string `json:"project_id"`
+	Title      string `json:"title"`
+	ClientName string `json:"client_name"`
+	Location   string `json:"location"`
+	Currency   string `json:"currency"`
+	Status     string `json:"status"`
+}
+
 func currentActor(c *fiber.Ctx) (uint, string) {
 	uid, _ := c.Locals(middleware.ContextUserIDKey).(uint)
 	role, _ := c.Locals(middleware.ContextRoleKey).(string)
 	return uid, role
-}
-
-func canAccessProject(userID uint, role string, project *models.ProcurementProject) bool {
-	if role == models.RoleAdmin {
-		return true
-	}
-	if role == models.RoleLandowner {
-		return project.OwnerID != nil && *project.OwnerID == userID
-	}
-	if role == models.RoleContractor {
-		var count int64
-		_ = config.DB.Model(&models.VendorQuotation{}).
-			Where("procurement_project_id = ? AND (contractor_id = ? OR submitted_by_user_id = ?)", project.ID, userID, userID).
-			Count(&count).Error
-		return count > 0
-	}
-	return false
 }
 
 // CreateProject creates a new tender workspace project owned by the authenticated user.
@@ -110,9 +104,9 @@ func GetProjects(c *fiber.Ctx) error {
 		query = query.Where("owner_id = ?", userID)
 	case models.RoleContractor:
 		query = query.Where(`id IN (
-			SELECT DISTINCT procurement_project_id FROM vendor_quotations
-			WHERE contractor_id = ? OR submitted_by_user_id = ?
-		)`, userID, userID)
+            SELECT project_id FROM project_participants
+            WHERE user_id = ?
+        )`, userID)
 	default:
 		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 	}
@@ -120,6 +114,28 @@ func GetProjects(c *fiber.Ctx) error {
 	var projects []models.ProcurementProject
 	if err := query.Find(&projects).Error; err != nil {
 		return apperrors.Internal(messages.ErrProjectListFailed, err)
+	}
+
+	if role == models.RoleContractor {
+		summaries := make([]ContractorProjectSummary, 0, len(projects))
+		for _, p := range projects {
+			summaries = append(summaries, ContractorProjectSummary{
+				ID:         p.ID,
+				ProjectID:  p.ProjectID,
+				Title:      p.Title,
+				ClientName: p.ClientName,
+				Location:   p.Location,
+				Currency:   p.Currency,
+				Status:     p.Status,
+			})
+		}
+		return apperrors.WriteList(
+			c,
+			fiber.StatusOK,
+			summaries,
+			fiber.Map{"total": len(summaries)},
+			messages.MsgProjectsListed,
+		)
 	}
 
 	return apperrors.WriteList(
@@ -143,44 +159,19 @@ func LookupProjectByCode(c *fiber.Ctx) error {
 		return apperrors.NotFound(messages.ErrProjectNotFound)
 	}
 
-	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
-		"id":          project.ID,
-		"project_id":  project.ProjectID,
-		"title":       project.Title,
-		"client_name": project.ClientName,
-		"currency":    project.Currency,
-		"status":      project.Status,
+	return apperrors.WriteSuccess(c, fiber.StatusOK, ContractorProjectSummary{
+		ID:         project.ID,
+		ProjectID:  project.ProjectID,
+		Title:      project.Title,
+		ClientName: project.ClientName,
+		Location:   project.Location,
+		Currency:   project.Currency,
+		Status:     project.Status,
 	}, messages.MsgProjectLookupFound)
 }
 
-// GetProjectByID retrieves a single tender project after verifying access rights.
-func GetProjectByID(c *fiber.Ctx) error {
-	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
-	if err != nil {
-		return apperrors.BadRequest(messages.ErrInvalidID)
-	}
-
-	var project models.ProcurementProject
-	err = config.DB.
-		Preload("MasterBOQItems").
-		Preload("VendorQuotations.QuotationItems").
-		Preload("TitleDeedRecord.ShareholderEquities").
-		First(&project, uint(id)).Error
-
-	if err != nil {
-		return apperrors.NotFound(messages.ErrProjectNotFound)
-	}
-
-	userID, role := currentActor(c)
-	if !canAccessProject(userID, role, &project) {
-		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
-	}
-
-	return apperrors.WriteSuccess(c, fiber.StatusOK, project, messages.MsgProjectRetrieved)
-}
-
-// DeleteProject permanently deletes a tender project and all linked child records.
-func DeleteProject(c *fiber.Ctx) error {
+// JoinProject records the authenticated user as a participant in the specified tender.
+func JoinProject(c *fiber.Ctx) error {
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return apperrors.BadRequest(messages.ErrInvalidID)
@@ -191,30 +182,96 @@ func DeleteProject(c *fiber.Ctx) error {
 		return apperrors.NotFound(messages.ErrProjectNotFound)
 	}
 
+	userID, _ := currentActor(c)
+
+	var participant models.ProjectParticipant
+	err = config.DB.
+		Where("project_id = ? AND user_id = ?", project.ID, userID).
+		FirstOrCreate(&participant, models.ProjectParticipant{
+			ProjectID: project.ID,
+			UserID:    userID,
+		}).Error
+	if err != nil {
+		return apperrors.Internal("Failed to join tender.", err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"project_id": project.ID,
+		"user_id":    userID,
+		"joined_at":  participant.JoinedAt,
+	}, "Joined tender.")
+}
+
+// GetProjectByID retrieves a single tender project after verifying access rights.
+func GetProjectByID(c *fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
 	userID, role := currentActor(c)
-	if role != models.RoleAdmin && (project.OwnerID == nil || *project.OwnerID != userID) {
-		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(id), services.AccessParticipantOrOwner)
+	if err != nil {
+		return err
+	}
+
+	if role == models.RoleContractor {
+		return apperrors.WriteSuccess(c, fiber.StatusOK, ContractorProjectSummary{
+			ID:         project.ID,
+			ProjectID:  project.ProjectID,
+			Title:      project.Title,
+			ClientName: project.ClientName,
+			Location:   project.Location,
+			Currency:   project.Currency,
+			Status:     project.Status,
+		}, messages.MsgProjectRetrieved)
+	}
+
+	var full models.ProcurementProject
+	err = config.DB.
+		Preload("MasterBOQItems").
+		Preload("VendorQuotations.QuotationItems").
+		Preload("TitleDeedRecord.ShareholderEquities").
+		First(&full, project.ID).Error
+	if err != nil {
+		return apperrors.NotFound(messages.ErrProjectNotFound)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, full, messages.MsgProjectRetrieved)
+}
+
+// DeleteProject permanently deletes a tender project and all linked child records.
+func DeleteProject(c *fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(id), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
 	}
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
-		pid := uint(id)
+		pid := project.ID
 
 		if err := tx.Exec(`
-			DELETE FROM reconciliation_records
-			WHERE master_boq_item_id IN (SELECT id FROM master_boq_items WHERE procurement_project_id = ?)
-			   OR quotation_item_id IN (
-				   SELECT qi.id FROM quotation_items qi
-				   JOIN vendor_quotations vq ON qi.vendor_quotation_id = vq.id
-				   WHERE vq.procurement_project_id = ?
-			   )
-		`, pid, pid).Error; err != nil {
+            DELETE FROM reconciliation_records
+            WHERE master_boq_item_id IN (SELECT id FROM master_boq_items WHERE procurement_project_id = ?)
+               OR quotation_item_id IN (
+                   SELECT qi.id FROM quotation_items qi
+                   JOIN vendor_quotations vq ON qi.vendor_quotation_id = vq.id
+                   WHERE vq.procurement_project_id = ?
+               )
+        `, pid, pid).Error; err != nil {
 			return err
 		}
 
 		if err := tx.Exec(`
-			DELETE FROM quotation_items
-			WHERE vendor_quotation_id IN (SELECT id FROM vendor_quotations WHERE procurement_project_id = ?)
-		`, pid).Error; err != nil {
+            DELETE FROM quotation_items
+            WHERE vendor_quotation_id IN (SELECT id FROM vendor_quotations WHERE procurement_project_id = ?)
+        `, pid).Error; err != nil {
 			return err
 		}
 		if err := tx.Unscoped().Where("procurement_project_id = ?", pid).Delete(&models.VendorQuotation{}).Error; err != nil {
@@ -226,16 +283,20 @@ func DeleteProject(c *fiber.Ctx) error {
 		}
 
 		if err := tx.Exec(`
-			DELETE FROM shareholder_equities
-			WHERE title_deed_record_id IN (SELECT id FROM title_deed_records WHERE procurement_project_id = ?)
-		`, pid).Error; err != nil {
+            DELETE FROM shareholder_equities
+            WHERE title_deed_record_id IN (SELECT id FROM title_deed_records WHERE procurement_project_id = ?)
+        `, pid).Error; err != nil {
 			return err
 		}
 		if err := tx.Unscoped().Where("procurement_project_id = ?", pid).Delete(&models.TitleDeedRecord{}).Error; err != nil {
 			return err
 		}
 
-		return tx.Unscoped().Delete(&project).Error
+		if err := tx.Where("project_id = ?", pid).Delete(&models.ProjectParticipant{}).Error; err != nil {
+			return err
+		}
+
+		return tx.Unscoped().Delete(project).Error
 	})
 
 	if err != nil {

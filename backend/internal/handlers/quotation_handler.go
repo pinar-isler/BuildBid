@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"buildbid/backend/internal/config"
+	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
+	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/models"
 	"buildbid/backend/internal/services"
 
@@ -106,7 +109,7 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 	colIdx := map[string]int{"desc": -1, "unit": -1, "qty": -1, "price": -1, "tax": -1}
 	for i, h := range rows[0] {
 		switch strings.ToLower(strings.TrimSpace(h)) {
-		case "description", "raw_description", "item", "aciklama", "açıklama", "malzeme", "kalem":
+		case "description", "raw_description", "item", "aciklama", "aÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±klama", "malzeme", "kalem":
 			colIdx["desc"] = i
 		case "unit", "raw_unit", "unit_of_measure", "birim":
 			colIdx["unit"] = i
@@ -173,7 +176,7 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 
 func parseQuotationPDF(data []byte) ([]parsedQuotationLine, error) {
 	text := string(data)
-	re := regexp.MustCompile(`(?m)^([^\r\n|;]{4,120}?)\s*[|;]\s*([A-Za-z0-9²³/%.-]{1,16})\s*[|;]\s*([\d.,]+)\s*[|;]\s*([\d.,]+)`)
+	re := regexp.MustCompile(`(?m)^([^\r\n|;]{4,120}?)\s*[|;]\s*([A-Za-z0-9ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â²ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³/%.-]{1,16})\s*[|;]\s*([\d.,]+)\s*[|;]\s*([\d.,]+)`)
 	matches := re.FindAllStringSubmatch(text, -1)
 
 	var items []parsedQuotationLine
@@ -204,22 +207,34 @@ func CreateQuotation(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid project ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Project not found"})
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	if err != nil {
+		return err
 	}
 
 	var req CreateQuotationRequest
 	if err := c.BodyParser(&req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid JSON body"})
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
 
-	req.VendorName = strings.TrimSpace(req.VendorName)
-	if req.VendorName == "" || len(req.Items) == 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "vendor_name and at least one item are required"})
+	vendorName := strings.TrimSpace(req.VendorName)
+	if role == models.RoleContractor {
+		var actor models.User
+		if err := config.DB.First(&actor, userID).Error; err == nil {
+			if strings.TrimSpace(actor.CompanyName) != "" {
+				vendorName = strings.TrimSpace(actor.CompanyName)
+			} else if strings.TrimSpace(actor.FullName) != "" {
+				vendorName = strings.TrimSpace(actor.FullName)
+			}
+		}
+	}
+
+	if vendorName == "" || len(req.Items) == 0 {
+		return apperrors.BadRequest("vendor_name and at least one item are required")
 	}
 
 	var totalAmount int64
@@ -227,16 +242,16 @@ func CreateQuotation(c *fiber.Ctx) error {
 		totalAmount += lineTotalMinor(it.Quantity, toMinorUnits(it.QuotedUnitPrice))
 	}
 
-	rawSummary := fmt.Sprintf("%d|%s|%d|%d", projectID, req.VendorName, len(req.Items), totalAmount)
+	rawSummary := fmt.Sprintf("%d|%s|%d|%d", project.ID, vendorName, len(req.Items), totalAmount)
 	fileHash := services.ComputeSHA256([]byte(rawSummary))
 	subDate := parseSubmissionTime(req.SubmissionDate)
 
 	var createdQuotation models.VendorQuotation
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		createdQuotation = models.VendorQuotation{
-			ProcurementProjectID: uint(projectID),
-			QuotationID:          fmt.Sprintf("QUO-P%d-%s", projectID, fileHash[:8]),
-			VendorName:           req.VendorName,
+			ProcurementProjectID: project.ID,
+			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
+			VendorName:           vendorName,
 			DocumentHashSHA256:   fileHash,
 			SubmissionDate:       subDate,
 			TotalQuotedAmount:    totalAmount,
@@ -276,7 +291,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 	})
 
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to save vendor quotation"})
+		return apperrors.Internal("Failed to save vendor quotation", err)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(createdQuotation)
@@ -288,31 +303,43 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid project ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(projectID)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Project not found"})
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	if err != nil {
+		return err
 	}
 
 	vendorName := strings.TrimSpace(c.FormValue("vendor_name"))
 	submissionDate := strings.TrimSpace(c.FormValue("submission_date"))
 
+	if role == models.RoleContractor {
+		var actor models.User
+		if err := config.DB.First(&actor, userID).Error; err == nil {
+			if strings.TrimSpace(actor.CompanyName) != "" {
+				vendorName = strings.TrimSpace(actor.CompanyName)
+			} else if strings.TrimSpace(actor.FullName) != "" {
+				vendorName = strings.TrimSpace(actor.FullName)
+			}
+		}
+	}
+
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Quotation file is required (field: file)"})
+		return apperrors.BadRequest(messages.ErrFileRequired)
 	}
 
 	f, err := fileHeader.Open()
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to open uploaded file"})
+		return apperrors.Internal("Failed to open uploaded file", err)
 	}
 	defer f.Close()
 
 	rawBytes, err := io.ReadAll(f)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to read uploaded file"})
+		return apperrors.Internal("Failed to read uploaded file", err)
 	}
 
 	fileHash := services.ComputeSHA256(rawBytes)
@@ -320,7 +347,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	// Return cached quotation if identical document was already uploaded to this project
 	var existingQuotation models.VendorQuotation
 	if err := config.DB.Preload("QuotationItems").
-		Where("procurement_project_id = ? AND document_hash_sha256 = ?", uint(projectID), fileHash).
+		Where("procurement_project_id = ? AND document_hash_sha256 = ?", project.ID, fileHash).
 		First(&existingQuotation).Error; err == nil {
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{
 			"cached":    true,
@@ -341,11 +368,11 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	switch ext {
 	case ".csv":
 		if vendorName == "" {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "vendor_name form field is required for CSV uploads"})
+			return apperrors.BadRequest("vendor_name form field is required for CSV uploads")
 		}
 		parsedItems, parseErr := parseQuotationCSV(rawBytes)
 		if parseErr != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": parseErr.Error()})
+			return apperrors.BadRequest(parseErr.Error())
 		}
 		qItems = make([]models.QuotationItem, 0, len(parsedItems))
 		for _, p := range parsedItems {
@@ -371,7 +398,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 				if ext == ".pdf" {
 					parsedItems, fbErr := parseQuotationPDF(rawBytes)
 					if fbErr != nil {
-						return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": aiErr.Error()})
+						return apperrors.BadRequest(aiErr.Error())
 					}
 					for _, p := range parsedItems {
 						unitPriceMinor := toMinorUnits(p.UnitPrice)
@@ -385,7 +412,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 						})
 					}
 				} else {
-					return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": aiErr.Error()})
+					return apperrors.BadRequest(aiErr.Error())
 				}
 			} else {
 				if vendorName == "" {
@@ -410,7 +437,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 		} else if ext == ".pdf" {
 			parsedItems, parseErr := parseQuotationPDF(rawBytes)
 			if parseErr != nil {
-				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": parseErr.Error()})
+				return apperrors.BadRequest(parseErr.Error())
 			}
 			for _, p := range parsedItems {
 				unitPriceMinor := toMinorUnits(p.UnitPrice)
@@ -424,15 +451,11 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 				})
 			}
 		} else {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-				"error": "AI provider API key is required to extract PNG/JPEG quotation scans",
-			})
+			return apperrors.BadRequest("AI provider API key is required to extract PNG/JPEG quotation scans")
 		}
 
 	default:
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
-			"error": "Unsupported file format. Please upload a .pdf, .png, .jpg, or .csv vendor quotation",
-		})
+		return apperrors.BadRequest("Unsupported file format. Please upload a .pdf, .png, .jpg, or .csv vendor quotation")
 	}
 
 	if vendorName == "" {
@@ -442,8 +465,8 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	var createdQuotation models.VendorQuotation
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		createdQuotation = models.VendorQuotation{
-			ProcurementProjectID: uint(projectID),
-			QuotationID:          fmt.Sprintf("QUO-P%d-%s", projectID, fileHash[:8]),
+			ProcurementProjectID: project.ID,
+			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
 			VendorName:           vendorName,
 			DocumentHashSHA256:   fileHash,
 			SubmissionDate:       subDate,
@@ -471,7 +494,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	})
 
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to save uploaded vendor quotation"})
+		return apperrors.Internal("Failed to save uploaded vendor quotation", err)
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
@@ -480,20 +503,36 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	})
 }
 
-// GetQuotationsByProject lists all vendor quotations for a given project.
+// GetQuotationsByProject lists vendor quotations for a given project scoped to the caller.
 func GetQuotationsByProject(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid project ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	if err != nil {
+		return err
+	}
+
+	query := config.DB.Preload("QuotationItems.ReconciliationRecord").
+		Where("procurement_project_id = ?", project.ID).
+		Order("id ASC")
+
+	if role == models.RoleContractor {
+		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
+		if actor != nil && strings.TrimSpace(actor.CompanyName) != "" {
+			query = query.Where("LOWER(vendor_name) = LOWER(?)", strings.TrimSpace(actor.CompanyName))
+		} else {
+			query = query.Where("1 = 0")
+		}
 	}
 
 	var quotations []models.VendorQuotation
-	if err := config.DB.Preload("QuotationItems.ReconciliationRecord").
-		Where("procurement_project_id = ?", uint(projectID)).
-		Order("id ASC").
-		Find(&quotations).Error; err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to fetch quotations"})
+	if err := query.Find(&quotations).Error; err != nil {
+		return apperrors.Internal("Failed to fetch quotations", err)
 	}
 
 	return c.JSON(quotations)
@@ -504,13 +543,26 @@ func GetQuotationByID(c *fiber.Ctx) error {
 	idParam := c.Params("id")
 	id, err := strconv.ParseUint(idParam, 10, 64)
 	if err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid quotation ID"})
+		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
 	var quotation models.VendorQuotation
 	if err := config.DB.Preload("QuotationItems.ReconciliationRecord").
 		First(&quotation, uint(id)).Error; err != nil {
-		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Quotation not found"})
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	userID, role := currentActor(c)
+	if _, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessParticipantOrOwner); err != nil {
+		return err
+	}
+
+	if role == models.RoleContractor {
+		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
+		if actor == nil || strings.TrimSpace(actor.CompanyName) == "" ||
+			!strings.EqualFold(strings.TrimSpace(quotation.VendorName), strings.TrimSpace(actor.CompanyName)) {
+			return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+		}
 	}
 
 	return c.JSON(quotation)

@@ -35,8 +35,14 @@ func GetReconciliationsByQuotation(c *fiber.Ctx) error {
 		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
 
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
+	}
+
 	var boqItems []models.MasterBOQItem
-	if err := config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Find(&boqItems).Error; err != nil {
+	if err := config.DB.Where("procurement_project_id = ?", project.ID).Find(&boqItems).Error; err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
 
@@ -58,12 +64,18 @@ func RunReconciliation(c *fiber.Ctx) error {
 		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
 
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
+	}
+
 	if len(quotation.QuotationItems) == 0 {
 		return apperrors.BadRequest(messages.ErrValidationFailed)
 	}
 
 	var boqItems []models.MasterBOQItem
-	if err := config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Find(&boqItems).Error; err != nil {
+	if err := config.DB.Where("procurement_project_id = ?", project.ID).Find(&boqItems).Error; err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
 	if len(boqItems) == 0 {
@@ -118,6 +130,22 @@ func VerifyReconciliation(c *fiber.Ctx) error {
 		return apperrors.NotFound(messages.ErrMatchNotFound)
 	}
 
+	var qItem models.QuotationItem
+	if err := config.DB.First(&qItem, record.QuotationItemID).Error; err != nil {
+		return apperrors.NotFound(messages.ErrMatchNotFound)
+	}
+
+	var quotation models.VendorQuotation
+	if err := config.DB.First(&quotation, qItem.VendorQuotationID).Error; err != nil {
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
+	}
+
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {
 	case "approve":
 		record.MatchStatus = "HumanApproved"
@@ -126,7 +154,13 @@ func VerifyReconciliation(c *fiber.Ctx) error {
 		if req.MasterBOQItemID == nil || *req.MasterBOQItemID == 0 {
 			return apperrors.BadRequest(messages.ErrValidationFailed)
 		}
-		record.MasterBOQItemID = *req.MasterBOQItemID
+		var boqItem models.MasterBOQItem
+		if err := config.DB.
+			Where("id = ? AND procurement_project_id = ?", *req.MasterBOQItemID, project.ID).
+			First(&boqItem).Error; err != nil {
+			return apperrors.BadRequest("Target Master BOQ item does not belong to this tender.")
+		}
+		record.MasterBOQItemID = boqItem.ID
 		record.ConfidenceScore = 100.0
 		record.MatchStatus = "ManuallyOverridden"
 		record.IsHumanVerified = true
