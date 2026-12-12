@@ -47,7 +47,7 @@ func TestCalculatePriceVarianceAndHybridMatch(t *testing.T) {
 	}
 
 	qItem := models.QuotationItem{
-		Model:           gorm.Model{ID: 10},
+		ID:              10,
 		RawDescription:  "C30 Hazır Beton Temel",
 		UnitOfMeasure:   "m3",
 		QuotedUnitPrice: 2650.0,
@@ -79,7 +79,7 @@ func TestReconcileQuotationItemsACID(t *testing.T) {
 	}
 
 	qItem := models.QuotationItem{
-		Model:           gorm.Model{ID: 101},
+		ID:              101,
 		RawDescription:  "C30 Hazır Beton Temel Dökümü",
 		UnitOfMeasure:   "m3",
 		QuotedUnitPrice: 2500.0,
