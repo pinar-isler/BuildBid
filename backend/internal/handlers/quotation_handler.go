@@ -109,7 +109,7 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 	colIdx := map[string]int{"desc": -1, "unit": -1, "qty": -1, "price": -1, "tax": -1}
 	for i, h := range rows[0] {
 		switch strings.ToLower(strings.TrimSpace(h)) {
-		case "description", "raw_description", "item", "aciklama", "aÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±klama", "malzeme", "kalem":
+		case "description", "raw_description", "item", "aciklama", "aÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±klama", "malzeme", "kalem":
 			colIdx["desc"] = i
 		case "unit", "raw_unit", "unit_of_measure", "birim":
 			colIdx["unit"] = i
@@ -176,7 +176,7 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 
 func parseQuotationPDF(data []byte) ([]parsedQuotationLine, error) {
 	text := string(data)
-	re := regexp.MustCompile(`(?m)^([^\r\n|;]{4,120}?)\s*[|;]\s*([A-Za-z0-9ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â²ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³/%.-]{1,16})\s*[|;]\s*([\d.,]+)\s*[|;]\s*([\d.,]+)`)
+	re := regexp.MustCompile(`(?m)^([^\r\n|;]{4,120}?)\s*[|;]\s*([A-Za-z0-9ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â²ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³/%.-]{1,16})\s*[|;]\s*([\d.,]+)\s*[|;]\s*([\d.,]+)`)
 	matches := re.FindAllStringSubmatch(text, -1)
 
 	var items []parsedQuotationLine
@@ -211,6 +211,12 @@ func CreateQuotation(c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
+	var contractorUserID *uint
+	if role == models.RoleContractor && userID != 0 {
+		uid := userID
+		contractorUserID = &uid
+	}
+
 	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
@@ -250,6 +256,8 @@ func CreateQuotation(c *fiber.Ctx) error {
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		createdQuotation = models.VendorQuotation{
 			ProcurementProjectID: project.ID,
+			ContractorID:         contractorUserID,
+			SubmittedByUserID:    contractorUserID,
 			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
 			VendorName:           vendorName,
 			DocumentHashSHA256:   fileHash,
@@ -307,6 +315,12 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
+	var contractorUserID *uint
+	if role == models.RoleContractor && userID != 0 {
+		uid := userID
+		contractorUserID = &uid
+	}
+
 	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
@@ -466,6 +480,8 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		createdQuotation = models.VendorQuotation{
 			ProcurementProjectID: project.ID,
+			ContractorID:         contractorUserID,
+			SubmittedByUserID:    contractorUserID,
 			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
 			VendorName:           vendorName,
 			DocumentHashSHA256:   fileHash,
@@ -524,9 +540,13 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 	if role == models.RoleContractor {
 		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
 		if actor != nil && strings.TrimSpace(actor.CompanyName) != "" {
-			query = query.Where("LOWER(vendor_name) = LOWER(?)", strings.TrimSpace(actor.CompanyName))
+			query = query.Where(
+				"submitted_by_user_id = ? OR (submitted_by_user_id IS NULL AND LOWER(vendor_name) = LOWER(?))",
+				userID,
+				strings.TrimSpace(actor.CompanyName),
+			)
 		} else {
-			query = query.Where("1 = 0")
+			query = query.Where("submitted_by_user_id = ?", userID)
 		}
 	}
 
@@ -558,9 +578,13 @@ func GetQuotationByID(c *fiber.Ctx) error {
 	}
 
 	if role == models.RoleContractor {
+		isOwnerByUser := quotation.SubmittedByUserID != nil && *quotation.SubmittedByUserID == userID
 		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
-		if actor == nil || strings.TrimSpace(actor.CompanyName) == "" ||
-			!strings.EqualFold(strings.TrimSpace(quotation.VendorName), strings.TrimSpace(actor.CompanyName)) {
+		isLegacyMatchByCompany := quotation.SubmittedByUserID == nil &&
+			actor != nil &&
+			strings.TrimSpace(actor.CompanyName) != "" &&
+			strings.EqualFold(strings.TrimSpace(quotation.VendorName), strings.TrimSpace(actor.CompanyName))
+		if !isOwnerByUser && !isLegacyMatchByCompany {
 			return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 		}
 	}
