@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
@@ -36,6 +36,9 @@ export default function TopNav() {
     try {
       const meRes = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
       if (!meRes.ok) {
+        setNotifications([]);
+        setUnreadCount(0);
+        setNotifOpen(false);
         setUser(null);
         return;
       }
@@ -93,6 +96,9 @@ export default function TopNav() {
     } finally {
       localStorage.removeItem('buildbid_active_project');
       localStorage.removeItem('buildbid_active_project_id');
+      setNotifications([]);
+      setUnreadCount(0);
+      setNotifOpen(false);
       setUser(null);
       router.push('/login');
       router.refresh();

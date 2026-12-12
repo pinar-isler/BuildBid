@@ -27,6 +27,7 @@ export default function ReconcilePage() {
   const [items, setItems] = useState<ReconciliationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [userRole, setUserRole] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -46,7 +47,15 @@ export default function ReconcilePage() {
         const vName = String(qRes.vendor_name ?? qRes.VendorName ?? "Vendor");
 
         const boqMap = new Map<number, string>();
-        if (projId > 0) {
+        let currentRole = userRole;
+        if (!currentRole) {
+          try {
+            const me = await apiRequest<{ role?: string }>("/api/v1/auth/me");
+            currentRole = String(me?.role ?? "").toUpperCase() || null;
+            if (active && currentRole) setUserRole(currentRole);
+          } catch {}
+        }
+        if (projId > 0 && currentRole !== "CONTRACTOR") {
           try {
             const projRes = await apiRequest<Record<string, unknown>>(
               `/api/v1/projects/${projId}`
@@ -130,6 +139,7 @@ export default function ReconcilePage() {
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quotationId]);
 
   async function handleStatusUpdate(
@@ -156,6 +166,24 @@ export default function ReconcilePage() {
       setError(err instanceof Error ? err.message : "Failed to update reconciliation status.");
     }
   }
+  useEffect(() => {
+    let active = true;
+    async function loadRole() {
+      try {
+        const me = await apiRequest<{ role?: string; data?: { role?: string } }>("/api/v1/auth/me");
+        const r = String(me?.role ?? me?.data?.role ?? "").toUpperCase();
+        if (active && r) setUserRole(r);
+      } catch {
+        // Ignore; backend enforces 401/403 on mutations
+      }
+    }
+    loadRole();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const canMutateReconciliation = userRole === "LANDOWNER" || userRole === "ADMIN";
   const pendingCount = items.filter((i) => i.status === "PendingReview").length;
 
   return (
@@ -163,8 +191,7 @@ export default function ReconcilePage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-white">
-            BOQ Reconciliation — {vendorName || `Quotation #${quotationId}`}
-          </h1>
+            BOQ Reconciliation - {vendorName || `Quotation #${quotationId}`}</h1>
           <p className="text-xs text-slate-400 font-mono">{quotationCode}</p>
         </div>
         {projectId && (
@@ -261,7 +288,7 @@ export default function ReconcilePage() {
                   <td className="px-6 py-4 text-right space-x-2">
                     <button
                       type="button"
-                      disabled={!item.reconciliationRecordId}
+                      disabled={!item.reconciliationRecordId || !canMutateReconciliation}
                       onClick={() => handleStatusUpdate(item, "AutoMatched")}
                       className="bg-emerald-600 disabled:opacity-40 text-white px-3 py-1.5 rounded text-xs hover:bg-emerald-700 transition"
                     >
@@ -269,7 +296,7 @@ export default function ReconcilePage() {
                     </button>
                     <button
                       type="button"
-                      disabled={!item.reconciliationRecordId}
+                      disabled={!item.reconciliationRecordId || !canMutateReconciliation}
                       onClick={() => handleStatusUpdate(item, "DiscardedOrUncataloged")}
                       className="bg-gray-200 disabled:opacity-40 text-gray-700 px-3 py-1.5 rounded text-xs hover:bg-gray-300 transition"
                     >

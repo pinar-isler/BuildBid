@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, type ApiError } from '@/lib/api';
 
 interface TenderSummary {
   id: number;
@@ -25,6 +25,12 @@ function getStorageKey(user: AuthUser | null): string | null {
   return identifier ? `buildbid_contractor_tenders:${identifier}` : null;
 }
 
+function formatAccessError(err: unknown, fallback: string): string {
+  const status = (err as ApiError | undefined)?.status;
+  if (status === 401) return 'Session expired or unauthenticated. Please sign in again.';
+  if (status === 403) return 'You do not have permission to perform this action on this project.';
+  return err instanceof Error ? err.message : fallback;
+}
 export default function ContractorPortalPage() {
   const [storageKey, setStorageKey] = useState<string | null>(null);
   const [searchCode, setSearchCode] = useState('');
@@ -108,7 +114,7 @@ export default function ContractorPortalPage() {
       setSelectedTender(tender);
       setSearchCode('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Tender not found');
+      setError(formatAccessError(err, ''));
     } finally {
       setLoading(false);
     }
@@ -149,7 +155,7 @@ export default function ContractorPortalPage() {
       const fileInput = document.getElementById('contractor-quote-file') as HTMLInputElement | null;
       if (fileInput) fileInput.value = '';
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload quotation');
+      setError(formatAccessError(err, ''));
     } finally {
       setSubmitting(false);
     }
@@ -239,10 +245,10 @@ export default function ContractorPortalPage() {
         >
           <div className="border-b border-slate-800 pb-4">
             <h2 className="text-lg font-bold text-white">
-              Upload Quotation — {selectedTender.title}
+              Upload Quotation â€” {selectedTender.title}
             </h2>
             <p className="text-xs text-slate-400">
-              Code: {selectedTender.project_id} • Currency: {selectedTender.currency}
+              Code: {selectedTender.project_id} â€¢ Currency: {selectedTender.currency}
             </p>
           </div>
 
@@ -255,7 +261,7 @@ export default function ContractorPortalPage() {
               required
               value={vendorName}
               onChange={(e) => setVendorName(e.target.value)}
-              placeholder="e.g. Yılmaz İnşaat A.Ş."
+              placeholder="e.g. YÄ±lmaz Ä°nÅŸaat A.Åž."
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
           </div>

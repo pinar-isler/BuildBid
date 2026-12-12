@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, type ApiError } from '@/lib/api';
 
 interface MasterBOQItem {
   id: number;
@@ -83,6 +83,24 @@ function normalizeProjectDetail(raw: Record<string, unknown>): ProjectDetail {
   };
 }
 
+function formatAccessError(err: unknown, fallback: string): string {
+  const status = (err as ApiError | undefined)?.status;
+  if (status === 401) return 'Session expired or unauthenticated. Please sign in again.';
+  if (status === 403) return 'You do not have permission to perform this action on this project.';
+  return err instanceof Error ? err.message : fallback;
+}
+
+function getCurrencySymbol(currency: string): string {
+  switch (currency.toUpperCase()) {
+    case 'USD':
+      return '$';
+    case 'EUR':
+      return '\u20AC';
+    default:
+      return '\u20BA';
+  }
+}
+
 export default function ProjectWorkspacePage() {
   const params = useParams();
   const router = useRouter();
@@ -119,7 +137,7 @@ export default function ProjectWorkspacePage() {
         // ignore storage errors
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load workspace');
+      setError(formatAccessError(err, 'Failed to load workspace'));
     } finally {
       setLoading(false);
     }
@@ -157,7 +175,7 @@ export default function ProjectWorkspacePage() {
       }
       router.push('/');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete tender');
+      setError(formatAccessError(err, 'Failed to delete tender'));
       setDeleting(false);
     }
   };
@@ -183,7 +201,7 @@ export default function ProjectWorkspacePage() {
       const uploadedCount = Number(res?.uploaded ?? res?.count ?? 0);
       setInfoBanner(
         uploadedCount > 0
-          ? `Imported ${uploadedCount} Master BOQ items from "${boqFile.name}".` //fix extension 
+          ? `Imported ${uploadedCount} Master BOQ items from "${boqFile.name}".`
           : `Uploaded Master BOQ from "${boqFile.name}".`
       );
       setBoqFile(null);
@@ -191,7 +209,7 @@ export default function ProjectWorkspacePage() {
       if (input) input.value = '';
       await loadProject();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload Master BOQ');
+      setError(formatAccessError(err, 'Failed to upload Master BOQ'));
     } finally {
       setUploadingBoq(false);
     }
@@ -235,7 +253,7 @@ export default function ProjectWorkspacePage() {
       if (input) input.value = '';
       await loadProject();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to upload vendor quotation');
+      setError(formatAccessError(err, 'Failed to upload vendor quotation'));
     } finally {
       setUploadingQuote(false);
     }
@@ -250,7 +268,7 @@ export default function ProjectWorkspacePage() {
       });
       router.push(`/reconcile/${quotationId}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Reconciliation failed');
+      setError(formatAccessError(err, 'Reconciliation failed'));
       setReconcilingId(null);
     }
   };
@@ -278,12 +296,7 @@ export default function ProjectWorkspacePage() {
 
   const boqItems = project.master_boq_items;
   const quotations = project.vendor_quotations;
-  const baselineTotal = boqItems.reduce(
-    (sum, item) => sum + item.estimated_quantity * item.estimated_unit_price,
-    0
-  );
-  const currencySymbol =
-    project.currency === 'USD' ? '$' : project.currency === 'EUR' ? '€' : '₺';
+  const currencySymbol = getCurrencySymbol(project.currency);
 
   return (
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
@@ -309,8 +322,8 @@ export default function ProjectWorkspacePage() {
             </div>
             <h1 className="text-2xl font-bold text-white">{project.title}</h1>
             <p className="text-xs text-slate-400">
-              Client: <span className="text-slate-200">{project.client_name || '—'}</span>
-              {project.location ? ` • Location: ${project.location}` : ''} • Currency:{' '}
+              Client: <span className="text-slate-200">{project.client_name || '-'}</span>
+              {project.location ? ` · Location: ${project.location}` : ''} · Currency:{' '}
               <span className="font-mono text-slate-200">{project.currency}</span>
             </p>
           </div>
@@ -448,7 +461,7 @@ export default function ProjectWorkspacePage() {
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {q.quotation_items.length} line items • Total:{' '}
+                    {q.quotation_items.length} line items · Total:{' '}
                     <span className="font-mono text-slate-200">
                       {currencySymbol}
                       {(q.total_quoted_amount / 100).toLocaleString(undefined, {
