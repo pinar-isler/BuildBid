@@ -3,6 +3,7 @@ package handlers
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
@@ -33,6 +34,19 @@ type ContractorProjectSummary struct {
 	Location   string `json:"location"`
 	Currency   string `json:"currency"`
 	Status     string `json:"status"`
+}
+
+// FeedTenderSummary exposes non-sensitive summary fields for the contractor live tender feed.
+type FeedTenderSummary struct {
+	ID         uint      `json:"id"`
+	ProjectID  string    `json:"project_id"`
+	Title      string    `json:"title"`
+	ClientName string    `json:"client_name"`
+	Location   string    `json:"location"`
+	Currency   string    `json:"currency"`
+	Status     string    `json:"status"`
+	CreatedAt  time.Time `json:"created_at"`
+	Joined     bool      `json:"joined"`
 }
 
 func currentActor(c *fiber.Ctx) (uint, string) {
@@ -147,6 +161,70 @@ func GetProjects(c *fiber.Ctx) error {
 	)
 }
 
+// GetAvailableTendersFeed returns a newest-first summary feed of open landowner tenders without exposing bids or BOQ data.
+func GetAvailableTendersFeed(c *fiber.Ctx) error {
+	return getAvailableTendersFeedWithDB(config.DB, c)
+}
+
+func getAvailableTendersFeedWithDB(db *gorm.DB, c *fiber.Ctx) error {
+	userID, _ := currentActor(c)
+	if userID == 0 {
+		return apperrors.New(fiber.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	}
+
+	limit := 50
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		if parsed, err := strconv.Atoi(rawLimit); err == nil && parsed > 0 {
+			if parsed > 100 {
+				parsed = 100
+			}
+			limit = parsed
+		}
+	}
+
+	var projects []models.ProcurementProject
+	if err := db.
+		Where("UPPER(COALESCE(status, '')) NOT IN ?", []string{"CLOSED", "AWARDED"}).
+		Order("created_at DESC, id DESC").
+		Limit(limit).
+		Find(&projects).Error; err != nil {
+		return apperrors.Internal(messages.ErrProjectListFailed, err)
+	}
+
+	joinedSet := make(map[uint]bool)
+	if len(projects) > 0 {
+		var participants []models.ProjectParticipant
+		if err := db.Where("user_id = ?", userID).Find(&participants).Error; err == nil {
+			for _, p := range participants {
+				joinedSet[p.ProjectID] = true
+			}
+		}
+	}
+
+	feed := make([]FeedTenderSummary, 0, len(projects))
+	for _, p := range projects {
+		feed = append(feed, FeedTenderSummary{
+			ID:         p.ID,
+			ProjectID:  p.ProjectID,
+			Title:      p.Title,
+			ClientName: p.ClientName,
+			Location:   p.Location,
+			Currency:   p.Currency,
+			Status:     p.Status,
+			CreatedAt:  p.CreatedAt,
+			Joined:     joinedSet[p.ID],
+		})
+	}
+
+	return apperrors.WriteList(
+		c,
+		fiber.StatusOK,
+		feed,
+		fiber.Map{"total": len(feed)},
+		messages.MsgProjectsListed,
+	)
+}
+
 // LookupProjectByCode returns limited non-sensitive tender summary info by tender code.
 func LookupProjectByCode(c *fiber.Ctx) error {
 	code := strings.ToUpper(strings.TrimSpace(c.Params("code")))
@@ -230,12 +308,13 @@ func GetProjectByID(c *fiber.Ctx) error {
 	var full models.ProcurementProject
 	err = config.DB.
 		Preload("MasterBOQItems").
-		Preload("VendorQuotations.QuotationItems").
+		Preload("VendorQuotations.QuotationItems.ReconciliationRecord").
 		Preload("TitleDeedRecord.ShareholderEquities").
 		First(&full, project.ID).Error
 	if err != nil {
 		return apperrors.NotFound(messages.ErrProjectNotFound)
 	}
+	populateQuotationSubmitterNames(config.DB, full.VendorQuotations)
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, full, messages.MsgProjectRetrieved)
 }

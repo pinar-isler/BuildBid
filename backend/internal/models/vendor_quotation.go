@@ -16,6 +16,8 @@ type VendorQuotation struct {
 	ProcurementProjectID uint      `gorm:"not null;uniqueIndex:idx_project_doc_hash" json:"procurement_project_id"`
 	ContractorID         *uint     `gorm:"index" json:"contractor_id,omitempty"`
 	SubmittedByUserID    *uint     `gorm:"index" json:"submitted_by_user_id,omitempty"`
+	SubmittedByRole      string    `gorm:"type:varchar(20);default:''" json:"submitted_by_role"`
+	SubmittedByUsername  string    `gorm:"type:varchar(255);default:''" json:"submitted_by_username,omitempty"`
 	QuotationID          string    `gorm:"type:varchar(100);uniqueIndex;not null" json:"quotation_id"`
 	VendorName           string    `gorm:"type:varchar(255);not null" json:"vendor_name"`
 	DocumentHashSHA256   string    `gorm:"type:varchar(64);uniqueIndex:idx_project_doc_hash;not null" json:"document_hash_sha256"`

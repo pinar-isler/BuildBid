@@ -31,6 +31,7 @@ export default function TendersOverviewPage() {
   const router = useRouter();
 
   const [tenders, setTenders] = useState<TenderSummary[]>([]);
+  const [unreadByProject, setUnreadByProject] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
@@ -43,11 +44,23 @@ export default function TendersOverviewPage() {
   const [newCurrency, setNewCurrency] = useState('TRY');
   const [creatingTender, setCreatingTender] = useState(false);
 
+  const loadUnreadSummary = useCallback(async () => {
+    try {
+      const summary = await apiRequest<Record<string, number>>('/api/v1/projects/unread-summary');
+      setUnreadByProject(summary && typeof summary === 'object' ? summary : {});
+    } catch {
+      // ignore transient summary error
+    }
+  }, []);
+
   const loadTenders = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const listRaw = await apiRequest<Record<string, unknown>[]>('/api/v1/projects');
+      const [listRaw] = await Promise.all([
+        apiRequest<Record<string, unknown>[]>('/api/v1/projects'),
+        loadUnreadSummary(),
+      ]);
       const list = Array.isArray(listRaw) ? listRaw.map(normalizeTender) : [];
       setTenders(list);
     } catch (err) {
@@ -55,14 +68,28 @@ export default function TendersOverviewPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadUnreadSummary]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadTenders();
     }, 0);
-    return () => clearTimeout(timer);
-  }, [loadTenders]);
+    const onRefresh = () => {
+      void loadUnreadSummary();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadUnreadSummary();
+      }
+    };
+    window.addEventListener('notifications:refresh', onRefresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('notifications:refresh', onRefresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [loadTenders, loadUnreadSummary]);
 
   const handleOpenWorkspace = (id: number) => {
     try {
@@ -223,7 +250,9 @@ export default function TendersOverviewPage() {
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {tenders.map((t) => (
+          {tenders.map((t) => {
+            const unread = Number(unreadByProject[String(t.id)] ?? 0);
+            return (
             <div
               key={t.id}
               className="rounded-2xl border border-slate-800 bg-slate-900 p-5 flex flex-col justify-between gap-4"
@@ -233,9 +262,16 @@ export default function TendersOverviewPage() {
                   <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
                     {t.project_id}
                   </span>
-                  <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-emerald-300">
-                    {t.status}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {unread > 0 && (
+                      <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                        {unread} {unread === 1 ? 'new quotation' : 'new quotations'}
+                      </span>
+                    )}
+                    <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-emerald-300">
+                      {t.status}
+                    </span>
+                  </div>
                 </div>
                 <h2 className="text-base font-bold text-white">{t.title}</h2>
                 <p className="text-xs text-slate-400">
@@ -261,7 +297,8 @@ export default function TendersOverviewPage() {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </main>

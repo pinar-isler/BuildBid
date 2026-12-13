@@ -46,8 +46,26 @@ func ConnectDatabase() {
 		&models.QuotationItem{},
 		&models.ReconciliationRecord{},
 		&models.Notification{},
+		&models.ChatMessage{},
 	); err != nil {
 		log.Fatalf("Failed to migrate database schema: %v", err)
+	}
+
+	if db.Dialector.Name() == "postgres" {
+		if err := db.Exec(`
+			DO $$
+			BEGIN
+				IF EXISTS (
+					SELECT 1 FROM information_schema.columns
+					WHERE table_name = 'notifications' AND column_name = 'message'
+				) THEN
+					UPDATE notifications SET body = COALESCE(NULLIF(body, ''), message, '') WHERE body = '' OR body IS NULL;
+					ALTER TABLE notifications ALTER COLUMN message DROP NOT NULL;
+				END IF;
+			END $$;
+		`).Error; err != nil {
+			log.Printf("Warning: legacy notifications column migration failed: %v", err)
+		}
 	}
 
 	DB = db

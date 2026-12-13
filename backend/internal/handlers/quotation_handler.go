@@ -2,11 +2,15 @@ package handlers
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/csv"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"mime/multipart"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -22,7 +26,23 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+const (
+	defaultMaxQuotationsPerContractor = 10
+	defaultUploadMaxBytes             = 10 * 1024 * 1024
+	defaultMaxBatchFiles              = 20
+)
+
+type BatchQuotationFileResult struct {
+	Filename       string                  `json:"filename"`
+	Cached         bool                    `json:"cached"`
+	AutoReconciled bool                    `json:"auto_reconciled"`
+	Quotation      *models.VendorQuotation `json:"quotation,omitempty"`
+	Error          string                  `json:"error,omitempty"`
+	Code           string                  `json:"code,omitempty"`
+}
 
 type QuotationItemInput struct {
 	RawDescription  string  `json:"raw_description"`
@@ -69,6 +89,15 @@ func parseSubmissionTime(raw string) time.Time {
 	return time.Now().UTC()
 }
 
+func normalizeExtractionStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "needsreview", "needs_review", "pending_review", "pendingreview":
+		return "NeedsReview"
+	default:
+		return "Completed"
+	}
+}
+
 func parseFlexibleFloat(raw string) (float64, error) {
 	s := regexp.MustCompile(`[^\d.,-]`).ReplaceAllString(strings.TrimSpace(raw), "")
 	if s == "" {
@@ -84,6 +113,19 @@ func parseFlexibleFloat(raw string) (float64, error) {
 		s = strings.ReplaceAll(s, ",", ".")
 	}
 	return strconv.ParseFloat(s, 64)
+}
+
+func neutralizeFormulaCell(val string) string {
+	trimmed := strings.TrimLeft(val, " \t")
+	if trimmed == "" {
+		return val
+	}
+	switch trimmed[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + val
+	default:
+		return val
+	}
 }
 
 func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
@@ -109,7 +151,7 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 	colIdx := map[string]int{"desc": -1, "unit": -1, "qty": -1, "price": -1, "tax": -1}
 	for i, h := range rows[0] {
 		switch strings.ToLower(strings.TrimSpace(h)) {
-		case "description", "raw_description", "item", "aciklama", "aÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¾ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â±klama", "malzeme", "kalem":
+		case "description", "raw_description", "item", "aciklama", "açıklama", "malzeme", "kalem":
 			colIdx["desc"] = i
 		case "unit", "raw_unit", "unit_of_measure", "birim":
 			colIdx["unit"] = i
@@ -122,35 +164,39 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 		}
 	}
 
-	if colIdx["desc"] == -1 || colIdx["price"] == -1 {
-		if len(rows[0]) >= 4 {
-			colIdx["desc"], colIdx["unit"], colIdx["qty"], colIdx["price"] = 0, 1, 2, 3
-		} else {
-			return nil, errors.New("CSV header must contain description and unit_price columns")
-		}
+	if colIdx["desc"] == -1 || colIdx["unit"] == -1 || colIdx["qty"] == -1 || colIdx["price"] == -1 {
+		return nil, errors.New("CSV header must contain description, unit, quantity, and unit_price columns")
 	}
 
 	var items []parsedQuotationLine
-	for _, row := range rows[1:] {
-		if colIdx["desc"] >= len(row) || colIdx["price"] >= len(row) {
-			continue
+	var badRows []string
+	for rowIdx, row := range rows[1:] {
+		rowNum := rowIdx + 2
+		desc := ""
+		if colIdx["desc"] < len(row) {
+			desc = neutralizeFormulaCell(strings.TrimSpace(row[colIdx["desc"]]))
 		}
-		desc := strings.TrimSpace(row[colIdx["desc"]])
-		price, err := parseFlexibleFloat(row[colIdx["price"]])
-		if desc == "" || err != nil || price <= 0 {
-			continue
+		unit := ""
+		if colIdx["unit"] < len(row) {
+			unit = neutralizeFormulaCell(strings.TrimSpace(row[colIdx["unit"]]))
+		}
+		qtyStr := ""
+		if colIdx["qty"] < len(row) {
+			qtyStr = strings.TrimSpace(row[colIdx["qty"]])
+		}
+		priceStr := ""
+		if colIdx["price"] < len(row) {
+			priceStr = strings.TrimSpace(row[colIdx["price"]])
 		}
 
-		qty := 1.0
-		if colIdx["qty"] >= 0 && colIdx["qty"] < len(row) {
-			if parsedQty, qErr := parseFlexibleFloat(row[colIdx["qty"]]); qErr == nil && parsedQty > 0 {
-				qty = parsedQty
+		qty, qErr := parseFlexibleFloat(qtyStr)
+		price, pErr := parseFlexibleFloat(priceStr)
+		if desc == "" || unit == "" || qErr != nil || math.IsNaN(qty) || math.IsInf(qty, 0) || qty <= 0 ||
+			pErr != nil || math.IsNaN(price) || math.IsInf(price, 0) || price < 0 {
+			if len(badRows) < 5 {
+				badRows = append(badRows, fmt.Sprintf("row %d", rowNum))
 			}
-		}
-
-		unit := "adet"
-		if colIdx["unit"] >= 0 && colIdx["unit"] < len(row) && strings.TrimSpace(row[colIdx["unit"]]) != "" {
-			unit = strings.TrimSpace(row[colIdx["unit"]])
+			continue
 		}
 
 		taxIncluded := false
@@ -168,41 +214,212 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 		})
 	}
 
+	if len(badRows) > 0 {
+		return nil, fmt.Errorf("invalid CSV rows (%s); no items were imported", strings.Join(badRows, ", "))
+	}
 	if len(items) == 0 {
 		return nil, errors.New("no valid line items found in CSV quotation")
 	}
 	return items, nil
 }
 
-func parseQuotationPDF(data []byte) ([]parsedQuotationLine, error) {
-	text := string(data)
-	re := regexp.MustCompile(`(?m)^([^\r\n|;]{4,120}?)\s*[|;]\s*([A-Za-z0-9ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â²ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â³/%.-]{1,16})\s*[|;]\s*([\d.,]+)\s*[|;]\s*([\d.,]+)`)
-	matches := re.FindAllStringSubmatch(text, -1)
-
-	var items []parsedQuotationLine
-	for _, m := range matches {
-		desc := strings.TrimSpace(m[1])
-		unit := strings.TrimSpace(m[2])
-		qty, qErr := parseFlexibleFloat(m[3])
-		price, pErr := parseFlexibleFloat(m[4])
-		if desc == "" || qErr != nil || pErr != nil || qty <= 0 || price <= 0 {
-			continue
+func checkContractorQuotationCap(projectID uint, userID uint) *apperrors.AppError {
+	capLimit := defaultMaxQuotationsPerContractor
+	if raw := strings.TrimSpace(os.Getenv("MAX_QUOTATIONS_PER_CONTRACTOR")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			capLimit = parsed
 		}
-		items = append(items, parsedQuotationLine{
-			Description: desc,
-			Unit:        unit,
-			Quantity:    qty,
-			UnitPrice:   price,
-		})
 	}
 
-	if len(items) == 0 {
-		return nil, errors.New("could not extract tabular line items from PDF without live AI provider")
+	var count int64
+	if err := config.DB.Model(&models.VendorQuotation{}).
+		Where("procurement_project_id = ? AND submitted_by_user_id = ?", projectID, userID).
+		Count(&count).Error; err != nil {
+		return apperrors.Internal("Failed to check quotation submission limit", err)
 	}
-	return items, nil
+	if int(count) >= capLimit {
+		return apperrors.New(
+			fiber.StatusConflict,
+			"QUOTATION_LIMIT_REACHED",
+			"Maximum number of quotations for this tender has been reached",
+		)
+	}
+	return nil
 }
 
-// CreateQuotation creates a vendor quotation via JSON payload.
+func savePrivateUpload(ext string, data []byte) (string, error) {
+	uploadDir := strings.TrimSpace(os.Getenv("UPLOAD_DIR"))
+	if uploadDir == "" {
+		uploadDir = filepath.Join(os.TempDir(), "buildbid-uploads")
+	}
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		return "", err
+	}
+
+	randBytes := make([]byte, 16)
+	if _, err := rand.Read(randBytes); err != nil {
+		return "", err
+	}
+	storedPath := filepath.Join(uploadDir, hex.EncodeToString(randBytes)+ext)
+	if err := os.WriteFile(storedPath, data, 0o600); err != nil {
+		return "", err
+	}
+	return storedPath, nil
+}
+
+func ensureOwnerNotificationForQuotation(
+	project *models.ProcurementProject,
+	quotation *models.VendorQuotation,
+) error {
+	if project == nil || quotation == nil || project.OwnerID == nil || *project.OwnerID == 0 {
+		return nil
+	}
+
+	var existingCount int64
+	if err := config.DB.Model(&models.Notification{}).
+		Where("user_id = ? AND quotation_id = ?", *project.OwnerID, quotation.ID).
+		Count(&existingCount).Error; err != nil {
+		return err
+	}
+	if existingCount > 0 {
+		return nil
+	}
+
+	if err := config.DB.Transaction(func(tx *gorm.DB) error {
+		return CreateQuotationNotificationsInTx(tx, project, quotation)
+	}); err != nil {
+		return err
+	}
+	PublishQuotationNotifications(project, quotation)
+	return nil
+}
+
+func resolveSubmitterUsername(db *gorm.DB, userID uint) string {
+	if db == nil || userID == 0 {
+		return ""
+	}
+	var user models.User
+	if err := db.Select("id, full_name, email").First(&user, userID).Error; err != nil {
+		return ""
+	}
+	if name := strings.TrimSpace(user.FullName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(user.Email)
+}
+
+func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuotation) {
+	if db == nil || len(quotations) == 0 {
+		return
+	}
+	userIDSet := make(map[uint]struct{})
+	for i := range quotations {
+		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
+			continue
+		}
+		if quotations[i].SubmittedByUserID != nil && *quotations[i].SubmittedByUserID > 0 {
+			userIDSet[*quotations[i].SubmittedByUserID] = struct{}{}
+		} else if quotations[i].ContractorID != nil && *quotations[i].ContractorID > 0 {
+			userIDSet[*quotations[i].ContractorID] = struct{}{}
+		}
+	}
+	if len(userIDSet) == 0 {
+		return
+	}
+
+	ids := make([]uint, 0, len(userIDSet))
+	for id := range userIDSet {
+		ids = append(ids, id)
+	}
+	var users []models.User
+	if err := db.Select("id, full_name, email").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return
+	}
+
+	nameByID := make(map[uint]string, len(users))
+	for _, u := range users {
+		name := strings.TrimSpace(u.FullName)
+		if name == "" {
+			name = strings.TrimSpace(u.Email)
+		}
+		if name != "" {
+			nameByID[u.ID] = name
+		}
+	}
+
+	for i := range quotations {
+		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
+			continue
+		}
+		if quotations[i].SubmittedByUserID != nil {
+			if name, ok := nameByID[*quotations[i].SubmittedByUserID]; ok {
+				quotations[i].SubmittedByUsername = name
+				continue
+			}
+		}
+		if quotations[i].ContractorID != nil {
+			if name, ok := nameByID[*quotations[i].ContractorID]; ok {
+				quotations[i].SubmittedByUsername = name
+			}
+		}
+	}
+}
+
+// autoReconcileOwnerQuotationInTx runs fuzzy BOQ matching automatically when the tender owner submits a quotation.
+func autoReconcileOwnerQuotationInTx(
+	tx *gorm.DB,
+	project *models.ProcurementProject,
+	quotation *models.VendorQuotation,
+	userID uint,
+	role string,
+) (int, error) {
+	if project == nil || quotation == nil || project.OwnerID == nil || *project.OwnerID != userID || role == models.RoleContractor {
+		return 0, nil
+	}
+	if len(quotation.QuotationItems) == 0 {
+		return 0, nil
+	}
+
+	var boqItems []models.MasterBOQItem
+	if err := tx.Where("procurement_project_id = ?", project.ID).Find(&boqItems).Error; err != nil {
+		return 0, err
+	}
+	if len(boqItems) == 0 {
+		return 0, nil
+	}
+
+	records, err := services.ReconcileWithValidationMatcher(quotation.QuotationItems, boqItems)
+	if err != nil {
+		return 0, err
+	}
+
+	reconciledCount := 0
+	recByItemID := make(map[uint]*models.ReconciliationRecord, len(records))
+	for i := range records {
+		if records[i].IsHumanVerified {
+			continue
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "quotation_item_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified", "deleted_at"}),
+		}).Create(&records[i]).Error; err != nil {
+			return 0, err
+		}
+		recCopy := records[i]
+		recByItemID[records[i].QuotationItemID] = &recCopy
+		reconciledCount++
+	}
+
+	for i := range quotation.QuotationItems {
+		if rec, ok := recByItemID[quotation.QuotationItems[i].ID]; ok {
+			quotation.QuotationItems[i].ReconciliationRecord = rec
+		}
+	}
+
+	return reconciledCount, nil
+}
+
+// CreateQuotation creates a vendor quotation via JSON payload and notifies the tender owner in-transaction.
 func CreateQuotation(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
@@ -211,15 +428,15 @@ func CreateQuotation(c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
-	var contractorUserID *uint
-	if role == models.RoleContractor && userID != 0 {
-		uid := userID
-		contractorUserID = &uid
-	}
-
 	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
+	}
+
+	if role == models.RoleContractor {
+		if capErr := checkContractorQuotationCap(project.ID, userID); capErr != nil {
+			return capErr
+		}
 	}
 
 	var req CreateQuotationRequest
@@ -245,19 +462,35 @@ func CreateQuotation(c *fiber.Ctx) error {
 
 	var totalAmount int64
 	for _, it := range req.Items {
+		uom := strings.TrimSpace(it.UnitOfMeasure)
+		if uom == "" {
+			uom = strings.TrimSpace(it.RawUnit)
+		}
+		if strings.TrimSpace(it.RawDescription) == "" || uom == "" || it.Quantity <= 0 || it.QuotedUnitPrice < 0 {
+			return apperrors.BadRequest(messages.ErrValidationFailed)
+		}
 		totalAmount += lineTotalMinor(it.Quantity, toMinorUnits(it.QuotedUnitPrice))
 	}
 
 	rawSummary := fmt.Sprintf("%d|%s|%d|%d", project.ID, vendorName, len(req.Items), totalAmount)
 	fileHash := services.ComputeSHA256([]byte(rawSummary))
 	subDate := parseSubmissionTime(req.SubmissionDate)
+	submitterID := userID
+	var contractorID *uint
+	if role == models.RoleContractor {
+		cid := userID
+		contractorID = &cid
+	}
+	submitterUsername := resolveSubmitterUsername(config.DB, userID)
 
 	var createdQuotation models.VendorQuotation
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		createdQuotation = models.VendorQuotation{
 			ProcurementProjectID: project.ID,
-			ContractorID:         contractorUserID,
-			SubmittedByUserID:    contractorUserID,
+			ContractorID:         contractorID,
+			SubmittedByUserID:    &submitterID,
+			SubmittedByRole:      role,
+			SubmittedByUsername:  submitterUsername,
 			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
 			VendorName:           vendorName,
 			DocumentHashSHA256:   fileHash,
@@ -276,15 +509,12 @@ func CreateQuotation(c *fiber.Ctx) error {
 			if uom == "" {
 				uom = strings.TrimSpace(it.RawUnit)
 			}
-			if uom == "" {
-				uom = "adet"
-			}
 			qItems = append(qItems, models.QuotationItem{
 				VendorQuotationID: createdQuotation.ID,
 				QuoteItemID:       fmt.Sprintf("QI-%d-%d", createdQuotation.ID, idx+1),
-				RawDescription:    it.RawDescription,
+				RawDescription:    neutralizeFormulaCell(strings.TrimSpace(it.RawDescription)),
 				Quantity:          it.Quantity,
-				UnitOfMeasure:     uom,
+				UnitOfMeasure:     neutralizeFormulaCell(uom),
 				QuotedUnitPrice:   toMinorUnits(it.QuotedUnitPrice),
 				IsTaxIncluded:     it.IsTaxIncluded,
 			})
@@ -295,18 +525,21 @@ func CreateQuotation(c *fiber.Ctx) error {
 		}
 
 		createdQuotation.QuotationItems = qItems
-		return nil
+		if _, recErr := autoReconcileOwnerQuotationInTx(tx, project, &createdQuotation, userID, role); recErr != nil {
+			return recErr
+		}
+		return CreateQuotationNotificationsInTx(tx, project, &createdQuotation)
 	})
 
 	if err != nil {
 		return apperrors.Internal("Failed to save vendor quotation", err)
 	}
 
+	PublishQuotationNotifications(project, &createdQuotation)
 	return c.Status(fiber.StatusCreated).JSON(createdQuotation)
 }
 
-// UploadQuotationFile accepts a vendor quotation file (.pdf, .png, .jpg, .jpeg, .csv),
-// runs multimodal AI extraction (with CSV/PDF fallback), and saves to DB.
+// UploadQuotationFile validates, stores privately, extracts, saves, and notifies the landowner in one transaction.
 func UploadQuotationFile(c *fiber.Ctx) error {
 	projectIDParam := c.Params("projectId")
 	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
@@ -315,23 +548,191 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
-	var contractorUserID *uint
-	if role == models.RoleContractor && userID != 0 {
-		uid := userID
-		contractorUserID = &uid
-	}
-
 	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
 	}
 
-	vendorName := strings.TrimSpace(c.FormValue("vendor_name"))
-	submissionDate := strings.TrimSpace(c.FormValue("submission_date"))
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		return apperrors.BadRequest(messages.ErrFileRequired)
+	}
+
+	res, appErr := processSingleQuotationUpload(
+		c,
+		config.DB,
+		project,
+		userID,
+		role,
+		fileHeader,
+		c.FormValue("vendor_name"),
+		c.FormValue("submission_date"),
+	)
+	if appErr != nil {
+		return appErr
+	}
+
+	if res.Cached {
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+			"cached":    true,
+			"quotation": res.Quotation,
+		})
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+		"cached":          false,
+		"auto_reconciled": res.AutoReconciled,
+		"quotation":       res.Quotation,
+	})
+}
+
+// UploadQuotationBatch validates and processes multiple quotation files in a single request.
+func UploadQuotationBatch(c *fiber.Ctx) error {
+	return uploadQuotationBatchWithDB(config.DB, c)
+}
+
+func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
+	projectIDParam := c.Params("projectId")
+	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
+	if err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(db, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	if err != nil {
+		return err
+	}
+
+	form, err := c.MultipartForm()
+	if err != nil || form == nil {
+		return apperrors.BadRequest(messages.ErrFileRequired)
+	}
+
+	files := form.File["files"]
+	if len(files) == 0 {
+		files = form.File["file"]
+	}
+	if len(files) == 0 {
+		return apperrors.BadRequest(messages.ErrFileRequired)
+	}
+	if len(files) > defaultMaxBatchFiles {
+		return apperrors.BadRequest(fmt.Sprintf("Batch upload supports at most %d files per request.", defaultMaxBatchFiles))
+	}
+
+	requestedVendor := c.FormValue("vendor_name")
+	submissionDate := c.FormValue("submission_date")
+
+	results := make([]BatchQuotationFileResult, 0, len(files))
+	succeeded := 0
+	failed := 0
+
+	for _, fileHeader := range files {
+		itemRes, appErr := processSingleQuotationUpload(
+			c,
+			db,
+			project,
+			userID,
+			role,
+			fileHeader,
+			requestedVendor,
+			submissionDate,
+		)
+		if appErr != nil {
+			failed++
+			results = append(results, BatchQuotationFileResult{
+				Filename: fileHeader.Filename,
+				Error:    appErr.Message,
+				Code:     appErr.Code,
+			})
+			continue
+		}
+		succeeded++
+		results = append(results, *itemRes)
+	}
+
+	if succeeded == 0 {
+		firstErr := "All files in the batch failed validation."
+		firstCode := apperrors.CodeValidationFailed
+		if len(results) > 0 && results[0].Error != "" {
+			firstErr = results[0].Error
+			if results[0].Code != "" {
+				firstCode = results[0].Code
+			}
+		}
+		return apperrors.New(fiber.StatusUnprocessableEntity, firstCode, firstErr)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusCreated, fiber.Map{
+		"total":     len(files),
+		"succeeded": succeeded,
+		"failed":    failed,
+		"results":   results,
+	}, fmt.Sprintf("Processed %d of %d quotation files.", succeeded, len(files)))
+}
+
+func processSingleQuotationUpload(
+	c *fiber.Ctx,
+	db *gorm.DB,
+	project *models.ProcurementProject,
+	userID uint,
+	role string,
+	fileHeader *multipart.FileHeader,
+	requestedVendorName string,
+	submissionDateRaw string,
+) (*BatchQuotationFileResult, *apperrors.AppError) {
+	if fileHeader == nil || fileHeader.Size <= 0 || fileHeader.Size > defaultUploadMaxBytes {
+		return nil, apperrors.BadRequest("Uploaded file size is invalid or exceeds limit")
+	}
+
+	f, err := fileHeader.Open()
+	if err != nil {
+		return nil, apperrors.Internal("Failed to open uploaded file", err)
+	}
+	defer f.Close()
+
+	rawBytes, err := io.ReadAll(io.LimitReader(f, defaultUploadMaxBytes+1))
+	if err != nil {
+		return nil, apperrors.Internal("Failed to read uploaded file", err)
+	}
+
+	validated, appErr := services.ValidateUpload(fileHeader.Filename, rawBytes, "quotation")
+	if appErr != nil {
+		return nil, appErr
+	}
+
+	fileHash := validated.SHA256
+	if fileHash == "" {
+		fileHash = services.ComputeSHA256(rawBytes)
+	}
+
+	// Return cached quotation if identical document was already uploaded to this project,
+	// while backfilling a missing owner notification if none exists yet.
+	var existingQuotation models.VendorQuotation
+	if err := db.Preload("QuotationItems").
+		Where("procurement_project_id = ? AND document_hash_sha256 = ?", project.ID, fileHash).
+		First(&existingQuotation).Error; err == nil {
+		if notifyErr := ensureOwnerNotificationForQuotation(project, &existingQuotation); notifyErr != nil {
+			return nil, apperrors.Internal("Failed to deliver quotation notification", notifyErr)
+		}
+		return &BatchQuotationFileResult{
+			Filename:  fileHeader.Filename,
+			Cached:    true,
+			Quotation: &existingQuotation,
+		}, nil
+	}
 
 	if role == models.RoleContractor {
+		if capErr := checkContractorQuotationCap(project.ID, userID); capErr != nil {
+			return nil, capErr
+		}
+	}
+
+	vendorName := strings.TrimSpace(requestedVendorName)
+	submissionDate := strings.TrimSpace(submissionDateRaw)
+	if role == models.RoleContractor {
 		var actor models.User
-		if err := config.DB.First(&actor, userID).Error; err == nil {
+		if err := db.First(&actor, userID).Error; err == nil {
 			if strings.TrimSpace(actor.CompanyName) != "" {
 				vendorName = strings.TrimSpace(actor.CompanyName)
 			} else if strings.TrimSpace(actor.FullName) != "" {
@@ -340,38 +741,17 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 		}
 	}
 
-	fileHeader, err := c.FormFile("file")
-	if err != nil {
-		return apperrors.BadRequest(messages.ErrFileRequired)
+	ext := strings.ToLower(filepath.Ext(validated.SanitizedName))
+	if ext == "" {
+		ext = strings.ToLower(filepath.Ext(fileHeader.Filename))
 	}
-
-	f, err := fileHeader.Open()
-	if err != nil {
-		return apperrors.Internal("Failed to open uploaded file", err)
-	}
-	defer f.Close()
-
-	rawBytes, err := io.ReadAll(f)
-	if err != nil {
-		return apperrors.Internal("Failed to read uploaded file", err)
-	}
-
-	fileHash := services.ComputeSHA256(rawBytes)
-
-	// Return cached quotation if identical document was already uploaded to this project
-	var existingQuotation models.VendorQuotation
-	if err := config.DB.Preload("QuotationItems").
-		Where("procurement_project_id = ? AND document_hash_sha256 = ?", project.ID, fileHash).
-		First(&existingQuotation).Error; err == nil {
-		return c.Status(fiber.StatusOK).JSON(fiber.Map{
-			"cached":    true,
-			"quotation": existingQuotation,
-		})
-	}
-
-	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
 	if ext == ".jpg" {
 		ext = ".jpeg"
+	}
+
+	storedPath, storeErr := savePrivateUpload(ext, rawBytes)
+	if storeErr != nil {
+		return nil, apperrors.Internal("Failed to store uploaded file", storeErr)
 	}
 
 	var totalAmount int64
@@ -382,106 +762,82 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	switch ext {
 	case ".csv":
 		if vendorName == "" {
-			return apperrors.BadRequest("vendor_name form field is required for CSV uploads")
+			_ = os.Remove(storedPath)
+			return nil, apperrors.BadRequest("vendor_name form field is required for CSV uploads")
 		}
 		parsedItems, parseErr := parseQuotationCSV(rawBytes)
 		if parseErr != nil {
-			return apperrors.BadRequest(parseErr.Error())
+			_ = os.Remove(storedPath)
+			return nil, apperrors.BadRequest(parseErr.Error())
 		}
 		qItems = make([]models.QuotationItem, 0, len(parsedItems))
 		for _, p := range parsedItems {
 			unitPriceMinor := toMinorUnits(p.UnitPrice)
 			totalAmount += lineTotalMinor(p.Quantity, unitPriceMinor)
-			uom := strings.TrimSpace(p.Unit)
-			if uom == "" {
-				uom = "adet"
-			}
 			qItems = append(qItems, models.QuotationItem{
 				RawDescription:  p.Description,
 				Quantity:        p.Quantity,
-				UnitOfMeasure:   uom,
+				UnitOfMeasure:   p.Unit,
 				QuotedUnitPrice: unitPriceMinor,
 				IsTaxIncluded:   p.IsTaxIncluded,
 			})
 		}
 
 	case ".pdf", ".png", ".jpeg":
-		if services.HasAIProviderConfigured() {
-			extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), rawBytes, ext)
-			if aiErr != nil {
-				if ext == ".pdf" {
-					parsedItems, fbErr := parseQuotationPDF(rawBytes)
-					if fbErr != nil {
-						return apperrors.BadRequest(aiErr.Error())
-					}
-					for _, p := range parsedItems {
-						unitPriceMinor := toMinorUnits(p.UnitPrice)
-						totalAmount += lineTotalMinor(p.Quantity, unitPriceMinor)
-						qItems = append(qItems, models.QuotationItem{
-							RawDescription:  p.Description,
-							Quantity:        p.Quantity,
-							UnitOfMeasure:   p.Unit,
-							QuotedUnitPrice: unitPriceMinor,
-							IsTaxIncluded:   p.IsTaxIncluded,
-						})
-					}
-				} else {
-					return apperrors.BadRequest(aiErr.Error())
-				}
-			} else {
-				if vendorName == "" {
-					vendorName = extracted.VendorName
-				}
-				if submissionDate == "" && !extracted.QuotationDate.IsZero() {
-					subDate = extracted.QuotationDate
-				}
-				extractionStatus = extracted.Status
-				totalAmount = extracted.TotalMinor
-				qItems = make([]models.QuotationItem, 0, len(extracted.Items))
-				for _, it := range extracted.Items {
-					qItems = append(qItems, models.QuotationItem{
-						RawDescription:  it.RawDescription,
-						Quantity:        it.Quantity,
-						UnitOfMeasure:   it.UnitOfMeasure,
-						QuotedUnitPrice: it.QuotedUnitPriceMinor,
-						IsTaxIncluded:   it.IsTaxIncluded,
-					})
-				}
-			}
-		} else if ext == ".pdf" {
-			parsedItems, parseErr := parseQuotationPDF(rawBytes)
-			if parseErr != nil {
-				return apperrors.BadRequest(parseErr.Error())
-			}
-			for _, p := range parsedItems {
-				unitPriceMinor := toMinorUnits(p.UnitPrice)
-				totalAmount += lineTotalMinor(p.Quantity, unitPriceMinor)
-				qItems = append(qItems, models.QuotationItem{
-					RawDescription:  p.Description,
-					Quantity:        p.Quantity,
-					UnitOfMeasure:   p.Unit,
-					QuotedUnitPrice: unitPriceMinor,
-					IsTaxIncluded:   p.IsTaxIncluded,
-				})
-			}
-		} else {
-			return apperrors.BadRequest("AI provider API key is required to extract PNG/JPEG quotation scans")
+		if !services.HasAIProviderConfigured() {
+			_ = os.Remove(storedPath)
+			return nil, apperrors.BadRequest("AI provider API key is required to extract PDF/PNG/JPEG quotations")
+		}
+		extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), rawBytes, ext)
+		if aiErr != nil {
+			_ = os.Remove(storedPath)
+			return nil, apperrors.BadRequest(aiErr.Error())
+		}
+		if vendorName == "" {
+			vendorName = strings.TrimSpace(extracted.VendorName)
+		}
+		if submissionDate == "" && !extracted.QuotationDate.IsZero() {
+			subDate = extracted.QuotationDate
+		}
+		extractionStatus = normalizeExtractionStatus(extracted.Status)
+		totalAmount = extracted.TotalMinor
+		qItems = make([]models.QuotationItem, 0, len(extracted.Items))
+		for _, it := range extracted.Items {
+			qItems = append(qItems, models.QuotationItem{
+				RawDescription:  neutralizeFormulaCell(it.RawDescription),
+				Quantity:        it.Quantity,
+				UnitOfMeasure:   neutralizeFormulaCell(it.UnitOfMeasure),
+				QuotedUnitPrice: it.QuotedUnitPriceMinor,
+				IsTaxIncluded:   it.IsTaxIncluded,
+			})
 		}
 
 	default:
-		return apperrors.BadRequest("Unsupported file format. Please upload a .pdf, .png, .jpg, or .csv vendor quotation")
+		_ = os.Remove(storedPath)
+		return nil, apperrors.BadRequest("Unsupported file format. Please upload a .pdf, .png, .jpg, or .csv vendor quotation")
 	}
 
 	if vendorName == "" {
-		vendorName = "Unknown Vendor"
+		_ = os.Remove(storedPath)
+		return nil, apperrors.BadRequest("vendor_name is required")
 	}
 
+	submitterID := userID
+	var contractorID *uint
+	if role == models.RoleContractor {
+		cid := userID
+		contractorID = &cid
+	}
+	submitterUsername := resolveSubmitterUsername(db, userID)
+	autoReconciledCount := 0
 	var createdQuotation models.VendorQuotation
-	err = config.DB.Transaction(func(tx *gorm.DB) error {
+	txErr := db.Transaction(func(tx *gorm.DB) error {
 		createdQuotation = models.VendorQuotation{
 			ProcurementProjectID: project.ID,
-			ContractorID:         contractorUserID,
-			SubmittedByUserID:    contractorUserID,
+			ContractorID:         contractorID,
+			SubmittedByUserID:    &submitterID,
+			SubmittedByRole:      role,
+			SubmittedByUsername:  submitterUsername,
 			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
 			VendorName:           vendorName,
 			DocumentHashSHA256:   fileHash,
@@ -506,17 +862,26 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 		}
 
 		createdQuotation.QuotationItems = qItems
-		return nil
+		var recErr error
+		autoReconciledCount, recErr = autoReconcileOwnerQuotationInTx(tx, project, &createdQuotation, userID, role)
+		if recErr != nil {
+			return recErr
+		}
+		return CreateQuotationNotificationsInTx(tx, project, &createdQuotation)
 	})
 
-	if err != nil {
-		return apperrors.Internal("Failed to save uploaded vendor quotation", err)
+	if txErr != nil {
+		_ = os.Remove(storedPath)
+		return nil, apperrors.Internal("Failed to save uploaded vendor quotation", txErr)
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"cached":    false,
-		"quotation": createdQuotation,
-	})
+	PublishQuotationNotifications(project, &createdQuotation)
+	return &BatchQuotationFileResult{
+		Filename:       fileHeader.Filename,
+		Cached:         false,
+		AutoReconciled: autoReconciledCount > 0,
+		Quotation:      &createdQuotation,
+	}, nil
 }
 
 // GetQuotationsByProject lists vendor quotations for a given project scoped to the caller.
@@ -540,11 +905,7 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 	if role == models.RoleContractor {
 		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
 		if actor != nil && strings.TrimSpace(actor.CompanyName) != "" {
-			query = query.Where(
-				"submitted_by_user_id = ? OR (submitted_by_user_id IS NULL AND LOWER(vendor_name) = LOWER(?))",
-				userID,
-				strings.TrimSpace(actor.CompanyName),
-			)
+			query = query.Where("LOWER(vendor_name) = LOWER(?)", strings.TrimSpace(actor.CompanyName))
 		} else {
 			query = query.Where("submitted_by_user_id = ?", userID)
 		}
@@ -554,6 +915,7 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 	if err := query.Find(&quotations).Error; err != nil {
 		return apperrors.Internal("Failed to fetch quotations", err)
 	}
+	populateQuotationSubmitterNames(config.DB, quotations)
 
 	return c.JSON(quotations)
 }
@@ -578,16 +940,59 @@ func GetQuotationByID(c *fiber.Ctx) error {
 	}
 
 	if role == models.RoleContractor {
-		isOwnerByUser := quotation.SubmittedByUserID != nil && *quotation.SubmittedByUserID == userID
 		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
-		isLegacyMatchByCompany := quotation.SubmittedByUserID == nil &&
-			actor != nil &&
-			strings.TrimSpace(actor.CompanyName) != "" &&
+		matchesCompany := actor != nil && strings.TrimSpace(actor.CompanyName) != "" &&
 			strings.EqualFold(strings.TrimSpace(quotation.VendorName), strings.TrimSpace(actor.CompanyName))
-		if !isOwnerByUser && !isLegacyMatchByCompany {
+		matchesSubmitter := quotation.SubmittedByUserID != nil && *quotation.SubmittedByUserID == userID
+		if !matchesCompany && !matchesSubmitter {
 			return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 		}
 	}
 
 	return c.JSON(quotation)
+}
+
+// DeleteQuotation permanently removes a vendor quotation and its child items/reconciliations.
+func DeleteQuotation(c *fiber.Ctx) error {
+	return deleteQuotationWithDB(config.DB, c)
+}
+
+func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || id == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	var quotation models.VendorQuotation
+	if err := db.Select("id, procurement_project_id").First(&quotation, uint(id)).Error; err != nil {
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	userID, role := currentActor(c)
+	if _, err := services.LoadProjectForUser(db, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin); err != nil {
+		return err
+	}
+
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			DELETE FROM reconciliation_records
+			WHERE quotation_item_id IN (
+				SELECT id FROM quotation_items WHERE vendor_quotation_id = ?
+			)
+		`, quotation.ID).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("vendor_quotation_id = ?", quotation.ID).Delete(&models.QuotationItem{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("quotation_id = ?", quotation.ID).Delete(&models.Notification{}).Error; err != nil {
+			return err
+		}
+		return tx.Unscoped().Delete(&quotation).Error
+	})
+	if err != nil {
+		return apperrors.Internal("Failed to delete vendor quotation.", err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"id": quotation.ID}, "Vendor quotation deleted successfully.")
 }

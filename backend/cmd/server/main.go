@@ -127,6 +127,7 @@ func main() {
 
 	config.ConnectDatabase()
 	services.SeedInitialAdmin(config.DB)
+	services.SeedSampleTenders(config.DB)
 
 	app := fiber.New(fiber.Config{
 		AppName:      "BuildBid API",
