@@ -1,0 +1,206 @@
+package handlers
+
+import (
+	"strconv"
+	"strings"
+
+	"buildbid/backend/internal/config"
+	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
+	"buildbid/backend/internal/middleware"
+	"buildbid/backend/internal/models"
+	"buildbid/backend/internal/services"
+
+	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
+)
+
+func resolveSubmitterUsername(db *gorm.DB, userID uint) string {
+	if db == nil || userID == 0 {
+		return ""
+	}
+	var user models.User
+	if err := db.Select("id, full_name, email").First(&user, userID).Error; err != nil {
+		return ""
+	}
+	if name := strings.TrimSpace(user.FullName); name != "" {
+		return name
+	}
+	return strings.TrimSpace(user.Email)
+}
+
+func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuotation) {
+	if db == nil || len(quotations) == 0 {
+		return
+	}
+	userIDSet := make(map[uint]struct{})
+	for i := range quotations {
+		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
+			continue
+		}
+		if quotations[i].SubmittedByUserID != nil && *quotations[i].SubmittedByUserID > 0 {
+			userIDSet[*quotations[i].SubmittedByUserID] = struct{}{}
+		} else if quotations[i].ContractorID != nil && *quotations[i].ContractorID > 0 {
+			userIDSet[*quotations[i].ContractorID] = struct{}{}
+		}
+	}
+	if len(userIDSet) == 0 {
+		return
+	}
+
+	ids := make([]uint, 0, len(userIDSet))
+	for id := range userIDSet {
+		ids = append(ids, id)
+	}
+	var users []models.User
+	if err := db.Select("id, full_name, email").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return
+	}
+
+	nameByID := make(map[uint]string, len(users))
+	for _, u := range users {
+		name := strings.TrimSpace(u.FullName)
+		if name == "" {
+			name = strings.TrimSpace(u.Email)
+		}
+		if name != "" {
+			nameByID[u.ID] = name
+		}
+	}
+
+	for i := range quotations {
+		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
+			continue
+		}
+		if quotations[i].SubmittedByUserID != nil {
+			if name, ok := nameByID[*quotations[i].SubmittedByUserID]; ok {
+				quotations[i].SubmittedByUsername = name
+				continue
+			}
+		}
+		if quotations[i].ContractorID != nil {
+			if name, ok := nameByID[*quotations[i].ContractorID]; ok {
+				quotations[i].SubmittedByUsername = name
+			}
+		}
+	}
+}
+
+// GetQuotationsByProject lists vendor quotations for a given project scoped to the caller.
+func GetQuotationsByProject(c *fiber.Ctx) error {
+	projectIDParam := c.Params("projectId")
+	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
+	if err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	if err != nil {
+		return err
+	}
+
+	query := config.DB.Preload("QuotationItems.ReconciliationRecord").
+		Where("procurement_project_id = ?", project.ID).
+		Order("id ASC")
+
+	if role == models.RoleContractor {
+		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
+		if actor != nil && strings.TrimSpace(actor.CompanyName) != "" {
+			query = query.Where(
+				"submitted_by_user_id = ? OR (submitted_by_user_id IS NULL AND LOWER(vendor_name) = LOWER(?))",
+				userID,
+				strings.TrimSpace(actor.CompanyName),
+			)
+		} else {
+			query = query.Where("submitted_by_user_id = ?", userID)
+		}
+	}
+
+	var quotations []models.VendorQuotation
+	if err := query.Find(&quotations).Error; err != nil {
+		return apperrors.Internal("Failed to fetch quotations", err)
+	}
+	populateQuotationSubmitterNames(config.DB, quotations)
+
+	return c.JSON(quotations)
+}
+
+// GetQuotationByID returns a single quotation with its items and reconciliation records.
+func GetQuotationByID(c *fiber.Ctx) error {
+	idParam := c.Params("id")
+	id, err := strconv.ParseUint(idParam, 10, 64)
+	if err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	var quotation models.VendorQuotation
+	if err := config.DB.Preload("QuotationItems.ReconciliationRecord").
+		First(&quotation, uint(id)).Error; err != nil {
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	userID, role := currentActor(c)
+	if _, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessParticipantOrOwner); err != nil {
+		return err
+	}
+
+	if role == models.RoleContractor {
+		isOwnerByUser := quotation.SubmittedByUserID != nil && *quotation.SubmittedByUserID == userID
+		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
+		isLegacyMatchByCompany := quotation.SubmittedByUserID == nil &&
+			actor != nil &&
+			strings.TrimSpace(actor.CompanyName) != "" &&
+			strings.EqualFold(strings.TrimSpace(quotation.VendorName), strings.TrimSpace(actor.CompanyName))
+		if !isOwnerByUser && !isLegacyMatchByCompany {
+			return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+		}
+	}
+
+	return c.JSON(quotation)
+}
+
+// DeleteQuotation permanently removes a vendor quotation and its child items/reconciliations.
+func DeleteQuotation(c *fiber.Ctx) error {
+	return deleteQuotationWithDB(config.DB, c)
+}
+
+func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || id == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	var quotation models.VendorQuotation
+	if err := db.Select("id, procurement_project_id").First(&quotation, uint(id)).Error; err != nil {
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	userID, role := currentActor(c)
+	if _, err := services.LoadProjectForUser(db, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin); err != nil {
+		return err
+	}
+
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			DELETE FROM reconciliation_records
+			WHERE quotation_item_id IN (
+				SELECT id FROM quotation_items WHERE vendor_quotation_id = ?
+			)
+		`, quotation.ID).Error; err != nil {
+			return err
+		}
+		if err := tx.Unscoped().Where("vendor_quotation_id = ?", quotation.ID).Delete(&models.QuotationItem{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("quotation_id = ?", quotation.ID).Delete(&models.Notification{}).Error; err != nil {
+			return err
+		}
+		return tx.Unscoped().Delete(&quotation).Error
+	})
+	if err != nil {
+		return apperrors.Internal("Failed to delete vendor quotation.", err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"id": quotation.ID}, "Vendor quotation deleted successfully.")
+}

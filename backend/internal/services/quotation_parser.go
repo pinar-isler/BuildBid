@@ -6,16 +6,18 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"strconv"
 	"strings"
+
+	apperrors "buildbid/backend/internal/errors"
 )
 
 type ParsedQuotationLine struct {
-	ItemCode    string
-	Description string
-	Unit        string
-	Quantity    float64
-	UnitPrice   int64 // minor units (kurus)
+	ItemCode      string
+	Description   string
+	Unit          string
+	Quantity      float64
+	UnitPrice     int64 // minor units (kurus)
+	IsTaxIncluded bool
 }
 
 type ParseErrorDetail struct {
@@ -31,22 +33,31 @@ type QuotationParseFailure struct {
 
 func (e *QuotationParseFailure) Error() string { return e.Message }
 
-// NeutralizeSpreadsheetFormula prevents CSV/spreadsheet formula injection (=, +, -, @, tab, CR).
-func NeutralizeSpreadsheetFormula(val string) string {
-	trimmed := strings.TrimLeft(val, " \t")
-	if trimmed == "" {
-		return val
+// ToAppError converts a QuotationParseFailure into a structured 400 AppError with row-level details.
+func (e *QuotationParseFailure) ToAppError() *apperrors.AppError {
+	if e == nil {
+		return nil
 	}
-	switch trimmed[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + val
-	default:
-		return val
+	details := make([]apperrors.FieldDetail, 0, len(e.BadRows))
+	for _, b := range e.BadRows {
+		details = append(details, apperrors.FieldDetail{
+			Field:   fmt.Sprintf("row_%d", b.Row),
+			Message: fmt.Sprintf("Row %d: %s", b.Row, b.Reason),
+		})
 	}
+	return apperrors.BadRequest(e.Message, details...)
 }
 
+// ParseQuotationCSV parses and strictly validates a vendor quotation CSV into normalized lines.
 func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailure) {
-	r := csv.NewReader(bytes.NewReader(data))
+	text := string(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	comma := ','
+	if first := strings.SplitN(text, "\n", 2)[0]; strings.Count(first, ";") > strings.Count(first, ",") {
+		comma = ';'
+	}
+
+	r := csv.NewReader(strings.NewReader(text))
+	r.Comma = comma
 	r.FieldsPerRecord = -1
 	r.TrimLeadingSpace = true
 
@@ -64,14 +75,16 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 		switch key {
 		case "item_code", "code", "kalem_kodu":
 			colIdx["item_code"] = i
-		case "description", "desc", "aciklama", "açıklama":
+		case "description", "raw_description", "desc", "item", "aciklama", "açıklama", "malzeme", "kalem":
 			colIdx["description"] = i
-		case "unit", "birim":
+		case "unit", "raw_unit", "unit_of_measure", "birim":
 			colIdx["unit"] = i
 		case "quantity", "qty", "miktar":
 			colIdx["quantity"] = i
-		case "unit_price", "price", "birim_fiyat":
+		case "unit_price", "quoted_unit_price", "price", "birim_fiyat", "birim fiyat", "fiyat":
 			colIdx["unit_price"] = i
+		case "is_tax_included", "tax_included", "kdv", "kdv_dahil":
+			colIdx["is_tax_included"] = i
 		}
 	}
 
@@ -110,11 +123,11 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 			return strings.TrimSpace(rec[idx])
 		}
 
-		desc := NeutralizeSpreadsheetFormula(get("description"))
-		unit := NeutralizeSpreadsheetFormula(get("unit"))
+		desc := NeutralizeSpreadsheetCell(get("description"))
+		unit := NeutralizeSpreadsheetCell(get("unit"))
 		qtyStr := get("quantity")
 		priceStr := get("unit_price")
-		itemCode := NeutralizeSpreadsheetFormula(get("item_code"))
+		itemCode := NeutralizeSpreadsheetCell(get("item_code"))
 
 		var reasons []string
 		if desc == "" {
@@ -124,18 +137,18 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 			reasons = append(reasons, "empty unit")
 		}
 
-		qty, qErr := strconv.ParseFloat(strings.ReplaceAll(qtyStr, ",", "."), 64)
+		qty, qErr := ParseFlexibleFloat(qtyStr)
 		if qErr != nil || math.IsNaN(qty) || math.IsInf(qty, 0) || qty <= 0 {
 			reasons = append(reasons, "invalid quantity")
 		}
 
-		minorPrice, pErr := parseMinorUnitsStrict(priceStr)
-		if pErr != nil || minorPrice < 0 {
+		priceMajor, pErr := ParseFlexibleFloat(priceStr)
+		if pErr != nil || math.IsNaN(priceMajor) || math.IsInf(priceMajor, 0) || priceMajor < 0 {
 			reasons = append(reasons, "invalid unit_price")
 		}
 
 		if len(reasons) > 0 {
-			if len(badRows) < 5 {
+			if len(badRows) < 20 {
 				badRows = append(badRows, ParseErrorDetail{
 					Row:    rowNum,
 					Reason: strings.Join(reasons, "; "),
@@ -144,12 +157,16 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 			continue
 		}
 
+		taxVal := strings.ToLower(get("is_tax_included"))
+		taxIncluded := taxVal == "true" || taxVal == "1" || taxVal == "yes" || taxVal == "evet" || taxVal == "dahil"
+
 		lines = append(lines, ParsedQuotationLine{
-			ItemCode:    itemCode,
-			Description: desc,
-			Unit:        unit,
-			Quantity:    qty,
-			UnitPrice:   minorPrice,
+			ItemCode:      itemCode,
+			Description:   desc,
+			Unit:          unit,
+			Quantity:      qty,
+			UnitPrice:     ToMinorUnits(priceMajor),
+			IsTaxIncluded: taxIncluded,
 		})
 	}
 
@@ -167,26 +184,6 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 		}
 	}
 	return lines, nil
-}
-
-func parseMinorUnitsStrict(raw string) (int64, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.HasPrefix(s, "-") {
-		return 0, fmt.Errorf("invalid price")
-	}
-	s = strings.TrimPrefix(s, "TRY")
-	s = strings.TrimPrefix(s, "₺")
-	s = strings.TrimSpace(s)
-
-	// Reject ambiguous multi-separator strings; handle decimal point cleanly.
-	if strings.Count(s, ".") > 1 || strings.Contains(s, ",") {
-		return 0, fmt.Errorf("ambiguous decimal format")
-	}
-	val, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
-		return 0, fmt.Errorf("non-numeric price")
-	}
-	return int64(math.Round(val * 100)), nil
 }
 
 func isAllEmpty(rec []string) bool {

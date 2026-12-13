@@ -2,12 +2,15 @@ package services
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/csv"
+	"encoding/hex"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -198,4 +201,25 @@ func ValidateUpload(filename string, data []byte, purpose UploadPurpose) (*Valid
 		Bytes:         data,
 		ParsedCSVRows: parsedRows,
 	}, nil
+}
+
+// SavePrivateUpload writes uploaded bytes to a private directory with owner-only permissions.
+func SavePrivateUpload(ext string, data []byte) (string, error) {
+	uploadDir := strings.TrimSpace(os.Getenv("UPLOAD_DIR"))
+	if uploadDir == "" {
+		uploadDir = filepath.Join(os.TempDir(), "buildbid-uploads")
+	}
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		return "", err
+	}
+
+	randBytes := make([]byte, 16)
+	if _, err := rand.Read(randBytes); err != nil {
+		return "", err
+	}
+	storedPath := filepath.Join(uploadDir, hex.EncodeToString(randBytes)+ext)
+	if err := os.WriteFile(storedPath, data, 0o600); err != nil {
+		return "", err
+	}
+	return storedPath, nil
 }

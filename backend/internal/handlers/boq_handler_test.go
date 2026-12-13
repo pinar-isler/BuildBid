@@ -10,6 +10,7 @@ import (
 	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/models"
+	"buildbid/backend/internal/services"
 
 	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v2"
@@ -148,10 +149,11 @@ func TestUploadBOQCSV_ValidateUploadAndRejectsBadRowsWithDetails(t *testing.T) {
 
 func TestParseQuotationCSV_RejectsBadRowsWithDetails(t *testing.T) {
 	csvData := []byte("description,unit,quantity,unit_price\nConcrete,m3,10,100\n,m3,0,-1\n")
-	_, appErr := parseQuotationCSV(csvData)
-	if appErr == nil {
-		t.Fatal("expected AppError for invalid quotation CSV row")
+	_, parseErr := services.ParseQuotationCSV(csvData)
+	if parseErr == nil {
+		t.Fatal("expected QuotationParseFailure for invalid quotation CSV row")
 	}
+	appErr := parseErr.ToAppError()
 	if len(appErr.Details) != 1 || appErr.Details[0].Field != "row_3" {
 		t.Fatalf("expected row_3 in details, got %+v", appErr.Details)
 	}
