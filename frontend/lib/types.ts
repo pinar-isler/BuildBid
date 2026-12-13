@@ -82,6 +82,7 @@ export interface ChatThread {
   last_message?: string;
   last_at?: string;
   unread_count?: number;
+  is_archived?: boolean;
 }
 
 export interface ChatMessageItem {

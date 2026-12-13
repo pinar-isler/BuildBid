@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare, RefreshCw, Send } from 'lucide-react';
-import { EmptyState, Spinner } from '@/components/ui';
+import { Archive, ArchiveRestore, MessageSquare, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { ConfirmDialog, EmptyState, Spinner, Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
 import { formatTime } from '@/lib/format';
@@ -16,12 +16,17 @@ export default function ChatPage() {
   const [selectedThread, setSelectedThread] = useState<ChatThread | null>(null);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [search, setSearch] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
   const [draft, setDraft] = useState('');
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [hasMoreOlder, setHasMoreOlder] = useState(false);
   const [sending, setSending] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -186,16 +191,91 @@ export default function ChatPage() {
     }
   }, [messages.length]);
 
+  const activeCount = useMemo(
+    () => threads.filter((t) => !t.is_archived).length,
+    [threads]
+  );
+  const archivedCount = useMemo(
+    () => threads.filter((t) => Boolean(t.is_archived)).length,
+    [threads]
+  );
+
   const filteredThreads = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
+    return threads.filter((t) => {
+      if (Boolean(t.is_archived) !== showArchived) return false;
+      if (!q) return true;
+      return (
         t.project_code.toLowerCase().includes(q) ||
         t.project_title.toLowerCase().includes(q) ||
         t.peer_name.toLowerCase().includes(q)
-    );
-  }, [threads, search]);
+      );
+    });
+  }, [threads, search, showArchived]);
+
+  const handleToggleArchive = async () => {
+    if (!selectedThread || archiving) return;
+    const nextArchived = !Boolean(selectedThread.is_archived);
+    setArchiving(true);
+    try {
+      await apiRequest(`/projects/${selectedThread.project_id}/chat/archive`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          contractor_id: selectedThread.contractor_id,
+          archived: nextArchived,
+        }),
+      });
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedThread.project_id &&
+          t.contractor_id === selectedThread.contractor_id
+            ? { ...t, is_archived: nextArchived }
+            : t
+        )
+      );
+      setSelectedThread((prev) => (prev ? { ...prev, is_archived: nextArchived } : null));
+      setToast({
+        message: nextArchived ? 'Conversation archived.' : 'Conversation moved back to active.',
+        variant: 'success',
+      });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to update archive state.',
+        variant: 'error',
+      });
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleDeleteChat = async () => {
+    if (!selectedThread || deleting) return;
+    setDeleting(true);
+    try {
+      await apiRequest(
+        `/projects/${selectedThread.project_id}/chat?contractor_id=${selectedThread.contractor_id}`,
+        { method: 'DELETE' }
+      );
+      setMessages([]);
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedThread.project_id &&
+          t.contractor_id === selectedThread.contractor_id
+            ? { ...t, last_message: undefined, last_at: undefined, unread_count: 0 }
+            : t
+        )
+      );
+      setConfirmDeleteOpen(false);
+      setToast({ message: 'Chat messages deleted.', variant: 'success' });
+    } catch (err) {
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to delete chat.',
+        variant: 'error',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -260,6 +340,26 @@ export default function ChatPage() {
               placeholder="Search tender or contact..."
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
             />
+            <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-950 p-1 border border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowArchived(false)}
+                className={`rounded-lg py-1 text-[11px] font-semibold transition ${
+                  !showArchived ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Active ({activeCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowArchived(true)}
+                className={`rounded-lg py-1 text-[11px] font-semibold transition ${
+                  showArchived ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Archived ({archivedCount})
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
@@ -348,6 +448,34 @@ export default function ChatPage() {
                     <span className="font-mono text-amber-400">{selectedThread.project_code}</span>{' '}
                     &bull; {selectedThread.project_title}
                   </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleArchive()}
+                    disabled={archiving}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-slate-200 transition"
+                    title={selectedThread.is_archived ? 'Unarchive chat' : 'Archive chat'}
+                  >
+                    {selectedThread.is_archived ? (
+                      <>
+                        <ArchiveRestore size={13} /> Unarchive
+                      </>
+                    ) : (
+                      <>
+                        <Archive size={13} /> Archive
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteOpen(true)}
+                    disabled={deleting}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-3 py-1.5 text-xs font-medium text-red-200 transition"
+                    title="Delete chat history"
+                  >
+                    <Trash2 size={13} /> Delete
+                  </button>
                 </div>
               </div>
 
@@ -441,6 +569,26 @@ export default function ChatPage() {
           )}
         </section>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="Delete Chat"
+        description={
+          selectedThread
+            ? `Permanently delete all messages in "${selectedThread.project_title}" with ${selectedThread.peer_name}?`
+            : 'Permanently delete all messages in this conversation?'
+        }
+        confirmLabel="Delete Chat"
+        busy={deleting}
+        onConfirm={() => void handleDeleteChat()}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+
+      <Toast
+        message={toast?.message ?? null}
+        variant={toast?.variant ?? 'info'}
+        onDismiss={() => setToast(null)}
+      />
     </main>
   );
 }

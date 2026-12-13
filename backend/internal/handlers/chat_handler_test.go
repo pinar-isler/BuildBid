@@ -45,6 +45,12 @@ func setupChatTestApp(db *gorm.DB, userID uint, role string) *fiber.App {
 	app.Post("/projects/:projectId/chat/messages", func(c *fiber.Ctx) error {
 		return sendChatMessageWithDB(db, c)
 	})
+	app.Patch("/projects/:projectId/chat/archive", func(c *fiber.Ctx) error {
+		return archiveChatThreadWithDB(db, c)
+	})
+	app.Delete("/projects/:projectId/chat", func(c *fiber.Ctx) error {
+		return deleteChatThreadWithDB(db, c)
+	})
 	return app
 }
 
@@ -321,5 +327,74 @@ func TestChatSendRateLimit(t *testing.T) {
 	}
 	if !got429 {
 		t.Fatal("expected 429 RATE_LIMITED after exceeding per-user chat send rate limit")
+	}
+}
+
+func TestChatArchiveAndDeleteThread(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	owner := models.User{FullName: "Owner", Email: "owner-ad@test.local", Role: models.RoleLandowner, IsActive: true}
+	conA := models.User{FullName: "Contractor A", Email: "cona-ad@test.local", Role: models.RoleContractor, IsActive: true}
+	conB := models.User{FullName: "Contractor B", Email: "conb-ad@test.local", Role: models.RoleContractor, IsActive: true}
+	db.Create(&owner)
+	db.Create(&conA)
+	db.Create(&conB)
+
+	project := models.ProcurementProject{OwnerID: &owner.ID, ProjectID: "TND-AD-1", Title: "Archive Delete", ClientName: "C", Currency: "TRY", Status: models.ProjectStatusOpen}
+	db.Create(&project)
+	db.Create(&models.ProjectParticipant{ProjectID: project.ID, UserID: conA.ID})
+	db.Create(&models.ProjectParticipant{ProjectID: project.ID, UserID: conB.ID})
+
+	db.Create(&models.ChatMessage{ProcurementProjectID: project.ID, ContractorID: conA.ID, SenderID: conA.ID, SenderName: "A", SenderRole: models.RoleContractor, Body: "msg A"})
+	db.Create(&models.ChatMessage{ProcurementProjectID: project.ID, ContractorID: conB.ID, SenderID: conB.ID, SenderName: "B", SenderRole: models.RoleContractor, Body: "msg B"})
+
+	appOwner := setupChatTestApp(db, owner.ID, models.RoleLandowner)
+	appConA := setupChatTestApp(db, conA.ID, models.RoleContractor)
+
+	// Owner archives thread with conA: archived for owner, still active for conA.
+	archReq := httptest.NewRequest("PATCH", fmt.Sprintf("/projects/%d/chat/archive", project.ID), bytes.NewBufferString(fmt.Sprintf(`{"contractor_id":%d,"archived":true}`, conA.ID)))
+	archReq.Header.Set("Content-Type", "application/json")
+	archResp, _ := appOwner.Test(archReq)
+	if archResp.StatusCode != fiber.StatusOK {
+		t.Fatalf("archive status = %d, want 200", archResp.StatusCode)
+	}
+
+	var ownerThreads, conAThreads struct {
+		Data []ChatThreadSummary `json:"data"`
+	}
+	r1, _ := appOwner.Test(httptest.NewRequest("GET", "/chat/threads", nil))
+	_ = json.NewDecoder(r1.Body).Decode(&ownerThreads)
+	for _, th := range ownerThreads.Data {
+		if th.ContractorID == conA.ID && !th.IsArchived {
+			t.Fatal("expected thread with conA to be archived for owner")
+		}
+		if th.ContractorID == conB.ID && th.IsArchived {
+			t.Fatal("expected thread with conB to remain unarchived for owner")
+		}
+	}
+	r2, _ := appConA.Test(httptest.NewRequest("GET", "/chat/threads", nil))
+	_ = json.NewDecoder(r2.Body).Decode(&conAThreads)
+	if len(conAThreads.Data) != 1 || conAThreads.Data[0].IsArchived {
+		t.Fatalf("expected thread to remain unarchived for conA, got %+v", conAThreads.Data)
+	}
+
+	// Delete thread with conA: deletes conA messages only, leaves conB messages intact.
+	delReq := httptest.NewRequest("DELETE", fmt.Sprintf("/projects/%d/chat?contractor_id=%d", project.ID, conA.ID), nil)
+	delResp, _ := appOwner.Test(delReq)
+	if delResp.StatusCode != fiber.StatusOK {
+		t.Fatalf("delete status = %d, want 200", delResp.StatusCode)
+	}
+
+	var countA, countB int64
+	db.Model(&models.ChatMessage{}).Where("procurement_project_id = ? AND contractor_id = ?", project.ID, conA.ID).Count(&countA)
+	db.Model(&models.ChatMessage{}).Where("procurement_project_id = ? AND contractor_id = ?", project.ID, conB.ID).Count(&countB)
+	if countA != 0 || countB != 1 {
+		t.Fatalf("expected countA=0 countB=1 after delete, got countA=%d countB=%d", countA, countB)
 	}
 }

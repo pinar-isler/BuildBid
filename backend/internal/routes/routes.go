@@ -105,6 +105,8 @@ func SetupRoutes(app *fiber.App) {
 	protected.Get("/chat/threads", handlers.ListChatThreads)
 	projects.Get("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.ListChatMessages)
 	projects.Post("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.SendChatMessage)
+	projects.Patch("/:projectId/chat/archive", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.ArchiveChatThread)
+	projects.Delete("/:projectId/chat", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.DeleteChatThread)
 
 	admin := protected.Group("/admin", middleware.RequireRole(models.RoleAdmin))
 	admin.Get("/users", handlers.AdminListUsers)

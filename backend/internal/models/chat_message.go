@@ -14,11 +14,13 @@ type ChatMessage struct {
 	CreatedAt            time.Time `gorm:"index" json:"created_at"`
 }
 
-// ChatReadState tracks the last read timestamp per (project, contractor, reader) thread.
+// ChatReadState tracks the last read timestamp and archive state per (project, contractor, reader) thread.
 type ChatReadState struct {
-	ID                   uint      `gorm:"primaryKey" json:"id"`
-	ProcurementProjectID uint      `gorm:"uniqueIndex:idx_chat_read_key;not null" json:"procurement_project_id"`
-	ContractorID         uint      `gorm:"uniqueIndex:idx_chat_read_key;not null" json:"contractor_id"`
-	ReaderID             uint      `gorm:"uniqueIndex:idx_chat_read_key;not null" json:"reader_id"`
-	ChatReadAt           time.Time `gorm:"not null" json:"chat_read_at"`
+	ID                   uint       `gorm:"primaryKey" json:"id"`
+	ProcurementProjectID uint       `gorm:"uniqueIndex:idx_chat_read_key;not null" json:"procurement_project_id"`
+	ContractorID         uint       `gorm:"uniqueIndex:idx_chat_read_key;not null" json:"contractor_id"`
+	ReaderID             uint       `gorm:"uniqueIndex:idx_chat_read_key;not null" json:"reader_id"`
+	ChatReadAt           time.Time  `gorm:"not null" json:"chat_read_at"`
+	IsArchived           bool       `gorm:"not null;default:false" json:"is_archived"`
+	ArchivedAt           *time.Time `json:"archived_at,omitempty"`
 }
