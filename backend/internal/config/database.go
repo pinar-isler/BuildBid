@@ -47,6 +47,7 @@ func ConnectDatabase() {
 		&models.ReconciliationRecord{},
 		&models.Notification{},
 		&models.ChatMessage{},
+		&models.ChatReadState{},
 	); err != nil {
 		log.Fatalf("Failed to migrate database schema: %v", err)
 	}

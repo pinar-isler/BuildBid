@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
@@ -13,6 +16,15 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	defaultChatPageLimit       = 50
+	maxChatPageLimit           = 100
+	maxChatBodyRunes           = 2000
+	chatRateLimitWindow        = 10 * time.Second
+	defaultChatRateLimitMaxMsg = 15
 )
 
 type ChatThreadSummary struct {
@@ -24,11 +36,54 @@ type ChatThreadSummary struct {
 	PeerRole     string     `json:"peer_role"`
 	LastMessage  string     `json:"last_message,omitempty"`
 	LastAt       *time.Time `json:"last_at,omitempty"`
+	UnreadCount  int64      `json:"unread_count"`
 }
 
 type SendChatMessageRequest struct {
 	ContractorID uint   `json:"contractor_id"`
 	Body         string `json:"body"`
+}
+
+type chatThreadKey struct {
+	projectID    uint
+	contractorID uint
+}
+
+type chatRateLimiter struct {
+	mu      sync.Mutex
+	buckets map[uint][]time.Time
+	limit   int
+	window  time.Duration
+}
+
+var defaultChatLimiter = &chatRateLimiter{
+	buckets: make(map[uint][]time.Time),
+	limit:   defaultChatRateLimitMaxMsg,
+	window:  chatRateLimitWindow,
+}
+
+func (l *chatRateLimiter) Allow(userID uint, now time.Time) bool {
+	if userID == 0 {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	cutoff := now.Add(-l.window)
+	prev := l.buckets[userID]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= l.limit {
+		l.buckets[userID] = kept
+		return false
+	}
+	kept = append(kept, now)
+	l.buckets[userID] = kept
+	return true
 }
 
 func displayUserName(u models.User, fallback string) string {
@@ -45,6 +100,87 @@ func displayUserName(u models.User, fallback string) string {
 		return email
 	}
 	return fallback
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes]) + "..."
+}
+
+func loadLastMessagesByThread(db *gorm.DB, projectIDs []uint, contractorID uint) map[chatThreadKey]models.ChatMessage {
+	out := make(map[chatThreadKey]models.ChatMessage)
+	if db == nil || len(projectIDs) == 0 {
+		return out
+	}
+
+	sub := db.Model(&models.ChatMessage{}).
+		Select("MAX(id)").
+		Where("procurement_project_id IN ?", projectIDs)
+	if contractorID != 0 {
+		sub = sub.Where("contractor_id = ?", contractorID)
+	}
+	sub = sub.Group("procurement_project_id, contractor_id")
+
+	var lastMsgs []models.ChatMessage
+	if err := db.Where("id IN (?)", sub).Find(&lastMsgs).Error; err != nil {
+		return out
+	}
+	for _, m := range lastMsgs {
+		out[chatThreadKey{projectID: m.ProcurementProjectID, contractorID: m.ContractorID}] = m
+	}
+	return out
+}
+
+func loadUnreadCountsByThread(db *gorm.DB, readerID uint, projectIDs []uint, contractorID uint) map[chatThreadKey]int64 {
+	out := make(map[chatThreadKey]int64)
+	if db == nil || readerID == 0 || len(projectIDs) == 0 {
+		return out
+	}
+
+	type row struct {
+		ProcurementProjectID uint  `gorm:"column:procurement_project_id"`
+		ContractorID         uint  `gorm:"column:contractor_id"`
+		UnreadCount          int64 `gorm:"column:unread_count"`
+	}
+	var rows []row
+	q := db.Table("chat_messages AS m").
+		Select("m.procurement_project_id, m.contractor_id, COUNT(*) AS unread_count").
+		Joins("LEFT JOIN chat_read_states AS r ON r.procurement_project_id = m.procurement_project_id AND r.contractor_id = m.contractor_id AND r.reader_id = ?", readerID).
+		Where("m.procurement_project_id IN ? AND m.sender_id != ?", projectIDs, readerID).
+		Where("r.chat_read_at IS NULL OR m.created_at > r.chat_read_at")
+	if contractorID != 0 {
+		q = q.Where("m.contractor_id = ?", contractorID)
+	}
+	if err := q.Group("m.procurement_project_id, m.contractor_id").Scan(&rows).Error; err != nil {
+		return out
+	}
+	for _, r := range rows {
+		out[chatThreadKey{projectID: r.ProcurementProjectID, contractorID: r.ContractorID}] = r.UnreadCount
+	}
+	return out
+}
+
+func markThreadRead(db *gorm.DB, projectID, contractorID, readerID uint, readAt time.Time) {
+	if db == nil || projectID == 0 || contractorID == 0 || readerID == 0 {
+		return
+	}
+	state := models.ChatReadState{
+		ProcurementProjectID: projectID,
+		ContractorID:         contractorID,
+		ReaderID:             readerID,
+		ChatReadAt:           readAt,
+	}
+	_ = db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "procurement_project_id"},
+			{Name: "contractor_id"},
+			{Name: "reader_id"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{"chat_read_at"}),
+	}).Create(&state).Error
 }
 
 // ListChatThreads returns tender-scoped landowner-contractor conversations visible to the caller.
@@ -95,6 +231,9 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 			}
 		}
 
+		lastMsgs := loadLastMessagesByThread(db, projectIDs, userID)
+		unreadMap := loadUnreadCountsByThread(db, userID, projectIDs, userID)
+
 		for _, p := range projects {
 			peerName := "Tender Owner"
 			if p.OwnerID != nil {
@@ -103,11 +242,10 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 				}
 			}
 
-			var lastMsg models.ChatMessage
+			key := chatThreadKey{projectID: p.ID, contractorID: userID}
 			var lastBody string
 			var lastAt *time.Time
-			if err := db.Where("procurement_project_id = ? AND contractor_id = ?", p.ID, userID).
-				Order("created_at DESC, id DESC").First(&lastMsg).Error; err == nil {
+			if lastMsg, ok := lastMsgs[key]; ok {
 				lastBody = lastMsg.Body
 				t := lastMsg.CreatedAt
 				lastAt = &t
@@ -122,6 +260,7 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 				PeerRole:     models.RoleLandowner,
 				LastMessage:  lastBody,
 				LastAt:       lastAt,
+				UnreadCount:  unreadMap[key],
 			})
 		}
 
@@ -173,6 +312,9 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		}
 	}
 
+	lastMsgs := loadLastMessagesByThread(db, projectIDs, 0)
+	unreadMap := loadUnreadCountsByThread(db, userID, projectIDs, 0)
+
 	for _, part := range participants {
 		p, ok := projectMap[part.ProjectID]
 		if !ok {
@@ -187,11 +329,10 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 			peerName = displayUserName(cUser, peerName)
 		}
 
-		var lastMsg models.ChatMessage
+		key := chatThreadKey{projectID: p.ID, contractorID: part.UserID}
 		var lastBody string
 		var lastAt *time.Time
-		if err := db.Where("procurement_project_id = ? AND contractor_id = ?", p.ID, part.UserID).
-			Order("created_at DESC, id DESC").First(&lastMsg).Error; err == nil {
+		if lastMsg, ok := lastMsgs[key]; ok {
 			lastBody = lastMsg.Body
 			t := lastMsg.CreatedAt
 			lastAt = &t
@@ -206,13 +347,14 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 			PeerRole:     models.RoleContractor,
 			LastMessage:  lastBody,
 			LastAt:       lastAt,
+			UnreadCount:  unreadMap[key],
 		})
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
 }
 
-// ListChatMessages returns messages for a tender-contractor conversation.
+// ListChatMessages returns the newest page of messages (or older via before_id) in chronological order.
 func ListChatMessages(c *fiber.Ctx) error {
 	return listChatMessagesWithDB(config.DB, c)
 }
@@ -240,19 +382,45 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		contractorID = uint(parsedCID)
 	}
 
+	limit := defaultChatPageLimit
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		if parsed, lErr := strconv.Atoi(rawLimit); lErr == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	if limit > maxChatPageLimit {
+		limit = maxChatPageLimit
+	}
+
+	var beforeID uint64
+	if rawBefore := strings.TrimSpace(c.Query("before_id")); rawBefore != "" {
+		parsed, bErr := strconv.ParseUint(rawBefore, 10, 64)
+		if bErr != nil {
+			return apperrors.BadRequest("before_id must be a positive integer.")
+		}
+		beforeID = parsed
+	}
+
+	q := db.Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID)
+	if beforeID > 0 {
+		q = q.Where("id < ?", beforeID)
+	}
+
 	var msgs []models.ChatMessage
-	if err := db.
-		Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID).
-		Order("created_at ASC, id ASC").
-		Limit(200).
-		Find(&msgs).Error; err != nil {
+	if err := q.Order("id DESC").Limit(limit).Find(&msgs).Error; err != nil {
 		return apperrors.Internal("Failed to load chat messages.", err)
 	}
+
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
+
+	markThreadRead(db, project.ID, contractorID, userID, db.NowFunc())
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, msgs, "Chat messages retrieved.")
 }
 
-// SendChatMessage persists a new message in a tender-contractor conversation.
+// SendChatMessage persists a new message in a tender-contractor conversation and notifies the other party.
 func SendChatMessage(c *fiber.Ctx) error {
 	return sendChatMessageWithDB(config.DB, c)
 }
@@ -269,6 +437,10 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return err
 	}
 
+	if !defaultChatLimiter.Allow(userID, time.Now().UTC()) {
+		return apperrors.New(fiber.StatusTooManyRequests, apperrors.CodeRateLimited, "Too many chat messages sent. Please wait a moment and try again.")
+	}
+
 	var req SendChatMessageRequest
 	if err := c.BodyParser(&req); err != nil {
 		return apperrors.BadRequest(messages.ErrInvalidJSON)
@@ -278,7 +450,7 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if body == "" {
 		return apperrors.BadRequest("Message body cannot be empty.")
 	}
-	if len(body) > 2000 {
+	if utf8.RuneCountInString(body) > maxChatBodyRunes {
 		return apperrors.BadRequest("Message body exceeds 2000 characters.")
 	}
 
@@ -306,16 +478,56 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		senderName = role
 	}
 
-	msg := models.ChatMessage{
-		ProcurementProjectID: project.ID,
-		ContractorID:         contractorID,
-		SenderID:             userID,
-		SenderName:           senderName,
-		SenderRole:           role,
-		Body:                 body,
+	var recipientID uint
+	if role == models.RoleContractor {
+		if project.OwnerID != nil && *project.OwnerID != 0 && *project.OwnerID != userID {
+			recipientID = *project.OwnerID
+		}
+	} else if contractorID != userID {
+		recipientID = contractorID
 	}
-	if err := db.Create(&msg).Error; err != nil {
-		return apperrors.Internal("Failed to send message.", err)
+
+	var msg models.ChatMessage
+	var createdNotif *models.Notification
+
+	txErr := db.Transaction(func(tx *gorm.DB) error {
+		msg = models.ChatMessage{
+			ProcurementProjectID: project.ID,
+			ContractorID:         contractorID,
+			SenderID:             userID,
+			SenderName:           senderName,
+			SenderRole:           role,
+			Body:                 body,
+		}
+		if err := tx.Create(&msg).Error; err != nil {
+			return err
+		}
+
+		markThreadRead(tx, project.ID, contractorID, userID, msg.CreatedAt)
+
+		if recipientID != 0 {
+			n := models.Notification{
+				UserID:    recipientID,
+				ProjectID: &project.ID,
+				Type:      "CHAT_MESSAGE",
+				Title:     fmt.Sprintf("New message in %s", projectLabel(project)),
+				Body:      fmt.Sprintf("%s: %s", senderName, truncateRunes(body, 120)),
+				Link:      "/chat",
+				IsRead:    false,
+			}
+			if err := tx.Create(&n).Error; err != nil {
+				return err
+			}
+			createdNotif = &n
+		}
+		return nil
+	})
+	if txErr != nil {
+		return apperrors.Internal("Failed to send message.", txErr)
+	}
+
+	if createdNotif != nil {
+		services.DefaultNotificationBroker.Publish(*createdNotif)
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, msg, "Message sent.")
