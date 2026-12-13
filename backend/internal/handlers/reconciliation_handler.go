@@ -94,8 +94,15 @@ func RunReconciliation(c *fiber.Ctx) error {
 			}
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "quotation_item_id"}},
-				DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified"}),
+				DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified", "deleted_at"}),
 			}).Create(&records[i]).Error; err != nil {
+				return err
+			}
+		}
+		if strings.EqualFold(quotation.ExtractionStatus, "Pending") {
+			if err := tx.Model(&models.VendorQuotation{}).
+				Where("id = ?", quotation.ID).
+				Update("extraction_status", "Completed").Error; err != nil {
 				return err
 			}
 		}
@@ -176,4 +183,80 @@ func VerifyReconciliation(c *fiber.Ctx) error {
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, record, messages.MsgMatchUpdated)
+}
+
+// BulkVerifyReconciliationsRequest defines the payload for approving or discarding all items in a quotation.
+type BulkVerifyReconciliationsRequest struct {
+	Action string `json:"action"` // "approve_all" or "discard_all"
+}
+
+// BulkVerifyReconciliations applies approve or discard to all reconciliation records of a quotation in one transaction.
+func BulkVerifyReconciliations(c *fiber.Ctx) error {
+	return bulkVerifyReconciliationsWithDB(config.DB, c)
+}
+
+func bulkVerifyReconciliationsWithDB(db *gorm.DB, c *fiber.Ctx) error {
+	quotationID, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || quotationID == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	var req BulkVerifyReconciliationsRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+
+	var quotation models.VendorQuotation
+	if err := db.Select("id, procurement_project_id").First(&quotation, uint(quotationID)).Error; err != nil {
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	userID, role := currentActor(c)
+	if _, err := services.LoadProjectForUser(db, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin); err != nil {
+		return err
+	}
+
+	var nextStatus string
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "approve_all", "approve":
+		nextStatus = "HumanApproved"
+	case "discard_all", "discard":
+		nextStatus = "DiscardedOrUncataloged"
+	default:
+		return apperrors.BadRequest(messages.ErrValidationFailed)
+	}
+
+	var itemIDs []uint
+	if err := db.Model(&models.QuotationItem{}).
+		Where("vendor_quotation_id = ?", quotation.ID).
+		Pluck("id", &itemIDs).Error; err != nil {
+		return apperrors.Internal(messages.ErrMatchUpdateFailed, err)
+	}
+	if len(itemIDs) == 0 {
+		return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"updated": 0, "status": nextStatus}, messages.MsgMatchUpdated)
+	}
+
+	var updated int64
+	err = db.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&models.ReconciliationRecord{}).
+			Where("quotation_item_id IN ?", itemIDs).
+			Updates(map[string]any{
+				"match_status":      nextStatus,
+				"is_human_verified": true,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		updated = res.RowsAffected
+		return nil
+	})
+	if err != nil {
+		return apperrors.Internal(messages.ErrMatchUpdateFailed, err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"quotation_id": quotation.ID,
+		"updated":      updated,
+		"status":       nextStatus,
+	}, messages.MsgMatchUpdated)
 }

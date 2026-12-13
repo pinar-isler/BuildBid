@@ -1,13 +1,15 @@
 package handlers
 
 import (
+	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/models"
 	"encoding/json"
+	"io"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/glebarez/sqlite"
 	"github.com/gofiber/fiber/v2"
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
 
@@ -75,7 +77,8 @@ func TestQuotationSubmissionCreatesSingleOwnerNotification(t *testing.T) {
 	h := &NotificationHandler{db: db}
 	app := fiber.New()
 	app.Use(func(c *fiber.Ctx) error {
-		c.Locals("user_id", ownerID)
+		c.Locals(middleware.ContextUserIDKey, ownerID)
+		c.Locals(middleware.ContextRoleKey, models.RoleLandowner)
 		return c.Next()
 	})
 	app.Get("/notifications/unread-count", h.GetUnreadCount)
@@ -86,16 +89,35 @@ func TestQuotationSubmissionCreatesSingleOwnerNotification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unread-count request: %v", err)
 	}
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		t.Fatalf("unread-count status = %d, body = %s", resp.StatusCode, string(bodyBytes))
+	}
 	var countBody struct {
 		Data struct {
 			UnreadCount int64 `json:"unread_count"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&countBody); err != nil {
-		t.Fatalf("decode unread-count: %v", err)
+	if err := json.Unmarshal(bodyBytes, &countBody); err != nil {
+		t.Fatalf("decode unread-count: %v (body=%s)", err, string(bodyBytes))
 	}
 	if countBody.Data.UnreadCount != 1 {
 		t.Fatalf("unread_count = %d, want 1", countBody.Data.UnreadCount)
+	}
+
+	summaryResp, err := app.Test(httptest.NewRequest("GET", "/projects/unread-summary", nil))
+	if err != nil || summaryResp.StatusCode != 200 {
+		t.Fatalf("unread-summary failed: status=%v err=%v", summaryResp, err)
+	}
+	summaryBytes, _ := io.ReadAll(summaryResp.Body)
+	var summaryBody struct {
+		Data map[string]int64 `json:"data"`
+	}
+	if err := json.Unmarshal(summaryBytes, &summaryBody); err != nil {
+		t.Fatalf("decode unread-summary: %v (body=%s)", err, string(summaryBytes))
+	}
+	if summaryBody.Data["1"] != 1 {
+		t.Fatalf("unread-summary[1] = %d, want 1", summaryBody.Data["1"])
 	}
 
 	markResp, err := app.Test(httptest.NewRequest("POST", "/projects/1/notifications/read", nil))

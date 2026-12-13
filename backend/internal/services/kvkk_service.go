@@ -1,22 +1,19 @@
 package services
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 
 	"buildbid/backend/internal/models"
 )
 
-// tcknCandidatePattern, 11 haneli sayısal dizileri yakalar.
-var tcknCandidatePattern = regexp.MustCompile(`\b[1-9][0-9]{10}\b`)
-
-// IsValidTCKN, 11 haneli T.C. Kimlik Numarasının ilk hane ve mod-10/mod-11 doğrulamasını yapar.
-func IsValidTCKN(tckn string) bool {
-	s := strings.TrimSpace(tckn)
+// IsValidTCKN validates an 11-digit Turkish Republic Identification Number using the official checksum.
+func IsValidTCKN(id string) bool {
+	s := strings.TrimSpace(id)
 	if len(s) != 11 || s[0] == '0' {
 		return false
 	}
-
 	digits := make([]int, 11)
 	for i := 0; i < 11; i++ {
 		if s[i] < '0' || s[i] > '9' {
@@ -27,58 +24,116 @@ func IsValidTCKN(tckn string) bool {
 
 	oddSum := digits[0] + digits[2] + digits[4] + digits[6] + digits[8]
 	evenSum := digits[1] + digits[3] + digits[5] + digits[7]
-
-	tenth := ((oddSum * 7) - evenSum) % 10
-	if tenth < 0 {
-		tenth += 10
+	d10 := ((oddSum * 7) - evenSum) % 10
+	if d10 < 0 {
+		d10 += 10
 	}
-	if digits[9] != tenth {
+	if digits[9] != d10 {
 		return false
 	}
 
-	firstTenSum := 0
+	totalFirstTen := 0
 	for i := 0; i < 10; i++ {
-		firstTenSum += digits[i]
+		totalFirstTen += digits[i]
 	}
-
-	return digits[10] == (firstTenSum % 10)
+	return digits[10] == (totalFirstTen % 10)
 }
 
-// MaskTCKN, 11 haneli kimlik numarasını KVKK uyumlu formatta maskeler (ör. 12345678901 -> 123******01).
-func MaskTCKN(tckn string) string {
-	s := strings.TrimSpace(tckn)
+// MaskTCKN masks an 11-digit ID as first 3 + 6 asterisks + last 2 (123******01).
+func MaskTCKN(id string) string {
+	s := strings.TrimSpace(id)
 	if len(s) != 11 {
-		return ScrubTCKNFromText(s)
+		return ""
 	}
 	return s[:3] + "******" + s[9:]
 }
 
-// ScrubTCKNFromText, metin içindeki 11 haneli T.C. Kimlik Numaralarını maskeler.
-func ScrubTCKNFromText(text string) string {
-	if strings.TrimSpace(text) == "" {
-		return text
-	}
-	return tcknCandidatePattern.ReplaceAllStringFunc(text, func(match string) string {
+// ScrubTCKNText masks 11-digit national ID / TCKN occurrences in free text or JSON strings.
+var digitRunRe = regexp.MustCompile(`[1-9][0-9]{10}`)
+
+// ScrubTCKNText replaces any 11-digit national ID / TCKN sequence with its masked form.
+func ScrubTCKNText(input string) string {
+	return digitRunRe.ReplaceAllStringFunc(input, func(match string) string {
 		return MaskTCKN(match)
 	})
 }
 
-// SanitizeShareholderEquity, paydaş kaydındaki metin alanlarında TCKN kalıplarını temizler.
+// ScrubTCKNFromText keeps compatibility with tests expecting ScrubTCKNFromText.
+func ScrubTCKNFromText(input string) string {
+	return ScrubTCKNText(input)
+}
+
+func scrubJSONStrings(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, child := range val {
+			if k == "nationalId" {
+				if s, ok := child.(string); ok {
+					trimmed := strings.TrimSpace(s)
+					if trimmed == "" {
+						delete(val, k)
+					} else if len(trimmed) == 11 {
+						val[k] = MaskTCKN(trimmed)
+					} else {
+						delete(val, k)
+					}
+					continue
+				}
+			}
+			val[k] = scrubJSONStrings(child)
+		}
+		return val
+	case []any:
+		for i, child := range val {
+			val[i] = scrubJSONStrings(child)
+		}
+		return val
+	case string:
+		return ScrubTCKNText(val)
+	default:
+		return v
+	}
+}
+
+// SanitizeTitleDeedPayloadJSON scrubs/masks TCKNs across the entire payload before cache/DB/log writes.
+func SanitizeTitleDeedPayloadJSON(raw []byte) ([]byte, error) {
+	var payload any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return []byte(ScrubTCKNText(string(raw))), nil
+	}
+
+	cleanedVal := scrubJSONStrings(payload)
+	cleaned, err := json.Marshal(cleanedVal)
+	if err != nil {
+		return nil, err
+	}
+	return []byte(ScrubTCKNText(string(cleaned))), nil
+}
+
+// SanitizeShareholderEquity masks any 11-digit national ID patterns on a shareholder record in place.
 func SanitizeShareholderEquity(eq *models.ShareholderEquity) {
 	if eq == nil {
 		return
 	}
-	eq.FullName = strings.TrimSpace(ScrubTCKNFromText(eq.FullName))
-	eq.ShareFraction = strings.TrimSpace(ScrubTCKNFromText(eq.ShareFraction))
+	eq.FullName = strings.TrimSpace(ScrubTCKNText(eq.FullName))
+	eq.ShareFraction = strings.TrimSpace(ScrubTCKNText(eq.ShareFraction))
+	if trimmed := strings.TrimSpace(eq.MaskedNationalID); trimmed != "" {
+		eq.MaskedNationalID = ScrubTCKNText(trimmed)
+	}
 }
 
-// SanitizeTitleDeedRecord, tapu kaydı ve bağlı paydaş listesini KVKK maskelemesinden geçirir.
+// SanitizeTitleDeedRecord scrubs/masks TCKN patterns across a title deed record and its shareholders in place.
 func SanitizeTitleDeedRecord(deed *models.TitleDeedRecord) {
 	if deed == nil {
 		return
 	}
-	deed.Neighborhood = strings.TrimSpace(ScrubTCKNFromText(deed.Neighborhood))
-	deed.LandUseType = strings.TrimSpace(ScrubTCKNFromText(deed.LandUseType))
+	deed.Province = strings.TrimSpace(ScrubTCKNText(deed.Province))
+	deed.District = strings.TrimSpace(ScrubTCKNText(deed.District))
+	deed.Neighborhood = strings.TrimSpace(ScrubTCKNText(deed.Neighborhood))
+	deed.BlockNo = strings.TrimSpace(ScrubTCKNText(deed.BlockNo))
+	deed.ParcelNo = strings.TrimSpace(ScrubTCKNText(deed.ParcelNo))
+	deed.SheetNo = strings.TrimSpace(ScrubTCKNText(deed.SheetNo))
+	deed.LandUseType = strings.TrimSpace(ScrubTCKNText(deed.LandUseType))
 
 	for i := range deed.ShareholderEquities {
 		SanitizeShareholderEquity(&deed.ShareholderEquities[i])

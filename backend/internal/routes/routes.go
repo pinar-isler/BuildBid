@@ -65,6 +65,7 @@ func SetupRoutes(app *fiber.App) {
 
 	notifications := protected.Group("/notifications")
 	notifications.Get("/", nh.List)
+	notifications.Get("/stream", nh.Stream)
 	notifications.Get("/unread-count", nh.GetUnreadCount)
 	notifications.Patch("/read-all", nh.MarkAllRead)
 	notifications.Patch("/:id/read", nh.MarkRead)
@@ -72,6 +73,7 @@ func SetupRoutes(app *fiber.App) {
 	projects := protected.Group("/projects")
 	projects.Post("/", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateProject)
 	projects.Get("/", handlers.GetProjects)
+	projects.Get("/feed", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetAvailableTendersFeed)
 	projects.Get("/unread-summary", nh.GetProjectsUnreadSummary)
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Post("/:id/join", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.JoinProject)
@@ -85,6 +87,7 @@ func SetupRoutes(app *fiber.App) {
 
 	projects.Post("/:projectId/quotations", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.CreateQuotation)
 	projects.Post("/:projectId/quotations/upload", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.UploadQuotationFile)
+	projects.Post("/:projectId/quotations/upload-batch", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.UploadQuotationBatch)
 	projects.Get("/:projectId/quotations", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationsByProject)
 
 	projects.Get("/:projectId/comparison-matrix", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetComparisonMatrix)
@@ -93,9 +96,15 @@ func SetupRoutes(app *fiber.App) {
 	projects.Post("/:projectId/title-deed/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadTitleDeedFile)
 
 	protected.Get("/quotations/:id", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationByID)
+	protected.Delete("/quotations/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteQuotation)
 	protected.Get("/quotations/:id/reconciliations", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetReconciliationsByQuotation)
 	protected.Post("/quotations/:id/reconcile", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.RunReconciliation)
+	protected.Post("/quotations/:id/reconciliations/bulk", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.BulkVerifyReconciliations)
 	protected.Patch("/reconciliations/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.VerifyReconciliation)
+
+	protected.Get("/chat/threads", handlers.ListChatThreads)
+	projects.Get("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.ListChatMessages)
+	projects.Post("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.SendChatMessage)
 
 	admin := protected.Group("/admin", middleware.RequireRole(models.RoleAdmin))
 	admin.Get("/users", handlers.AdminListUsers)

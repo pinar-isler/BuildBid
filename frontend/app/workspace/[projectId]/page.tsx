@@ -20,11 +20,16 @@ interface VendorQuotation {
   vendor_name: string;
   total_quoted_amount: number;
   extraction_status: string;
-  quotation_items: { id: number }[];
+  submitted_by_user_id: number | null;
+  contractor_id: number | null;
+  submitted_by_role: string;
+  submitted_by_username: string;
+  quotation_items: { id: number; match_status: string | null }[];
 }
 
 interface ProjectDetail {
   id: number;
+  owner_id: number | null;
   project_id: string;
   title: string;
   client_name: string;
@@ -48,16 +53,36 @@ function normalizeBOQItem(raw: Record<string, unknown>, idx: number): MasterBOQI
 
 function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQuotation {
   const itemsRaw = (raw.quotation_items ?? raw.QuotationItems) as
-    | { id?: number; ID?: number }[]
+    | {
+        id?: number;
+        ID?: number;
+        reconciliation_record?: Record<string, unknown> | null;
+        ReconciliationRecord?: Record<string, unknown> | null;
+      }[]
     | undefined;
+  const subUserRaw = raw.submitted_by_user_id ?? raw.SubmittedByUserID;
+  const contractorRaw = raw.contractor_id ?? raw.ContractorID;
   return {
     id: Number(raw.id ?? raw.ID ?? idx + 1),
     quotation_id: String(raw.quotation_id ?? raw.QuotationID ?? ''),
     vendor_name: String(raw.vendor_name ?? raw.VendorName ?? 'Unknown Vendor'),
     total_quoted_amount: Number(raw.total_quoted_amount ?? raw.TotalQuotedAmount ?? 0),
     extraction_status: String(raw.extraction_status ?? raw.ExtractionStatus ?? 'Completed'),
+    submitted_by_user_id: subUserRaw != null ? Number(subUserRaw) : null,
+    contractor_id: contractorRaw != null ? Number(contractorRaw) : null,
+    submitted_by_role: String(raw.submitted_by_role ?? raw.SubmittedByRole ?? '').toUpperCase(),
+    submitted_by_username: String(raw.submitted_by_username ?? raw.SubmittedByUsername ?? ''),
     quotation_items: Array.isArray(itemsRaw)
-      ? itemsRaw.map((it, i) => ({ id: Number(it.id ?? it.ID ?? i + 1) }))
+      ? itemsRaw.map((it, i) => {
+          const rec = it.reconciliation_record ?? it.ReconciliationRecord;
+          const status = rec
+            ? String(rec.match_status ?? rec.MatchStatus ?? 'PendingReview')
+            : null;
+          return {
+            id: Number(it.id ?? it.ID ?? i + 1),
+            match_status: status,
+          };
+        })
       : [],
   };
 }
@@ -70,8 +95,10 @@ function normalizeProjectDetail(raw: Record<string, unknown>): ProjectDetail {
     | Record<string, unknown>[]
     | undefined;
 
+  const ownerRaw = raw.owner_id ?? raw.OwnerID;
   return {
     id: Number(raw.id ?? raw.ID ?? 0),
+    owner_id: ownerRaw != null ? Number(ownerRaw) : null,
     project_id: String(raw.project_id ?? raw.ProjectID ?? ''),
     title: String(raw.title ?? raw.Title ?? 'Untitled Tender'),
     client_name: String(raw.client_name ?? raw.ClientName ?? ''),
@@ -116,9 +143,11 @@ export default function ProjectWorkspacePage() {
   const [uploadingBoq, setUploadingBoq] = useState(false);
 
   const [vendorName, setVendorName] = useState('');
-  const [quoteFile, setQuoteFile] = useState<File | null>(null);
+  const [quoteFiles, setQuoteFiles] = useState<File[]>([]);
   const [uploadingQuote, setUploadingQuote] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteQuoteId, setConfirmDeleteQuoteId] = useState<number | null>(null);
+  const [deletingQuoteId, setDeletingQuoteId] = useState<number | null>(null);
 
   const loadProject = useCallback(async () => {
     if (!projectId) {
@@ -149,6 +178,24 @@ export default function ProjectWorkspacePage() {
     }, 0);
     return () => clearTimeout(timer);
   }, [loadProject]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    let active = true;
+    (async () => {
+      try {
+        await apiRequest(`/api/v1/projects/${projectId}/notifications/read`, { method: 'POST' });
+        if (active) {
+          window.dispatchEvent(new Event('notifications:refresh'));
+        }
+      } catch {
+        // ignore if user is not the tender owner or session expired
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
 
   const handleDeleteProject = async () => {
     if (!project) return;
@@ -215,40 +262,118 @@ export default function ProjectWorkspacePage() {
     }
   };
 
+  const handleSelectQuoteFiles = (fileList: FileList | null) => {
+    setError(null);
+    if (!fileList || fileList.length === 0) return;
+
+    const allowed = ['.pdf', '.png', '.jpg', '.jpeg', '.csv'];
+    const valid: File[] = [];
+    const rejected: string[] = [];
+
+    for (const file of Array.from(fileList)) {
+      const lower = file.name.toLowerCase();
+      if (!allowed.some((ext) => lower.endsWith(ext))) {
+        rejected.push(`${file.name} (unsupported type)`);
+        continue;
+      }
+      if (file.size <= 0 || file.size > 25 * 1024 * 1024) {
+        rejected.push(`${file.name} (invalid or > 25 MB)`);
+        continue;
+      }
+      valid.push(file);
+    }
+
+    if (rejected.length > 0) {
+      setError(`Skipped invalid file(s): ${rejected.join(', ')}.`);
+    }
+    if (valid.length > 0) {
+      setQuoteFiles((prev) => {
+        const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
+        const next = [...prev];
+        for (const f of valid) {
+          const key = `${f.name}:${f.size}`;
+          if (!seen.has(key)) {
+            next.push(f);
+            seen.add(key);
+          }
+        }
+        return next.slice(0, 20);
+      });
+    }
+  };
+
   const handleUploadQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quoteFile || !projectId) return;
+    if (quoteFiles.length === 0 || !projectId) return;
 
     setUploadingQuote(true);
     setError(null);
     setInfoBanner(null);
     try {
-      const formData = new FormData();
-      if (vendorName.trim()) {
-        formData.append('vendor_name', vendorName.trim());
-      }
-      formData.append('file', quoteFile);
+      if (quoteFiles.length === 1) {
+        const single = quoteFiles[0];
+        const formData = new FormData();
+        if (vendorName.trim()) {
+          formData.append('vendor_name', vendorName.trim());
+        }
+        formData.append('file', single);
 
-      const res = await apiRequest<Record<string, unknown>>(
-        `/api/v1/projects/${projectId}/quotations/upload`,
-        {
+        const res = await apiRequest<Record<string, unknown>>(
+          `/api/v1/projects/${projectId}/quotations/upload`,
+          {
+            method: 'POST',
+            body: formData,
+          }
+        );
+        const nestedQuotation = (res?.quotation as Record<string, unknown> | undefined) ?? res;
+        const qCode = String(
+          nestedQuotation?.quotation_id ?? nestedQuotation?.QuotationID ?? ''
+        );
+        const isCached = Boolean(res?.cached);
+        const isAutoReconciled = Boolean(res?.auto_reconciled);
+
+        setInfoBanner(
+          isCached
+            ? `Identical document already exists in this project${qCode ? ` (${qCode})` : ''}.`
+            : isAutoReconciled
+            ? `Uploaded and automatically fuzzy-matched quotation "${single.name}"${qCode ? ` (${qCode})` : ''}.`
+            : `Uploaded quotation "${single.name}"${qCode ? ` (${qCode})` : ''}.`
+        );
+      } else {
+        const formData = new FormData();
+        if (vendorName.trim()) {
+          formData.append('vendor_name', vendorName.trim());
+        }
+        for (const file of quoteFiles) {
+          formData.append('files', file);
+        }
+
+        const res = await apiRequest<{
+          total: number;
+          succeeded: number;
+          failed: number;
+          results: { filename: string; auto_reconciled?: boolean; error?: string }[];
+        }>(`/api/v1/projects/${projectId}/quotations/upload-batch`, {
           method: 'POST',
           body: formData,
-        }
-      );
-      const nestedQuotation = (res?.quotation as Record<string, unknown> | undefined) ?? res;
-      const qCode = String(
-        nestedQuotation?.quotation_id ?? nestedQuotation?.QuotationID ?? ''
-      );
-      const isCached = Boolean(res?.cached);
+        });
 
-      setInfoBanner(
-        isCached
-          ? `Identical document already exists in this project${qCode ? ` (${qCode})` : ''}.`
-          : `Uploaded quotation "${quoteFile.name}"${qCode ? ` (${qCode})` : ''}.`
-      );
+        const failedItems = (res.results || []).filter((r) => Boolean(r.error));
+        if (failedItems.length > 0) {
+          setError(
+            `Some files failed: ${failedItems.map((f) => `${f.filename}: ${f.error}`).join('; ')}`
+          );
+        }
+        const autoMatched = (res.results || []).filter((r) => r.auto_reconciled).length;
+        setInfoBanner(
+          `Batch upload complete: ${res.succeeded} of ${res.total} quotation(s) uploaded${
+            autoMatched > 0 ? ` (${autoMatched} auto-fuzzy-matched)` : ''
+          }.`
+        );
+      }
+
       setVendorName('');
-      setQuoteFile(null);
+      setQuoteFiles([]);
       const input = document.getElementById('workspace-quote-file') as HTMLInputElement | null;
       if (input) input.value = '';
       await loadProject();
@@ -270,6 +395,24 @@ export default function ProjectWorkspacePage() {
     } catch (err) {
       setError(formatAccessError(err, 'Reconciliation failed'));
       setReconcilingId(null);
+    }
+  };
+
+  const handleDeleteQuotation = async (quotationId: number) => {
+    setDeletingQuoteId(quotationId);
+    setError(null);
+    setInfoBanner(null);
+    try {
+      await apiRequest(`/api/v1/quotations/${quotationId}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteQuoteId(null);
+      setInfoBanner('Quotation removed.');
+      await loadProject();
+    } catch (err) {
+      setError(formatAccessError(err, 'Failed to remove quotation'));
+    } finally {
+      setDeletingQuoteId(null);
     }
   };
 
@@ -297,6 +440,138 @@ export default function ProjectWorkspacePage() {
   const boqItems = project.master_boq_items;
   const quotations = project.vendor_quotations;
   const currencySymbol = getCurrencySymbol(project.currency);
+
+  const isContractorQuotation = (q: VendorQuotation): boolean => {
+    if (q.submitted_by_role === 'CONTRACTOR') return true;
+    if (q.submitted_by_role === 'LANDOWNER' || q.submitted_by_role === 'ADMIN') return false;
+    if (q.contractor_id != null && q.contractor_id > 0) return true;
+    if (
+      project.owner_id != null &&
+      q.submitted_by_user_id != null &&
+      q.submitted_by_user_id !== project.owner_id
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const ownerQuotations = quotations.filter((q) => !isContractorQuotation(q));
+  const contractorQuotations = quotations.filter((q) => isContractorQuotation(q));
+
+  const renderQuotationRow = (q: VendorQuotation, source: 'owner' | 'contractor') => {
+    const hasAnyRecord = q.quotation_items.some((item) => item.match_status !== null);
+    const isMatched =
+      q.quotation_items.length > 0 &&
+      q.quotation_items.every(
+        (item) => item.match_status !== null && item.match_status !== 'PendingReview'
+      );
+    const hasPendingReview =
+      hasAnyRecord &&
+      q.quotation_items.some((item) => item.match_status === 'PendingReview');
+    return (
+      <div
+        key={q.id}
+        className="py-3.5 flex flex-wrap items-center justify-between gap-4"
+      >
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold text-sm text-white">{q.vendor_name}</span>
+            <span className="font-mono text-xs text-slate-400">{q.quotation_id}</span>
+            <span
+              className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                source === 'owner'
+                  ? 'bg-amber-500/15 border border-amber-500/30 text-amber-300'
+                  : 'bg-blue-500/15 border border-blue-500/30 text-blue-300'
+              }`}
+            >
+              {source === 'owner' ? 'Uploaded by Owner' : 'Submitted by Contractor'}
+            </span>
+            {source === 'contractor' && q.submitted_by_username && (
+              <span className="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] text-blue-200">
+                @{q.submitted_by_username}
+              </span>
+            )}
+            <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+              {q.extraction_status}
+            </span>
+            {isMatched && (
+              <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                Fuzzy Matched
+              </span>
+            )}
+            {hasPendingReview && (
+              <span className="rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+                Pending Review
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-400 mt-0.5">
+            {q.quotation_items.length} line items · Total:{' '}
+            <span className="font-mono text-slate-200">
+              {currencySymbol}
+              {(q.total_quoted_amount / 100).toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleRunReconcile(q.id)}
+            disabled={reconcilingId === q.id}
+            className={`rounded-xl disabled:opacity-50 px-4 py-2 text-xs font-semibold transition ${
+              isMatched
+                ? 'border border-emerald-500/40 bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-200'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+            }`}
+          >
+            {reconcilingId === q.id
+              ? 'Reconciling...'
+              : isMatched
+              ? 'Re-run Fuzzy Match'
+              : 'Run Fuzzy Match'}
+          </button>
+          <Link
+            href={`/reconcile/${q.id}`}
+            className="rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition"
+          >
+            Inspect
+          </Link>
+          {confirmDeleteQuoteId === q.id ? (
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-950/60 px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => handleDeleteQuotation(q.id)}
+                disabled={deletingQuoteId === q.id}
+                className="rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-2.5 py-1 text-[11px] font-semibold text-white"
+              >
+                {deletingQuoteId === q.id ? 'Removing...' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteQuoteId(null)}
+                disabled={deletingQuoteId === q.id}
+                className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteQuoteId(q.id)}
+              className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 px-3 py-2 text-xs font-semibold text-red-200 transition"
+            >
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
@@ -401,7 +676,7 @@ export default function ProjectWorkspacePage() {
           <div>
             <h2 className="text-base font-bold text-white">2. Vendor Quotation Upload</h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Upload a contractor quotation (.pdf, .png, .jpg, or .csv) for extraction.
+              Upload one or multiple contractor quotations (.pdf, .png, .jpg, or .csv) for extraction &amp; auto-matching.
             </p>
           </div>
           <input
@@ -414,85 +689,104 @@ export default function ProjectWorkspacePage() {
           <input
             id="workspace-quote-file"
             type="file"
+            multiple
             accept=".pdf,.png,.jpg,.jpeg,.csv"
-            onChange={(e) => setQuoteFile(e.target.files?.[0] || null)}
+            onChange={(e) => {
+              handleSelectQuoteFiles(e.target.files);
+              e.target.value = '';
+            }}
             className="w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-3 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 py-1.5 file:text-xs file:font-semibold file:text-white"
           />
+          {quoteFiles.length > 0 && (
+            <div className="space-y-1 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>{quoteFiles.length} file(s) selected</span>
+                <button
+                  type="button"
+                  onClick={() => setQuoteFiles([])}
+                  className="text-red-300 hover:underline"
+                >
+                  Clear all
+                </button>
+              </div>
+              {quoteFiles.map((file, idx) => (
+                <div
+                  key={`${file.name}-${file.size}-${idx}`}
+                  className="flex items-center justify-between gap-2 text-xs text-slate-200"
+                >
+                  <span className="truncate">{file.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setQuoteFiles((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="text-slate-400 hover:text-red-300 px-1"
+                    aria-label={`Remove ${file.name}`}
+                  >
+                    &times;
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={!quoteFile || uploadingQuote}
+              disabled={quoteFiles.length === 0 || uploadingQuote}
               className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
             >
-              {uploadingQuote ? 'Uploading Quotation...' : 'Upload Quotation'}
+              {uploadingQuote
+                ? 'Uploading Quotations...'
+                : quoteFiles.length > 1
+                ? `Upload ${quoteFiles.length} Quotations`
+                : 'Upload Quotation'}
             </button>
           </div>
         </form>
       </div>
 
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
-        <div className="flex items-center justify-between">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
           <div>
             <h2 className="text-base font-bold text-white">
-              Vendor Quotations ({quotations.length})
+              Owner-Uploaded Quotations ({ownerQuotations.length})
             </h2>
             <p className="text-xs text-slate-400">
-              Run reconciliation to match extracted quote items against the {boqItems.length} Master
-              BOQ items.
+              Uploaded by you in this workspace. Automatically fuzzy-matched against the{' '}
+              {boqItems.length} Master BOQ items on upload.
             </p>
           </div>
-        </div>
 
-        {quotations.length === 0 ? (
-          <p className="text-sm text-slate-400 py-4">No vendor quotations uploaded yet.</p>
-        ) : (
-          <div className="divide-y divide-slate-800">
-            {quotations.map((q) => (
-              <div
-                key={q.id}
-                className="py-3.5 flex flex-wrap items-center justify-between gap-4"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-sm text-white">{q.vendor_name}</span>
-                    <span className="font-mono text-xs text-slate-400">{q.quotation_id}</span>
-                    <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                      {q.extraction_status}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {q.quotation_items.length} line items · Total:{' '}
-                    <span className="font-mono text-slate-200">
-                      {currencySymbol}
-                      {(q.total_quoted_amount / 100).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </span>
-                  </p>
-                </div>
+          {ownerQuotations.length === 0 ? (
+            <p className="text-sm text-slate-400 py-4">No owner-uploaded quotations yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-800">
+              {ownerQuotations.map((q) => renderQuotationRow(q, 'owner'))}
+            </div>
+          )}
+        </section>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleRunReconcile(q.id)}
-                    disabled={reconcilingId === q.id}
-                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
-                  >
-                    {reconcilingId === q.id ? 'Reconciling...' : 'Run Fuzzy Match'}
-                  </button>
-                  <Link
-                    href={`/reconcile/${q.id}`}
-                    className="rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition"
-                  >
-                    Inspect
-                  </Link>
-                </div>
-              </div>
-            ))}
+        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
+          <div>
+            <h2 className="text-base font-bold text-white">
+              Contractor-Submitted Quotations ({contractorQuotations.length})
+            </h2>
+            <p className="text-xs text-slate-400">
+              Submitted by contractors via the Contractor Portal. Click{' '}
+              <span className="text-emerald-400 font-medium">Run Fuzzy Match</span> to reconcile
+              against the {boqItems.length} Master BOQ items.
+            </p>
           </div>
-        )}
-      </section>
+
+          {contractorQuotations.length === 0 ? (
+            <p className="text-sm text-slate-400 py-4">No contractor quotations submitted yet.</p>
+          ) : (
+            <div className="divide-y divide-slate-800">
+              {contractorQuotations.map((q) => renderQuotationRow(q, 'contractor'))}
+            </div>
+          )}
+        </section>
+      </div>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
         <h2 className="text-base font-bold text-white">Master BOQ Items ({boqItems.length})</h2>
