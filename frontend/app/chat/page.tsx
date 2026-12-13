@@ -2,42 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquare, RefreshCw, Send } from 'lucide-react';
+import { EmptyState, Spinner } from '@/components/ui';
+import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
+import { formatTime } from '@/lib/format';
+import type { ChatMessageItem, ChatThread, NotificationItem, SessionUser } from '@/lib/types';
 
-interface ChatThread {
-  project_id: number;
-  project_code: string;
-  project_title: string;
-  contractor_id: number;
-  peer_name: string;
-  peer_role: string;
-  last_message?: string;
-  last_at?: string;
-}
-
-interface ChatMessageItem {
-  id: number;
-  procurement_project_id: number;
-  contractor_id: number;
-  sender_id: number;
-  sender_name: string;
-  sender_role: string;
-  body: string;
-  created_at: string;
-}
-
-interface SessionUser {
-  id: number;
-  role: string;
-  full_name?: string;
-}
-
-function formatTime(iso?: string): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-}
+const CHAT_PAGE_SIZE = 50;
 
 export default function ChatPage() {
   const [me, setMe] = useState<SessionUser | null>(null);
@@ -48,13 +19,23 @@ export default function ChatPage() {
   const [draft, setDraft] = useState('');
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [hasMoreOlder, setHasMoreOlder] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const selectedThreadRef = useRef<ChatThread | null>(null);
+  const shouldScrollBottomRef = useRef(true);
+
+  useEffect(() => {
+    selectedThreadRef.current = selectedThread;
+  }, [selectedThread]);
 
   const loadThreads = useCallback(async () => {
     try {
-      const data = await apiRequest<ChatThread[]>('/api/v1/chat/threads');
+      const data = await apiRequest<ChatThread[]>('/chat/threads');
       const list = Array.isArray(data) ? data : [];
       setThreads(list);
       setSelectedThread((prev) => {
@@ -74,13 +55,34 @@ export default function ChatPage() {
   }, []);
 
   const loadMessages = useCallback(async (thread: ChatThread, silent = false) => {
-    if (!silent) setLoadingMessages(true);
+    if (!silent) {
+      setLoadingMessages(true);
+      shouldScrollBottomRef.current = true;
+    }
     try {
-      const qs = `?contractor_id=${thread.contractor_id}`;
+      const qs = `?contractor_id=${thread.contractor_id}&limit=${CHAT_PAGE_SIZE}`;
       const data = await apiRequest<ChatMessageItem[]>(
-        `/api/v1/projects/${thread.project_id}/chat/messages${qs}`
+        `/projects/${thread.project_id}/chat/messages${qs}`
       );
-      setMessages(Array.isArray(data) ? data : []);
+      const list = Array.isArray(data) ? data : [];
+      setMessages((prev) => {
+        if (!silent || prev.length <= CHAT_PAGE_SIZE) {
+          setHasMoreOlder(list.length === CHAT_PAGE_SIZE);
+          return list;
+        }
+        const existingById = new Map(prev.map((m) => [m.id, m]));
+        for (const m of list) {
+          existingById.set(m.id, m);
+        }
+        return Array.from(existingById.values()).sort((a, b) => a.id - b.id);
+      });
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.project_id === thread.project_id && t.contractor_id === thread.contractor_id
+            ? { ...t, unread_count: 0 }
+            : t
+        )
+      );
       setError(null);
     } catch (err) {
       if (!silent) {
@@ -91,11 +93,47 @@ export default function ChatPage() {
     }
   }, []);
 
+  const loadOlderMessages = useCallback(async () => {
+    const thread = selectedThreadRef.current;
+    if (!thread || loadingOlder || !hasMoreOlder || messages.length === 0) return;
+
+    const oldestId = messages[0].id;
+    const container = scrollContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight ?? 0;
+
+    setLoadingOlder(true);
+    shouldScrollBottomRef.current = false;
+    try {
+      const qs = `?contractor_id=${thread.contractor_id}&limit=${CHAT_PAGE_SIZE}&before_id=${oldestId}`;
+      const older = await apiRequest<ChatMessageItem[]>(
+        `/projects/${thread.project_id}/chat/messages${qs}`
+      );
+      const olderList = Array.isArray(older) ? older : [];
+      setHasMoreOlder(olderList.length === CHAT_PAGE_SIZE);
+      if (olderList.length > 0) {
+        setMessages((prev) => {
+          const seen = new Set(prev.map((m) => m.id));
+          const uniqueOlder = olderList.filter((m) => !seen.has(m.id));
+          return [...uniqueOlder, ...prev];
+        });
+        window.requestAnimationFrame(() => {
+          if (container) {
+            container.scrollTop = container.scrollHeight - prevScrollHeight;
+          }
+        });
+      }
+    } catch {
+      // ignore transient pagination errors
+    } finally {
+      setLoadingOlder(false);
+    }
+  }, [hasMoreOlder, loadingOlder, messages]);
+
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const user = await apiRequest<SessionUser>('/api/v1/auth/me');
+        const user = await apiRequest<SessionUser>('/auth/me');
         if (active) setMe(user);
       } catch {
         // handled by proxy/API
@@ -108,35 +146,44 @@ export default function ChatPage() {
   }, [loadThreads]);
 
   useEffect(() => {
-    if (!selectedThread) {
-      return;
-    }
+    if (!selectedThread) return;
     const initTimer = window.setTimeout(() => {
       void loadMessages(selectedThread, false);
     }, 0);
-
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadMessages(selectedThread, true);
-      }
-    }, 4000);
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void loadMessages(selectedThread, true);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      window.clearTimeout(initTimer);
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
+    return () => window.clearTimeout(initTimer);
   }, [selectedThread, loadMessages]);
 
+  const pollSelectedThread = useCallback(() => {
+    if (selectedThreadRef.current) {
+      void loadMessages(selectedThreadRef.current, true);
+    }
+  }, [loadMessages]);
+
+  usePolling(pollSelectedThread, 8000, Boolean(selectedThread));
+
+  // Live SSE updates: refresh threads and active conversation when a CHAT_MESSAGE notification arrives.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const onIncomingNotification = (event: Event) => {
+      const notif = (event as CustomEvent<NotificationItem>).detail;
+      if (!notif || notif.type !== 'CHAT_MESSAGE') return;
+      void loadThreads();
+      const active = selectedThreadRef.current;
+      if (active && notif.project_id === active.project_id) {
+        shouldScrollBottomRef.current = true;
+        void loadMessages(active, true);
+      }
+    };
+
+    window.addEventListener('notifications:incoming', onIncomingNotification);
+    return () => {
+      window.removeEventListener('notifications:incoming', onIncomingNotification);
+    };
+  }, [loadMessages, loadThreads]);
+
+  useEffect(() => {
+    if (shouldScrollBottomRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [messages.length]);
 
   const filteredThreads = useMemo(() => {
@@ -158,9 +205,10 @@ export default function ChatPage() {
 
     setSending(true);
     setError(null);
+    shouldScrollBottomRef.current = true;
     try {
       const created = await apiRequest<ChatMessageItem>(
-        `/api/v1/projects/${selectedThread.project_id}/chat/messages`,
+        `/projects/${selectedThread.project_id}/chat/messages`,
         {
           method: 'POST',
           body: JSON.stringify({
@@ -174,7 +222,7 @@ export default function ChatPage() {
         prev.map((t) =>
           t.project_id === selectedThread.project_id &&
           t.contractor_id === selectedThread.contractor_id
-            ? { ...t, last_message: created.body, last_at: created.created_at }
+            ? { ...t, last_message: created.body, last_at: created.created_at, unread_count: 0 }
             : t
         )
       );
@@ -189,7 +237,6 @@ export default function ChatPage() {
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
       <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] gap-5 h-[calc(100vh-7rem)] min-h-[520px]">
-        {/* Conversations sidebar */}
         <aside className="rounded-2xl border border-slate-800 bg-slate-900 flex flex-col overflow-hidden">
           <div className="p-4 border-b border-slate-800 space-y-3">
             <div className="flex items-center justify-between">
@@ -217,7 +264,9 @@ export default function ChatPage() {
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
             {loadingThreads ? (
-              <p className="p-5 text-xs text-slate-400">Loading conversations...</p>
+              <div className="p-5">
+                <Spinner label="Loading conversations..." />
+              </div>
             ) : filteredThreads.length === 0 ? (
               <p className="p-5 text-xs text-slate-400">
                 No conversations yet. Contractors appear here once they join a tender.
@@ -227,6 +276,7 @@ export default function ChatPage() {
                 const active =
                   selectedThread?.project_id === t.project_id &&
                   selectedThread?.contractor_id === t.contractor_id;
+                const unread = t.unread_count ?? 0;
                 return (
                   <button
                     key={`${t.project_id}-${t.contractor_id}`}
@@ -242,9 +292,16 @@ export default function ChatPage() {
                       <span className="font-mono text-[11px] font-semibold text-amber-400 truncate">
                         {t.project_code}
                       </span>
-                      <span className="text-[10px] text-slate-500 shrink-0">
-                        {formatTime(t.last_at)}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {unread > 0 && (
+                          <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {unread}
+                          </span>
+                        )}
+                        <span className="text-[10px] text-slate-500">
+                          {formatTime(t.last_at)}
+                        </span>
+                      </div>
                     </div>
                     <p className="text-xs font-semibold text-white mt-0.5 truncate">
                       {t.peer_name}
@@ -260,15 +317,14 @@ export default function ChatPage() {
           </div>
         </aside>
 
-        {/* Active conversation */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900 flex flex-col overflow-hidden">
           {!selectedThread ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400">
-              <MessageSquare size={32} className="text-slate-600 mb-3" />
-              <p className="text-sm font-medium text-slate-200">Select a tender conversation</p>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm">
-                Choose a thread on the left to message directly with the landowner or contractor for that tender.
-              </p>
+            <div className="flex-1 flex items-center justify-center">
+              <EmptyState
+                icon={<MessageSquare size={32} />}
+                title="Select a tender conversation"
+                description="Choose a thread on the left to message directly with the landowner or contractor for that tender."
+              />
             </div>
           ) : (
             <>
@@ -301,9 +357,24 @@ export default function ChatPage() {
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-slate-950/40">
+              <div
+                ref={scrollContainerRef}
+                onScroll={(e) => {
+                  if (e.currentTarget.scrollTop <= 24) {
+                    void loadOlderMessages();
+                  }
+                }}
+                className="flex-1 overflow-y-auto p-5 space-y-3 bg-slate-950/40"
+              >
+                {loadingOlder && (
+                  <div className="flex justify-center pb-2">
+                    <Spinner label="Loading older messages..." />
+                  </div>
+                )}
                 {loadingMessages ? (
-                  <p className="text-xs text-slate-400 text-center py-8">Loading messages...</p>
+                  <div className="flex justify-center py-8">
+                    <Spinner label="Loading messages..." />
+                  </div>
                 ) : messages.length === 0 ? (
                   <p className="text-xs text-slate-500 text-center py-8">
                     No messages yet. Say hello to start the conversation.

@@ -1,0 +1,159 @@
+'use client';
+
+import { Star } from 'lucide-react';
+import type { ComparisonRow, VendorSummary } from '@/lib/comparisonExport';
+
+export function VendorSummaryCards({
+  summaries,
+  currencySymbol,
+}: {
+  summaries: VendorSummary[];
+  currencySymbol: string;
+}) {
+  if (summaries.length === 0) return null;
+
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {summaries.map((s) => (
+        <div
+          key={s.quotation_id}
+          className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-1.5"
+        >
+          <div className="text-xs font-semibold text-slate-400 truncate" title={s.vendor_name}>
+            {s.vendor_name}
+          </div>
+          <div className="text-xl font-bold font-mono text-white">
+            {currencySymbol}
+            {(s.total_evaluated_amount ?? 0).toLocaleString(undefined, {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+          </div>
+          <div className="flex items-center justify-between text-xs">
+            <span
+              className={
+                s.variance_percent <= 0
+                  ? 'text-emerald-400 font-semibold'
+                  : 'text-amber-400 font-semibold'
+              }
+            >
+              {s.variance_percent > 0
+                ? `+${s.variance_percent.toFixed(2)}% vs Baseline`
+                : `${s.variance_percent.toFixed(2)}% vs Baseline`}
+            </span>
+            <span
+              className={
+                s.omitted_item_count > 0 ? 'text-red-400 font-semibold' : 'text-slate-400'
+              }
+            >
+              {s.omitted_item_count} omitted
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ComparisonTable({
+  projectId,
+  rows,
+  vendorNames,
+  currencySymbol,
+  loading,
+  error,
+}: {
+  projectId: string;
+  rows: ComparisonRow[];
+  vendorNames: string[];
+  currencySymbol: string;
+  loading: boolean;
+  error: string | null;
+}) {
+  return (
+    <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-x-auto">
+      <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
+        <h3 className="font-semibold text-sm text-gray-800">
+          Deterministic Bid Comparison Matrix ({projectId})
+        </h3>
+        <span className="text-xs text-gray-500">Backend Deterministic Calculation</span>
+      </div>
+
+      {loading ? (
+        <div className="p-8 text-center text-gray-500 text-sm">Loading comparison matrix...</div>
+      ) : rows.length === 0 ? (
+        <div className="p-8 text-center text-gray-500 text-sm">
+          {error || 'No comparison rows available yet for this project.'}
+        </div>
+      ) : (
+        <table className="w-full text-sm text-left text-gray-900">
+          <thead className="bg-gray-100 text-gray-600 uppercase text-xs">
+            <tr>
+              <th className="px-6 py-3">BOQ Item</th>
+              <th className="px-6 py-3">Qty / Unit</th>
+              <th className="px-6 py-3">Baseline Unit</th>
+              {vendorNames.map((vendor) => (
+                <th key={vendor} className="px-6 py-3">
+                  {vendor}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200 text-gray-900">
+            {rows.map((row) => (
+              <tr key={row.master_boq_item_id} className="hover:bg-gray-50 transition">
+                <td className="px-6 py-4 font-medium text-gray-900">
+                  <span className="font-mono text-xs text-gray-500 mr-2">{row.item_code}</span>
+                  {row.description}
+                </td>
+                <td className="px-6 py-4 font-mono text-xs text-gray-700">
+                  {row.estimated_quantity} {row.unit_of_measure}
+                </td>
+                <td className="px-6 py-4 font-mono text-gray-900">
+                  {currencySymbol}
+                  {row.estimated_unit_price.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </td>
+                {vendorNames.map((vendor) => {
+                  const cell = row.vendor_bids.find((v) => v.vendor_name === vendor);
+                  if (!cell || cell.is_omitted) {
+                    return (
+                      <td key={vendor} className="px-6 py-4 font-mono font-semibold text-red-600">
+                        OMITTED
+                      </td>
+                    );
+                  }
+                  return (
+                    <td key={vendor} className="px-6 py-4 font-mono text-gray-900">
+                      <span className="font-semibold text-gray-900">
+                        {currencySymbol}
+                        {cell.quoted_unit_price.toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                      <span className="text-xs text-gray-500 ml-1">
+                        (
+                        {cell.variance_percent > 0
+                          ? `+${cell.variance_percent.toFixed(1)}%`
+                          : `${cell.variance_percent.toFixed(1)}%`}
+                        )
+                      </span>
+                      {cell.is_lowest && (
+                        <span className="text-xs text-emerald-600 ml-2 font-bold inline-flex items-center">
+                          <Star size={12} className="fill-emerald-600 mr-0.5" /> Lowest
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}

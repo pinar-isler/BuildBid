@@ -30,8 +30,7 @@ export type ApiError = Error & { status?: number };
 
 export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
   const isFormData = options?.body instanceof FormData;
-  const normalizedPath = path.startsWith('/api/v1') ? path.slice('/api/v1'.length) : path;
-  const url = `${API_BASE}${normalizedPath.startsWith('/') ? '' : '/'}${normalizedPath}`;
+  const url = `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
 
   const res = await fetch(url, {
     ...options,

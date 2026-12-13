@@ -53,19 +53,28 @@ func isSecureCookie(c *fiber.Ctx) bool {
 	return c.Protocol() == "https"
 }
 
+func authCookieSameSite(secure bool) string {
+	if secure {
+		return fiber.CookieSameSiteNoneMode
+	}
+	return fiber.CookieSameSiteLaxMode
+}
+
 func setAuthCookie(c *fiber.Ctx, token string) {
+	secure := isSecureCookie(c)
 	c.Cookie(&fiber.Cookie{
 		Name:     services.AuthCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(services.TokenTTL.Seconds()),
 		HTTPOnly: true,
-		Secure:   isSecureCookie(c),
-		SameSite: fiber.CookieSameSiteLaxMode,
+		Secure:   secure,
+		SameSite: authCookieSameSite(secure),
 	})
 }
 
 func clearAuthCookie(c *fiber.Ctx) {
+	secure := isSecureCookie(c)
 	c.Cookie(&fiber.Cookie{
 		Name:     services.AuthCookieName,
 		Value:    "",
@@ -73,8 +82,8 @@ func clearAuthCookie(c *fiber.Ctx) {
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0).UTC(),
 		HTTPOnly: true,
-		Secure:   isSecureCookie(c),
-		SameSite: fiber.CookieSameSiteLaxMode,
+		Secure:   secure,
+		SameSite: authCookieSameSite(secure),
 	})
 }
 

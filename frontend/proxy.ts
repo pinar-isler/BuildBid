@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+const API_BASE = process.env.BACKEND_INTERNAL_URL
+  ? `${process.env.BACKEND_INTERNAL_URL.replace(/\/$/, '')}/api/v1`
+  : process.env.NEXT_PUBLIC_API_URL?.startsWith('http')
+    ? process.env.NEXT_PUBLIC_API_URL
+    : 'http://127.0.0.1:8080/api/v1';
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
