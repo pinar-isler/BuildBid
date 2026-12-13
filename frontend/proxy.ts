@@ -52,6 +52,10 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL(target, request.url));
     }
 
+    if (role === 'ADMIN' && pathname.startsWith('/chat')) {
+      return NextResponse.redirect(new URL('/admin', request.url));
+    }
+
     if (pathname.startsWith('/admin') && role !== 'ADMIN') {
       const fallback = role === 'CONTRACTOR' ? '/contractor' : '/';
       return NextResponse.redirect(new URL(fallback, request.url));
