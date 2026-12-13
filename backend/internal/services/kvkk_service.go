@@ -63,6 +63,12 @@ func ScrubTCKNFromText(input string) string {
 	return ScrubTCKNText(input)
 }
 
+var maskedTCKNRe = regexp.MustCompile(`^[1-9][0-9]{1,2}\*{6,7}[0-9]{2}$`)
+
+func isAlreadyMaskedTCKN(s string) bool {
+	return maskedTCKNRe.MatchString(strings.TrimSpace(s))
+}
+
 func scrubJSONStrings(v any) any {
 	switch val := v.(type) {
 	case map[string]any:
@@ -70,15 +76,17 @@ func scrubJSONStrings(v any) any {
 			if k == "nationalId" {
 				if s, ok := child.(string); ok {
 					trimmed := strings.TrimSpace(s)
-					if trimmed == "" {
-						delete(val, k)
-					} else if len(trimmed) == 11 {
+					if IsValidTCKN(trimmed) {
 						val[k] = MaskTCKN(trimmed)
+					} else if isAlreadyMaskedTCKN(trimmed) {
+						val[k] = trimmed
 					} else {
 						delete(val, k)
 					}
 					continue
 				}
+				delete(val, k)
+				continue
 			}
 			val[k] = scrubJSONStrings(child)
 		}

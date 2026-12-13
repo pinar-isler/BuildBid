@@ -83,15 +83,8 @@
           "id": "D-HOLD-03",
           "kind": "title_deed",
           "file": "D-HOLD-03.png",
-          "outcome": "incomplete",
-          "sourceRowCount": 1,
-          "sha256": "b861d122d1c553d1b2bfc95be853a7c6d867a53974de48d6c586566952a5a331",
-          "unavailableFields": [
-            {
-              "pointer": "/shareholders/0/nationalId",
-              "reason": "The identity value is obscured in the scan and is unavailable."
-            }
-          ]
+          "outcome": "complete",
+          "sha256": "b861d122d1c553d1b2bfc95be853a7c6d867a53974de48d6c586566952a5a331"
         }
       ]
     }

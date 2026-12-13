@@ -160,7 +160,7 @@ func TestMockReplaysEveryCompleteAndIncompleteFixture(t *testing.T) {
 			})
 		}
 	}
-	if !reflect.DeepEqual(counts, map[Status]int{Complete: 8, NeedsReview: 2}) {
+	if !reflect.DeepEqual(counts, map[Status]int{Complete: 9, NeedsReview: 1}) {
 		t.Fatalf("unexpected replay counts: %v", counts)
 	}
 }

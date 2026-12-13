@@ -1,19 +1,51 @@
 package services
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"buildbid/backend/internal/models"
+	"github.com/pinar-isler/BuildBid/validation/extraction"
 )
 
 func TestIsValidTCKN(t *testing.T) {
-	// Geçerli algoritmik TCKN örneği (10000000146: tek toplam=1, çift toplam=0 -> (7*1-0)%10=7? Hayır, test için kontrol basamaklı örnek)
+	if !IsValidTCKN("10000000146") {
+		t.Fatalf("expected valid TCKN 10000000146 to pass checksum")
+	}
+	if IsValidTCKN("12345678901") {
+		t.Fatalf("expected invalid checksum TCKN 12345678901 to fail")
+	}
 	if IsValidTCKN("01234567890") {
-		t.Fatalf("0 ile başlayan TCKN geçerli sayılmamalı")
+		t.Fatalf("expected leading-zero TCKN to fail")
 	}
 	if IsValidTCKN("1234567890") {
-		t.Fatalf("10 haneli değer geçerli sayılmamalı")
+		t.Fatalf("expected 10-digit TCKN to fail")
+	}
+}
+
+func TestMaskNationalIDKVKKAndSanitizePayload(t *testing.T) {
+	if got := MaskNationalIDKVKK("10000000146"); got != "100******46" {
+		t.Fatalf("expected masked TCKN 100******46, got %q", got)
+	}
+	if got := MaskNationalIDKVKK("12345678901"); got != "" {
+		t.Fatalf("expected invalid checksum TCKN to be dropped, got %q", got)
+	}
+	if got := MaskNationalIDKVKK(""); got != "" {
+		t.Fatalf("expected empty national ID to stay empty, got %q", got)
+	}
+
+	raw := `{"city":"Ankara","shareholders":[{"nationalId":"10000000146","fullName":"Ali Veli","shareFraction":"1/2"},{"nationalId":"12345678901","fullName":"Ayse Fatma","shareFraction":"1/2"}]}`
+	cleaned, err := SanitizeTitleDeedPayloadJSON([]byte(raw))
+	if err != nil {
+		t.Fatalf("SanitizeTitleDeedPayloadJSON failed: %v", err)
+	}
+	cleanedStr := string(cleaned)
+	if strings.Contains(cleanedStr, "10000000146") || strings.Contains(cleanedStr, "12345678901") {
+		t.Fatalf("raw TCKN leaked in sanitized payload: %s", cleanedStr)
+	}
+	if !strings.Contains(cleanedStr, "100******46") {
+		t.Fatalf("expected masked valid TCKN in sanitized payload: %s", cleanedStr)
 	}
 }
 
@@ -51,5 +83,41 @@ func TestSanitizeTitleDeedAndShareholder(t *testing.T) {
 	}
 	if strings.Contains(deed.ShareholderEquities[0].FullName, "12345678901") {
 		t.Fatalf("paydaş adında TCKN kaldı: %s", deed.ShareholderEquities[0].FullName)
+	}
+}
+
+func TestSanitizeExtractionResultMasksAndDropsNationalID(t *testing.T) {
+	res := extraction.Result{
+		Status: extraction.Complete,
+		Kind:   extraction.TitleDeed,
+		Payload: map[string]any{
+			"city": "Ankara",
+			"shareholders": []any{
+				map[string]any{
+					"nationalId":    "10000000146",
+					"fullName":      "Valid Shareholder",
+					"shareFraction": "1/2",
+				},
+				map[string]any{
+					"nationalId":    "12345678901",
+					"fullName":      "Invalid Checksum Shareholder",
+					"shareFraction": "1/2",
+				},
+			},
+		},
+	}
+
+	sanitizeExtractionResult(extraction.TitleDeed, &res)
+
+	raw, err := json.Marshal(res.Payload)
+	if err != nil {
+		t.Fatalf("marshal sanitized payload: %v", err)
+	}
+	s := string(raw)
+	if strings.Contains(s, "10000000146") || strings.Contains(s, "12345678901") {
+		t.Fatalf("unmasked nationalId remained in extraction result: %s", s)
+	}
+	if !strings.Contains(s, "100******46") {
+		t.Fatalf("expected masked valid TCKN in extraction result: %s", s)
 	}
 }

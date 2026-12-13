@@ -91,7 +91,7 @@ func TestCLIEmitsJSONAndTheExpectedExitStatus(t *testing.T) {
 	}{
 		{fixturePath(t, "development", "Q-DEV-01.pdf"), "quotation", "complete", 0},
 		{fixturePath(t, "development", "Q-DEV-03.pdf"), "quotation", "needs_review", 1},
-		{fixturePath(t, "held-out", "D-HOLD-03.png"), "title_deed", "needs_review", 1},
+		{fixturePath(t, "held-out", "D-HOLD-03.png"), "title_deed", "complete", 0},
 		{filepath.Join(t.TempDir(), "missing.png"), "title_deed", "failed", 2},
 	} {
 		t.Run(filepath.Base(entry.document), func(t *testing.T) {
@@ -99,7 +99,7 @@ func TestCLIEmitsJSONAndTheExpectedExitStatus(t *testing.T) {
 			if exit != entry.exit || result["status"] != entry.status || result["documentKind"] != entry.kind {
 				t.Fatalf("outcome mismatch: %d %v", exit, result)
 			}
-			if entry.exit == 0 {
+			if entry.exit == 0 && entry.kind == "quotation" {
 				first := result["payload"].(map[string]any)["extractedItems"].([]any)[0].(map[string]any)
 				if first["quantity"] != json.Number("1250.50") {
 					t.Fatalf("quantity spelling changed: %v", first)

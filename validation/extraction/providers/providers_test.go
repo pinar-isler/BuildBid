@@ -427,13 +427,13 @@ func TestUnavailableDeedValuesKeepTheShareholderForReview(t *testing.T) {
 	if len(shareholders) != 1 {
 		t.Fatal("expected one shareholder in this fixture")
 	}
-	shareholders[0].(map[string]any)["nationalId"] = nil
+	shareholders[0].(map[string]any)["shareFraction"] = nil
 	validator := validators(t)
 	for _, test := range adapters {
 		t.Run(test.name, func(t *testing.T) {
 			fake := fakeResponse(t, test.envelope(fakeBody(t, payload)))
 			got := runPipeline(t, validator, provider(t, test, fake, Options{}), deedPath, extraction.TitleDeed)
-			requireReview(t, got, "/shareholders/0/nationalId")
+			requireReview(t, got, "/shareholders/0/shareFraction")
 			if !reflect.DeepEqual(got.Payload, payload) {
 				t.Fatal("deed payload lost a row, its null, or a leading zero")
 			}

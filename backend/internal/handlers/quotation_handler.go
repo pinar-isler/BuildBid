@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"mime/multipart"
 	"os"
@@ -788,12 +789,13 @@ func processSingleQuotationUpload(
 	case ".pdf", ".png", ".jpeg":
 		if !services.HasAIProviderConfigured() {
 			_ = os.Remove(storedPath)
-			return nil, apperrors.BadRequest("AI provider API key is required to extract PDF/PNG/JPEG quotations")
+			return nil, apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction service is currently unavailable. Please upload a CSV or enter quotation details manually.")
 		}
 		extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), rawBytes, ext)
 		if aiErr != nil {
 			_ = os.Remove(storedPath)
-			return nil, apperrors.BadRequest(aiErr.Error())
+			log.Printf("quotation extraction failed for project %d: %v", project.ID, aiErr)
+			return nil, apperrors.New(fiber.StatusBadGateway, apperrors.CodeExtractionFailed, "Document extraction provider failed. Please try again later or upload a CSV quotation.").Wrap(aiErr)
 		}
 		if vendorName == "" {
 			vendorName = strings.TrimSpace(extracted.VendorName)
