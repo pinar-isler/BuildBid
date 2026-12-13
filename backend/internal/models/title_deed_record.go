@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// TitleDeedRecord, bir projeye veya taşınmaza ait tapu sicil bilgilerini temsil eder.
+// TitleDeedRecord represents land registry (Tapu) details for a project or property.
 type TitleDeedRecord struct {
 	ID        uint           `gorm:"primarykey" json:"id"`
 	CreatedAt time.Time      `json:"created_at"`
@@ -25,7 +25,7 @@ type TitleDeedRecord struct {
 	TotalAreaM2  float64 `gorm:"type:decimal(15,2);not null" json:"total_area_m2"`
 	LandUseType  string  `gorm:"type:varchar(100)" json:"land_use_type"`
 
-	// İlişkiler
+	// Relationships
 	ProcurementProject  ProcurementProject  `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
 	ShareholderEquities []ShareholderEquity `gorm:"foreignKey:TitleDeedRecordID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"shareholder_equities,omitempty"`
 }

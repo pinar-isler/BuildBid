@@ -25,7 +25,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Marmara Urban Development",
 		Location:   "Kadikoy, Istanbul",
 		Currency:   "TRY",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-102",
@@ -33,7 +33,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Bosphorus Hospitality Group",
 		Location:   "Besiktas, Istanbul",
 		Currency:   "EUR",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-103",
@@ -41,7 +41,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Anatolia Real Estate Partners",
 		Location:   "Atasehir, Istanbul",
 		Currency:   "TRY",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-104",
@@ -49,7 +49,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Kuzey Holdings A.S.",
 		Location:   "Sariyer, Istanbul",
 		Currency:   "USD",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-105",
@@ -57,7 +57,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Trakya Freight & Warehousing",
 		Location:   "Basaksehir, Istanbul",
 		Currency:   "TRY",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-106",
@@ -65,7 +65,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Aegean Horizon Estates",
 		Location:   "Urla, Izmir",
 		Currency:   "EUR",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-107",
@@ -73,7 +73,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Central Healthcare Investments",
 		Location:   "Cankaya, Ankara",
 		Currency:   "TRY",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-108",
@@ -81,7 +81,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Bursa Precision Manufacturing",
 		Location:   "Nilufer, Bursa",
 		Currency:   "USD",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-109",
@@ -89,7 +89,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Sahil Construction & Land",
 		Location:   "Kartal, Istanbul",
 		Currency:   "TRY",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 	{
 		ProjectID:  "TND-2026-110",
@@ -97,7 +97,7 @@ var defaultSampleTenders = []sampleTenderSeed{
 		ClientName: "Peninsula Maritime Properties",
 		Location:   "Bodrum, Mugla",
 		Currency:   "EUR",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	},
 }
 

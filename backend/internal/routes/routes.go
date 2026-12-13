@@ -18,8 +18,8 @@ import (
 )
 
 func SetupRoutes(app *fiber.App) {
-	corsOrigin := os.Getenv("CORS_ORIGIN")
-	if strings.TrimSpace(corsOrigin) == "" {
+	corsOrigin := strings.TrimRight(strings.TrimSpace(os.Getenv("CORS_ORIGIN")), "/")
+	if corsOrigin == "" || corsOrigin == "*" {
 		corsOrigin = "http://localhost:3000"
 	}
 

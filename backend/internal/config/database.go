@@ -3,6 +3,7 @@ package config
 import (
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"buildbid/backend/internal/models"
@@ -13,14 +14,46 @@ import (
 
 var DB *gorm.DB
 
+// NormalizeProjectStatuses normalizes legacy project status rows to canonical uppercase constants.
+func NormalizeProjectStatuses(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	if err := db.Exec(`
+		UPDATE procurement_projects
+		SET status = UPPER(TRIM(status))
+		WHERE status IS NOT NULL AND status <> UPPER(TRIM(status))
+	`).Error; err != nil {
+		return err
+	}
+	return db.Exec(`
+		UPDATE procurement_projects
+		SET status = ?
+		WHERE status IS NULL OR TRIM(status) = '' OR UPPER(TRIM(status)) NOT IN (?, ?, ?, ?, ?, ?)
+	`,
+		models.ProjectStatusDraft,
+		models.ProjectStatusDraft,
+		models.ProjectStatusOpen,
+		models.ProjectStatusNeedsVerification,
+		models.ProjectStatusReady,
+		models.ProjectStatusClosed,
+		models.ProjectStatusAwarded,
+	).Error
+}
+
 func ConnectDatabase() {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		log.Fatal("DATABASE_URL environment variable is not set")
 	}
 
+	gormLogLevel := logger.Warn
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "development") {
+		gormLogLevel = logger.Info
+	}
+
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Info),
+		Logger: logger.Default.LogMode(gormLogLevel),
 	})
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
@@ -31,9 +64,9 @@ func ConnectDatabase() {
 		log.Fatalf("Failed to obtain underlying SQL DB instance: %v", err)
 	}
 
-	sqlDB.SetMaxIdleConns(10)
-	sqlDB.SetMaxOpenConns(100)
-	sqlDB.SetConnMaxLifetime(time.Hour)
+	sqlDB.SetMaxIdleConns(5)
+	sqlDB.SetMaxOpenConns(25)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 
 	if err := db.AutoMigrate(
 		&models.User{},
@@ -67,6 +100,10 @@ func ConnectDatabase() {
 		`).Error; err != nil {
 			log.Printf("Warning: legacy notifications column migration failed: %v", err)
 		}
+	}
+
+	if err := NormalizeProjectStatuses(db); err != nil {
+		log.Printf("Warning: project status normalization failed: %v", err)
 	}
 
 	DB = db

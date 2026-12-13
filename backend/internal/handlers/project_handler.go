@@ -75,6 +75,14 @@ func CreateProject(c *fiber.Ctx) error {
 	userID, _ := currentActor(c)
 	ownerID := userID
 
+	status := models.ProjectStatusDraft
+	if strings.TrimSpace(req.Status) != "" {
+		status = models.NormalizeProjectStatus(req.Status)
+		if !models.IsValidProjectStatus(status) {
+			return apperrors.BadRequest("Invalid project status. Allowed values: DRAFT, OPEN, NEEDS_VERIFICATION, READY, CLOSED, AWARDED.")
+		}
+	}
+
 	project := models.ProcurementProject{
 		OwnerID:    &ownerID,
 		ProjectID:  req.ProjectID,
@@ -82,9 +90,7 @@ func CreateProject(c *fiber.Ctx) error {
 		ClientName: req.ClientName,
 		Location:   req.Location,
 		Currency:   req.Currency,
-	}
-	if strings.TrimSpace(req.Status) != "" {
-		project.Status = strings.ToUpper(strings.TrimSpace(req.Status))
+		Status:     status,
 	}
 
 	if err := config.DB.Create(&project).Error; err != nil {
@@ -184,7 +190,7 @@ func getAvailableTendersFeedWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 	var projects []models.ProcurementProject
 	if err := db.
-		Where("UPPER(COALESCE(status, '')) NOT IN ?", []string{"CLOSED", "AWARDED"}).
+		Where("UPPER(COALESCE(status, '')) NOT IN ?", []string{models.ProjectStatusClosed, models.ProjectStatusAwarded}).
 		Order("created_at DESC, id DESC").
 		Limit(limit).
 		Find(&projects).Error; err != nil {

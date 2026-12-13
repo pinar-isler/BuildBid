@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ReconciliationRecord, bir satıcı teklif kalemi (QuotationItem) ile proje ana metraj kalemi (MasterBOQItem) arasındaki eşleşmeyi temsil eder.
+// ReconciliationRecord represents a match between a vendor quotation item (QuotationItem) and a master BOQ item (MasterBOQItem).
 type ReconciliationRecord struct {
 	ID        uint           `gorm:"primarykey" json:"id"`
 	CreatedAt time.Time      `json:"created_at"`
@@ -21,7 +21,7 @@ type ReconciliationRecord struct {
 	MatchStatus      string  `gorm:"type:varchar(50);not null" json:"match_status"`
 	IsHumanVerified  bool    `gorm:"default:false" json:"is_human_verified"`
 
-	// İlişkiler
+	// Relationships
 	QuotationItem QuotationItem `gorm:"foreignKey:QuotationItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
 	MasterBOQItem MasterBOQItem `gorm:"foreignKey:MasterBOQItemID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT" json:"-"`
 }

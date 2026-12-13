@@ -60,7 +60,7 @@ func TestMaskTCKNAndScrubText(t *testing.T) {
 		t.Fatalf("ham TCKN maskelenmedi: %s", scrubbed)
 	}
 	if !strings.Contains(scrubbed, "123******01") {
-		t.Fatalf("maskeli değer bulunamadı: %s", scrubbed)
+		t.Fatalf("masked value not found: %s", scrubbed)
 	}
 }
 
@@ -79,10 +79,10 @@ func TestSanitizeTitleDeedAndShareholder(t *testing.T) {
 	SanitizeTitleDeedRecord(&deed)
 
 	if strings.Contains(deed.Neighborhood, "12345678901") {
-		t.Fatalf("tapu mahalle alanında TCKN kaldı: %s", deed.Neighborhood)
+		t.Fatalf("TCKN remained in title deed neighborhood field: %s", deed.Neighborhood)
 	}
 	if strings.Contains(deed.ShareholderEquities[0].FullName, "12345678901") {
-		t.Fatalf("paydaş adında TCKN kaldı: %s", deed.ShareholderEquities[0].FullName)
+		t.Fatalf("TCKN remained in shareholder full name: %s", deed.ShareholderEquities[0].FullName)
 	}
 }
 
