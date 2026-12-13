@@ -346,9 +346,6 @@ func ExtractQuotationDocument(ctx context.Context, rawBytes []byte, ext string) 
 		unitMinor := int64(math.Round(it.QuotedUnitPrice * 100.0))
 		out.TotalMinor += int64(math.Round(it.Quantity * float64(unitMinor)))
 		uom := strings.TrimSpace(it.UnitOfMeasure)
-		if uom == "" {
-			uom = "adet"
-		}
 		out.Items = append(out.Items, ExtractedQuotationLine{
 			RawDescription:       strings.TrimSpace(it.RawDescription),
 			Quantity:             it.Quantity,

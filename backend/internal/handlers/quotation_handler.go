@@ -117,19 +117,10 @@ func parseFlexibleFloat(raw string) (float64, error) {
 }
 
 func neutralizeFormulaCell(val string) string {
-	trimmed := strings.TrimLeft(val, " \t")
-	if trimmed == "" {
-		return val
-	}
-	switch trimmed[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + val
-	default:
-		return val
-	}
+	return services.NeutralizeSpreadsheetCell(val)
 }
 
-func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
+func parseQuotationCSV(data []byte) ([]parsedQuotationLine, *apperrors.AppError) {
 	text := string(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
 	comma := ','
 	if first := strings.SplitN(text, "\n", 2)[0]; strings.Count(first, ";") > strings.Count(first, ",") {
@@ -143,10 +134,10 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 
 	rows, err := reader.ReadAll()
 	if err != nil {
-		return nil, err
+		return nil, apperrors.New(fiber.StatusUnprocessableEntity, apperrors.CodeFileCorrupt, messages.ErrFileCorrupt)
 	}
 	if len(rows) < 2 {
-		return nil, errors.New("CSV quotation must include a header row and at least one item row")
+		return nil, apperrors.BadRequest("CSV quotation must include a header row and at least one item row")
 	}
 
 	colIdx := map[string]int{"desc": -1, "unit": -1, "qty": -1, "price": -1, "tax": -1}
@@ -166,11 +157,11 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 	}
 
 	if colIdx["desc"] == -1 || colIdx["unit"] == -1 || colIdx["qty"] == -1 || colIdx["price"] == -1 {
-		return nil, errors.New("CSV header must contain description, unit, quantity, and unit_price columns")
+		return nil, apperrors.BadRequest("CSV header must contain description, unit, quantity, and unit_price columns")
 	}
 
 	var items []parsedQuotationLine
-	var badRows []string
+	var details []apperrors.FieldDetail
 	for rowIdx, row := range rows[1:] {
 		rowNum := rowIdx + 2
 		desc := ""
@@ -194,9 +185,10 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 		price, pErr := parseFlexibleFloat(priceStr)
 		if desc == "" || unit == "" || qErr != nil || math.IsNaN(qty) || math.IsInf(qty, 0) || qty <= 0 ||
 			pErr != nil || math.IsNaN(price) || math.IsInf(price, 0) || price < 0 {
-			if len(badRows) < 5 {
-				badRows = append(badRows, fmt.Sprintf("row %d", rowNum))
-			}
+			details = append(details, apperrors.FieldDetail{
+				Field:   fmt.Sprintf("row_%d", rowNum),
+				Message: fmt.Sprintf("Row %d has invalid or missing quotation fields.", rowNum),
+			})
 			continue
 		}
 
@@ -215,11 +207,11 @@ func parseQuotationCSV(data []byte) ([]parsedQuotationLine, error) {
 		})
 	}
 
-	if len(badRows) > 0 {
-		return nil, fmt.Errorf("invalid CSV rows (%s); no items were imported", strings.Join(badRows, ", "))
+	if len(details) > 0 {
+		return nil, apperrors.BadRequest("Invalid CSV quotation rows; no items were imported.", details...)
 	}
 	if len(items) == 0 {
-		return nil, errors.New("no valid line items found in CSV quotation")
+		return nil, apperrors.BadRequest("No valid line items found in CSV quotation.")
 	}
 	return items, nil
 }
@@ -494,7 +486,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 			SubmittedByRole:      role,
 			SubmittedByUsername:  submitterUsername,
 			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
-			VendorName:           vendorName,
+			VendorName:           neutralizeFormulaCell(vendorName),
 			DocumentHashSHA256:   fileHash,
 			SubmissionDate:       subDate,
 			TotalQuotedAmount:    totalAmount,
@@ -705,9 +697,6 @@ func processSingleQuotationUpload(
 	}
 
 	fileHash := validated.SHA256
-	if fileHash == "" {
-		fileHash = services.ComputeSHA256(rawBytes)
-	}
 
 	// Return cached quotation if identical document was already uploaded to this project,
 	// while backfilling a missing owner notification if none exists yet.
@@ -719,7 +708,7 @@ func processSingleQuotationUpload(
 			return nil, apperrors.Internal("Failed to deliver quotation notification", notifyErr)
 		}
 		return &BatchQuotationFileResult{
-			Filename:  fileHeader.Filename,
+			Filename:  validated.SanitizedName,
 			Cached:    true,
 			Quotation: &existingQuotation,
 		}, nil
@@ -744,15 +733,15 @@ func processSingleQuotationUpload(
 		}
 	}
 
-	ext := strings.ToLower(filepath.Ext(validated.SanitizedName))
+	ext := strings.ToLower(validated.Extension)
 	if ext == "" {
-		ext = strings.ToLower(filepath.Ext(fileHeader.Filename))
+		ext = strings.ToLower(filepath.Ext(validated.SanitizedName))
 	}
 	if ext == ".jpg" {
 		ext = ".jpeg"
 	}
 
-	storedPath, storeErr := savePrivateUpload(ext, rawBytes)
+	storedPath, storeErr := savePrivateUpload(ext, validated.Bytes)
 	if storeErr != nil {
 		return nil, apperrors.Internal("Failed to store uploaded file", storeErr)
 	}
@@ -768,10 +757,10 @@ func processSingleQuotationUpload(
 			_ = os.Remove(storedPath)
 			return nil, apperrors.BadRequest("vendor_name form field is required for CSV uploads")
 		}
-		parsedItems, parseErr := parseQuotationCSV(rawBytes)
+		parsedItems, parseErr := parseQuotationCSV(validated.Bytes)
 		if parseErr != nil {
 			_ = os.Remove(storedPath)
-			return nil, apperrors.BadRequest(parseErr.Error())
+			return nil, parseErr
 		}
 		qItems = make([]models.QuotationItem, 0, len(parsedItems))
 		for _, p := range parsedItems {
@@ -791,7 +780,7 @@ func processSingleQuotationUpload(
 			_ = os.Remove(storedPath)
 			return nil, apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction service is currently unavailable. Please upload a CSV or enter quotation details manually.")
 		}
-		extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), rawBytes, ext)
+		extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), validated.Bytes, ext)
 		if aiErr != nil {
 			_ = os.Remove(storedPath)
 			log.Printf("quotation extraction failed for project %d: %v", project.ID, aiErr)
@@ -843,7 +832,7 @@ func processSingleQuotationUpload(
 			SubmittedByRole:      role,
 			SubmittedByUsername:  submitterUsername,
 			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
-			VendorName:           vendorName,
+			VendorName:           neutralizeFormulaCell(vendorName),
 			DocumentHashSHA256:   fileHash,
 			SubmissionDate:       subDate,
 			TotalQuotedAmount:    totalAmount,
@@ -881,7 +870,7 @@ func processSingleQuotationUpload(
 
 	PublishQuotationNotifications(project, &createdQuotation)
 	return &BatchQuotationFileResult{
-		Filename:       fileHeader.Filename,
+		Filename:       validated.SanitizedName,
 		Cached:         false,
 		AutoReconciled: autoReconciledCount > 0,
 		Quotation:      &createdQuotation,

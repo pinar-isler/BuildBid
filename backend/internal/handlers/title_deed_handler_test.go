@@ -101,7 +101,7 @@ func TestUploadTitleDeedFileNoFallbackWhenAIUnavailable(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
 
 	app, project := setupTitleDeedTestApp(t)
-	req := makeMultipartUploadRequest(t, "/api/v1/projects/1/title-deed/upload", "file", "tapu.pdf", []byte("%PDF-1.4\nProvince: Istanbul\n"))
+	req := makeMultipartUploadRequest(t, "/api/v1/projects/1/title-deed/upload", "file", "tapu.pdf", []byte("%PDF-1.4\nProvince: Istanbul\n%%EOF"))
 	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
@@ -141,7 +141,7 @@ func TestUploadTitleDeedFileDoesNotLeakRawProviderError(t *testing.T) {
 	t.Setenv("AI_PROVIDER", "unsupported-provider")
 
 	app, _ := setupTitleDeedTestApp(t)
-	req := makeMultipartUploadRequest(t, "/api/v1/projects/1/title-deed/upload", "file", "tapu.pdf", []byte("%PDF-1.4\ntest"))
+	req := makeMultipartUploadRequest(t, "/api/v1/projects/1/title-deed/upload", "file", "tapu.pdf", []byte("%PDF-1.4\ntest\n%%EOF"))
 	resp, err := app.Test(req, -1)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
@@ -158,5 +158,29 @@ func TestUploadTitleDeedFileDoesNotLeakRawProviderError(t *testing.T) {
 	}
 	if strings.Contains(env.Error.Message, "unsupported-provider") {
 		t.Fatalf("raw provider error leaked to client: %s", env.Error.Message)
+	}
+}
+
+func TestUploadTitleDeedFileRunsValidateUploadFirst(t *testing.T) {
+	app, _ := setupTitleDeedTestApp(t)
+
+	// Disallowed extension (.csv) should be rejected by ValidateUpload with 415 FILE_TYPE_NOT_ALLOWED.
+	req := makeMultipartUploadRequest(t, "/api/v1/projects/1/title-deed/upload", "file", "../bad.csv", []byte("a,b\n1,2\n"))
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != fiber.StatusUnsupportedMediaType {
+		t.Fatalf("expected 415 from ValidateUpload, got %d", resp.StatusCode)
+	}
+
+	var env apperrors.ErrorEnvelope
+	if err := json.NewDecoder(resp.Body).Decode(&env); err != nil {
+		t.Fatalf("decode error envelope: %v", err)
+	}
+	if env.Error.Code != apperrors.CodeFileTypeNotAllowed {
+		t.Fatalf("expected %s, got %s", apperrors.CodeFileTypeNotAllowed, env.Error.Code)
 	}
 }

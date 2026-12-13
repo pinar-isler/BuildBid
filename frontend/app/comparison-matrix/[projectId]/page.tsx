@@ -46,11 +46,19 @@ interface ComparisonMatrixResponse {
 }
 
 function escapeCsvCell(value: string | number): string {
-  const str = String(value ?? "");
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
-    return `"${str.replace(/"/g, '""')}"`;
+  const raw = String(value ?? "");
+  const trimmed = raw.replace(/^ +/, "");
+  const isPlainNumber = typeof value === "number" || /^-?\d+(?:\.\d+)?$/.test(raw.trim());
+  const safe =
+    !isPlainNumber &&
+    trimmed.length > 0 &&
+    ["=", "+", "-", "@", "\t", "\r"].includes(trimmed[0])
+      ? `'${raw}`
+      : raw;
+  if (safe.includes(",") || safe.includes('"') || safe.includes("\n")) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return str;
+  return safe;
 }
 
 export default function ComparisonMatrixPage() {

@@ -5,7 +5,6 @@ import (
 	"io"
 	"log"
 	"math"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -196,26 +195,28 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 	}
 	defer f.Close()
 
-	rawBytes, err := io.ReadAll(f)
+	rawBytes, err := io.ReadAll(io.LimitReader(f, services.MaxUploadBytes+1))
 	if err != nil {
 		return apperrors.Internal("Failed to read uploaded Tapu file.", err)
 	}
 
-	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	validated, appErr := services.ValidateUpload(fileHeader.Filename, rawBytes, services.PurposeTitleDeed)
+	if appErr != nil {
+		return appErr
+	}
+
+	ext := strings.ToLower(validated.Extension)
 	if ext == ".jpg" {
 		ext = ".jpeg"
-	}
-	if ext != ".pdf" && ext != ".png" && ext != ".jpeg" {
-		return apperrors.New(fiber.StatusUnsupportedMediaType, apperrors.CodeFileTypeNotAllowed, "Unsupported file format. Please upload a .pdf, .png, or .jpeg title deed document.")
 	}
 
 	if !services.HasAIProviderConfigured() {
 		return apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction service is currently unavailable. Please enter title deed details manually or configure an AI provider.")
 	}
 
-	extracted, aiErr := services.ExtractTitleDeedDocument(c.UserContext(), rawBytes, ext)
+	extracted, aiErr := services.ExtractTitleDeedDocument(c.UserContext(), validated.Bytes, ext)
 	if aiErr != nil {
-		log.Printf("title deed extraction failed for project %d: %v", project.ID, aiErr)
+		log.Printf("title deed extraction failed for project %d (%s): %v", project.ID, validated.SanitizedName, aiErr)
 		return apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction provider failed. Please try again later or enter title deed details manually.").Wrap(aiErr)
 	}
 
@@ -240,7 +241,7 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 
 		saved = models.TitleDeedRecord{
 			ProcurementProjectID: project.ID,
-			TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s", project.ID, blockNo, parcelNo),
+			TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s-%s", project.ID, blockNo, parcelNo, validated.SHA256[:8]),
 			Province:             province,
 			District:             district,
 			BlockNo:              blockNo,

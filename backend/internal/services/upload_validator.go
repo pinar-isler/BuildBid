@@ -80,12 +80,12 @@ func SanitizeFilename(rawName string) string {
 
 // NeutralizeSpreadsheetCell prevents CSV/spreadsheet formula injection on export or display.
 func NeutralizeSpreadsheetCell(cell string) string {
-	trimmed := strings.TrimLeft(cell, " \t\r\n")
+	trimmed := strings.TrimLeft(cell, " ")
 	if trimmed == "" {
 		return cell
 	}
 	switch trimmed[0] {
-	case '=', '+', '-', '@':
+	case '=', '+', '-', '@', '\t', '\r':
 		return "'" + cell
 	default:
 		return cell
