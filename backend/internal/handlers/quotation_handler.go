@@ -428,6 +428,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
+
 	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
@@ -548,6 +549,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
+
 	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
@@ -905,7 +907,11 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 	if role == models.RoleContractor {
 		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
 		if actor != nil && strings.TrimSpace(actor.CompanyName) != "" {
-			query = query.Where("LOWER(vendor_name) = LOWER(?)", strings.TrimSpace(actor.CompanyName))
+			query = query.Where(
+				"submitted_by_user_id = ? OR (submitted_by_user_id IS NULL AND LOWER(vendor_name) = LOWER(?))",
+				userID,
+				strings.TrimSpace(actor.CompanyName),
+			)
 		} else {
 			query = query.Where("submitted_by_user_id = ?", userID)
 		}
@@ -940,11 +946,13 @@ func GetQuotationByID(c *fiber.Ctx) error {
 	}
 
 	if role == models.RoleContractor {
+		isOwnerByUser := quotation.SubmittedByUserID != nil && *quotation.SubmittedByUserID == userID
 		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
-		matchesCompany := actor != nil && strings.TrimSpace(actor.CompanyName) != "" &&
+		isLegacyMatchByCompany := quotation.SubmittedByUserID == nil &&
+			actor != nil &&
+			strings.TrimSpace(actor.CompanyName) != "" &&
 			strings.EqualFold(strings.TrimSpace(quotation.VendorName), strings.TrimSpace(actor.CompanyName))
-		matchesSubmitter := quotation.SubmittedByUserID != nil && *quotation.SubmittedByUserID == userID
-		if !matchesCompany && !matchesSubmitter {
+		if !isOwnerByUser && !isLegacyMatchByCompany {
 			return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 		}
 	}
