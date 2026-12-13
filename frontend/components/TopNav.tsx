@@ -130,7 +130,7 @@ export default function TopNav() {
               </Link>
             )}
 
-            {role && (
+            {(role === 'LANDOWNER' || role === 'CONTRACTOR') && (
               <Link
                 href="/chat"
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${

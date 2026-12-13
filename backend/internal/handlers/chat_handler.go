@@ -183,6 +183,34 @@ func markThreadRead(db *gorm.DB, projectID, contractorID, readerID uint, readAt 
 	}).Create(&state).Error
 }
 
+func loadPrivateChatProject(db *gorm.DB, userID uint, role string, projectID uint) (*models.ProcurementProject, error) {
+	var project models.ProcurementProject
+	if err := db.First(&project, projectID).Error; err != nil {
+		return nil, apperrors.NotFound(messages.ErrProjectNotFound)
+	}
+
+	switch role {
+	case models.RoleLandowner:
+		if project.OwnerID == nil || *project.OwnerID != userID {
+			return nil, apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+		}
+		return &project, nil
+	case models.RoleContractor:
+		var count int64
+		if err := db.Model(&models.ProjectParticipant{}).
+			Where("project_id = ? AND user_id = ?", projectID, userID).
+			Count(&count).Error; err != nil {
+			return nil, apperrors.Internal("Failed to verify tender membership.", err)
+		}
+		if count == 0 {
+			return nil, apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+		}
+		return &project, nil
+	default:
+		return nil, apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, "Chats are private between landowner and contractor.")
+	}
+}
+
 // ListChatThreads returns tender-scoped landowner-contractor conversations visible to the caller.
 func ListChatThreads(c *fiber.Ctx) error {
 	return listChatThreadsWithDB(config.DB, c)
@@ -267,13 +295,13 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
 	}
 
-	// Landowner or Admin: list joined contractors across owned tenders (or all tenders for Admin).
-	var projects []models.ProcurementProject
-	query := db.Order("created_at DESC")
-	if role != models.RoleAdmin {
-		query = query.Where("owner_id = ?", userID)
+	if role != models.RoleContractor && role != models.RoleLandowner {
+		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, "Chats are private between landowner and contractor.")
 	}
-	if err := query.Find(&projects).Error; err != nil {
+
+	// Landowner: list joined contractors across owned tenders only.
+	var projects []models.ProcurementProject
+	if err := db.Where("owner_id = ?", userID).Order("created_at DESC").Find(&projects).Error; err != nil {
 		return apperrors.Internal("Failed to load tenders.", err)
 	}
 	if len(projects) == 0 {
@@ -366,7 +394,7 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
-	project, err := services.LoadProjectForUser(db, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
 	if err != nil {
 		return err
 	}
@@ -378,6 +406,15 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		parsedCID, cidErr := strconv.ParseUint(strings.TrimSpace(c.Query("contractor_id")), 10, 64)
 		if cidErr != nil || parsedCID == 0 {
 			return apperrors.BadRequest("contractor_id query parameter is required.")
+		}
+		var participantCount int64
+		if err := db.Model(&models.ProjectParticipant{}).
+			Where("project_id = ? AND user_id = ?", project.ID, uint(parsedCID)).
+			Count(&participantCount).Error; err != nil {
+			return apperrors.Internal("Failed to verify contractor participant.", err)
+		}
+		if participantCount == 0 {
+			return apperrors.BadRequest("Selected contractor has not joined this tender.")
 		}
 		contractorID = uint(parsedCID)
 	}
@@ -432,7 +469,7 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
-	project, err := services.LoadProjectForUser(db, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
 	if err != nil {
 		return err
 	}

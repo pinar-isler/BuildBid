@@ -124,6 +124,37 @@ func TestChatThreadsAndMessages_IsolatedPerContractor(t *testing.T) {
 	if respOut.StatusCode != fiber.StatusForbidden {
 		t.Fatalf("outsider status = %d, want 403", respOut.StatusCode)
 	}
+
+	// Admin and other landowners must not access private landowner-contractor chats (403).
+	admin := models.User{FullName: "Admin", Email: "admin-chat@test.local", Role: models.RoleAdmin, IsActive: true}
+	otherOwner := models.User{FullName: "Other Owner", Email: "other-owner@test.local", Role: models.RoleLandowner, IsActive: true}
+	db.Create(&admin)
+	db.Create(&otherOwner)
+
+	for _, tc := range []struct {
+		name   string
+		userID uint
+		role   string
+	}{
+		{"admin", admin.ID, models.RoleAdmin},
+		{"other-landowner", otherOwner.ID, models.RoleLandowner},
+	} {
+		appBlocked := setupChatTestApp(db, tc.userID, tc.role)
+		rThreads, _ := appBlocked.Test(httptest.NewRequest("GET", "/chat/threads", nil))
+		if tc.role == models.RoleAdmin && rThreads.StatusCode != fiber.StatusForbidden {
+			t.Fatalf("%s threads status = %d, want 403", tc.name, rThreads.StatusCode)
+		}
+		rMsgs, _ := appBlocked.Test(httptest.NewRequest("GET", fmt.Sprintf("/projects/%d/chat/messages?contractor_id=%d", project.ID, contractorA.ID), nil))
+		if rMsgs.StatusCode != fiber.StatusForbidden {
+			t.Fatalf("%s messages status = %d, want 403", tc.name, rMsgs.StatusCode)
+		}
+		rSend := httptest.NewRequest("POST", fmt.Sprintf("/projects/%d/chat/messages", project.ID), bytes.NewBufferString(fmt.Sprintf(`{"contractor_id":%d,"body":"snoop"}`, contractorA.ID)))
+		rSend.Header.Set("Content-Type", "application/json")
+		respSend, _ := appBlocked.Test(rSend)
+		if respSend.StatusCode != fiber.StatusForbidden {
+			t.Fatalf("%s send status = %d, want 403", tc.name, respSend.StatusCode)
+		}
+	}
 }
 
 func TestChatPagination_NewestAndBeforeID(t *testing.T) {
