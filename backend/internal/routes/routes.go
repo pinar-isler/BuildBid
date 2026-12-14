@@ -90,6 +90,11 @@ func SetupRoutes(app *fiber.App) {
 
 	protected.Get("/my-bids", middleware.RequireRole(models.RoleContractor), handlers.GetMyBids)
 
+	review := protected.Group("/review-queue", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin))
+	review.Get("/", handlers.GetReviewQueue)
+	review.Get("/summary", handlers.GetReviewQueueSummary)
+	review.Post("/actions", handlers.PostReviewQueueActions)
+
 	projects.Post("/:projectId/boq-items", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateBOQItem)
 	projects.Post("/:projectId/boq-items/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadBOQCSV)
 	projects.Get("/:projectId/boq-items", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetBOQItemsByProject)

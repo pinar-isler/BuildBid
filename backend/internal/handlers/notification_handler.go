@@ -126,7 +126,7 @@ func CreateQuotationNotificationsInTx(
 			Type:        models.NotificationQuotationNeedsReview,
 			Title:       "Quotation needs review",
 			Body:        fmt.Sprintf("Extraction for %s in %s requires manual review.", quotation.VendorName, label),
-			Link:        link,
+			Link:        fmt.Sprintf("/review?quotation_id=%d", quotationID),
 			IsRead:      false,
 		}
 		if err := tx.Create(&needsReview).Error; err != nil {

@@ -36,6 +36,7 @@ export default function TendersOverviewPage() {
 
   const [tenders, setTenders] = useState<TenderSummary[]>([]);
   const [unreadByProject, setUnreadByProject] = useState<Record<string, number>>({});
+  const [reviewByProject, setReviewByProject] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
@@ -50,8 +51,12 @@ export default function TendersOverviewPage() {
 
   const loadUnreadSummary = useCallback(async () => {
     try {
-      const summary = await apiRequest<Record<string, number>>('/projects/unread-summary');
+      const [summary, reviewSum] = await Promise.all([
+        apiRequest<Record<string, number>>('/projects/unread-summary'),
+        apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
+      ]);
       setUnreadByProject(summary && typeof summary === 'object' ? summary : {});
+      setReviewByProject(reviewSum?.by_project && typeof reviewSum.by_project === 'object' ? reviewSum.by_project : {});
     } catch {
       // ignore transient summary error
     }
@@ -256,6 +261,7 @@ export default function TendersOverviewPage() {
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {tenders.map((t) => {
             const unread = Number(unreadByProject[String(t.id)] ?? 0);
+            const toReview = Number(reviewByProject[String(t.id)] ?? 0);
             return (
             <div
               key={t.id}
@@ -267,6 +273,14 @@ export default function TendersOverviewPage() {
                     {t.project_id}
                   </span>
                   <div className="flex items-center gap-1.5">
+                    {toReview > 0 && (
+                      <Link
+                        href={`/review?project_id=${t.id}`}
+                        className="rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/30"
+                      >
+                        {toReview} to review
+                      </Link>
+                    )}
                     {unread > 0 && (
                       <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
                         {unread} {unread === 1 ? 'new quotation' : 'new quotations'}

@@ -88,8 +88,17 @@ func RunReconciliation(c *fiber.Ctx) error {
 	}
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		itemIDs := make([]uint, 0, len(records))
 		for i := range records {
-			if records[i].IsHumanVerified {
+			itemIDs = append(itemIDs, records[i].QuotationItemID)
+		}
+		humanVerified, err := services.FilterHumanVerifiedItemIDs(tx, itemIDs)
+		if err != nil {
+			return err
+		}
+
+		for i := range records {
+			if records[i].IsHumanVerified || humanVerified[records[i].QuotationItemID] {
 				continue
 			}
 			if err := tx.Clauses(clause.OnConflict{
@@ -132,54 +141,10 @@ func VerifyReconciliation(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
 
-	var record models.ReconciliationRecord
-	if err := config.DB.First(&record, uint(recID)).Error; err != nil {
-		return apperrors.NotFound(messages.ErrMatchNotFound)
-	}
-
-	var qItem models.QuotationItem
-	if err := config.DB.First(&qItem, record.QuotationItemID).Error; err != nil {
-		return apperrors.NotFound(messages.ErrMatchNotFound)
-	}
-
-	var quotation models.VendorQuotation
-	if err := config.DB.First(&quotation, qItem.VendorQuotationID).Error; err != nil {
-		return apperrors.NotFound(messages.ErrQuotationNotFound)
-	}
-
 	userID, role := currentActor(c)
-	project, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin)
-	if err != nil {
-		return err
-	}
-
-	switch strings.ToLower(strings.TrimSpace(req.Action)) {
-	case "approve":
-		record.MatchStatus = "HumanApproved"
-		record.IsHumanVerified = true
-	case "override":
-		if req.MasterBOQItemID == nil || *req.MasterBOQItemID == 0 {
-			return apperrors.BadRequest(messages.ErrValidationFailed)
-		}
-		var boqItem models.MasterBOQItem
-		if err := config.DB.
-			Where("id = ? AND procurement_project_id = ?", *req.MasterBOQItemID, project.ID).
-			First(&boqItem).Error; err != nil {
-			return apperrors.BadRequest("Target Master BOQ item does not belong to this tender.")
-		}
-		record.MasterBOQItemID = boqItem.ID
-		record.ConfidenceScore = 100.0
-		record.MatchStatus = "ManuallyOverridden"
-		record.IsHumanVerified = true
-	case "discard":
-		record.MatchStatus = "DiscardedOrUncataloged"
-		record.IsHumanVerified = true
-	default:
-		return apperrors.BadRequest(messages.ErrValidationFailed)
-	}
-
-	if err := config.DB.Save(&record).Error; err != nil {
-		return apperrors.Internal(messages.ErrMatchUpdateFailed, err)
+	record, appErr := services.ApplyReconciliationAction(config.DB, uint(recID), req.Action, req.MasterBOQItemID, userID, role)
+	if appErr != nil {
+		return appErr
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, record, messages.MsgMatchUpdated)
@@ -236,21 +201,32 @@ func bulkVerifyReconciliationsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"updated": 0, "status": nextStatus}, messages.MsgMatchUpdated)
 	}
 
+	var recIDs []uint
+	if err := db.Model(&models.ReconciliationRecord{}).
+		Where("quotation_item_id IN ?", itemIDs).
+		Pluck("id", &recIDs).Error; err != nil {
+		return apperrors.Internal(messages.ErrMatchUpdateFailed, err)
+	}
+
+	singleAction := "approve"
+	if nextStatus == "DiscardedOrUncataloged" {
+		singleAction = "discard"
+	}
+
 	var updated int64
 	err = db.Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&models.ReconciliationRecord{}).
-			Where("quotation_item_id IN ?", itemIDs).
-			Updates(map[string]any{
-				"match_status":      nextStatus,
-				"is_human_verified": true,
-			})
-		if res.Error != nil {
-			return res.Error
+		for _, rid := range recIDs {
+			if _, appErr := services.ApplyReconciliationAction(tx, rid, singleAction, nil, userID, role); appErr != nil {
+				return appErr
+			}
+			updated++
 		}
-		updated = res.RowsAffected
 		return nil
 	})
 	if err != nil {
+		if appErr, ok := err.(*apperrors.AppError); ok {
+			return appErr
+		}
 		return apperrors.Internal(messages.ErrMatchUpdateFailed, err)
 	}
 

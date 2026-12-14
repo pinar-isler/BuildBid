@@ -108,6 +108,54 @@ export interface MyBidItem {
   state: 'SUBMITTED' | 'UNDER_REVIEW' | 'AWARDED' | 'NOT_SELECTED' | string;
 }
 
+export interface ReviewQueueItem {
+  id: string;
+  reconciliation_id?: number | null;
+  quotation_item_id?: number | null;
+  kind: 'PENDING_MATCH' | 'UNMATCHED' | 'EXTRACTION_REVIEW' | string;
+  reason: 'AMBIGUOUS' | 'LOW_CONFIDENCE' | 'UNMATCHED' | 'MISSING_FIELDS' | string;
+  project: {
+    id: number;
+    title: string;
+    code: string;
+  };
+  quotation: {
+    id: number;
+    vendor_name: string;
+    currency: string;
+  };
+  vendor_line?: {
+    description: string;
+    unit: string;
+    quantity: number;
+    unit_price_minor: number;
+  } | null;
+  suggested_boq?: {
+    id: number;
+    code: string;
+    description: string;
+    unit: string;
+    estimated_unit_price_minor: number;
+  } | null;
+  confidence?: number | null;
+  price_diff_percent?: number | null;
+  unavailable_fields?: string[];
+  created_at: string;
+}
+
+export interface ReviewQueueSummary {
+  total: number;
+  by_kind: Record<string, number>;
+  by_project: Record<string, number>;
+}
+
+export interface ReviewQueueActionResult {
+  id: number;
+  ok: boolean;
+  error_code?: string;
+  message?: string;
+}
+
 export interface ChatThread {
   project_id: number;
   project_code: string;

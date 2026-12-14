@@ -131,10 +131,19 @@ func autoReconcileOwnerQuotationInTx(
 		return 0, err
 	}
 
+	itemIDs := make([]uint, 0, len(records))
+	for i := range records {
+		itemIDs = append(itemIDs, records[i].QuotationItemID)
+	}
+	humanVerified, err := services.FilterHumanVerifiedItemIDs(tx, itemIDs)
+	if err != nil {
+		return 0, err
+	}
+
 	reconciledCount := 0
 	recByItemID := make(map[uint]*models.ReconciliationRecord, len(records))
 	for i := range records {
-		if records[i].IsHumanVerified {
+		if records[i].IsHumanVerified || humanVerified[records[i].QuotationItemID] {
 			continue
 		}
 		if err := tx.Clauses(clause.OnConflict{

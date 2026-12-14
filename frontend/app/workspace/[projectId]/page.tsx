@@ -105,6 +105,7 @@ export default function ProjectWorkspacePage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deletingQuoteId, setDeletingQuoteId] = useState<number | null>(null);
+  const [reviewCount, setReviewCount] = useState(0);
 
   const notify = (message: string, variant: ToastVariant = 'info') => {
     setToast({ message, variant });
@@ -117,8 +118,12 @@ export default function ProjectWorkspacePage() {
     }
     setLoading(true);
     try {
-      const data = await apiRequest<Record<string, unknown>>(`/projects/${projectId}`);
+      const [data, reviewSum] = await Promise.all([
+        apiRequest<Record<string, unknown>>(`/projects/${projectId}`),
+        apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
+      ]);
       setProject(normalizeProjectDetail(data));
+      setReviewCount(Number(reviewSum?.by_project?.[String(projectId)] ?? 0));
       try {
         localStorage.setItem('buildbid_active_project', projectId);
         localStorage.setItem('buildbid_active_project_id', projectId);
@@ -347,6 +352,14 @@ export default function ProjectWorkspacePage() {
               </span>
               <StatusPill status={project.status} />
               <DeadlineBadge deadline={project.submission_deadline} status={project.status} />
+              {reviewCount > 0 && (
+                <Link
+                  href={`/review?project_id=${project.id}`}
+                  className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25"
+                >
+                  {reviewCount} to review
+                </Link>
+              )}
             </div>
             <h1 className="text-2xl font-bold text-white">{project.title}</h1>
             <p className="text-xs text-slate-400">

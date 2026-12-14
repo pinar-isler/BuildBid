@@ -18,7 +18,7 @@ type ReconciliationRecord struct {
 
 	ReconciliationID string  `gorm:"type:varchar(100);uniqueIndex;not null" json:"reconciliation_id"`
 	ConfidenceScore  float64 `gorm:"type:decimal(5,2);not null" json:"confidence_score"`
-	MatchStatus      string  `gorm:"type:varchar(50);not null" json:"match_status"`
+	MatchStatus      string  `gorm:"type:varchar(50);not null;index" json:"match_status"`
 	IsHumanVerified  bool    `gorm:"default:false" json:"is_human_verified"`
 
 	// Relationships

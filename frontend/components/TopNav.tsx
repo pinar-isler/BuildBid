@@ -21,6 +21,7 @@ export default function TopNav() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [reviewCount, setReviewCount] = useState<number>(0);
 
   const {
     notifications,
@@ -50,6 +51,18 @@ export default function TopNav() {
         localStorage.removeItem('buildbid_active_project');
         localStorage.removeItem('buildbid_active_project_id');
         setActiveProjectId(null);
+        setReviewCount(0);
+      } else {
+        try {
+          const sumRes = await fetch(`${API_BASE}/review-queue/summary`, { credentials: 'include' });
+          if (sumRes.ok) {
+            const sumJson = await sumRes.json();
+            const total = Number(sumJson?.data?.total ?? sumJson?.total ?? 0);
+            setReviewCount(Number.isFinite(total) ? total : 0);
+          }
+        } catch {
+          // ignore transient summary error
+        }
       }
 
       await fetchNotifications();
@@ -77,6 +90,18 @@ export default function TopNav() {
     }, 0);
     return () => clearTimeout(timer);
   }, [pathname, params, fetchSessionAndNotifications, user?.role]);
+
+  useEffect(() => {
+    const onQueueRefresh = () => {
+      void fetchSessionAndNotifications();
+    };
+    window.addEventListener('review-queue:refresh', onQueueRefresh);
+    window.addEventListener('notifications:refresh', onQueueRefresh);
+    return () => {
+      window.removeEventListener('review-queue:refresh', onQueueRefresh);
+      window.removeEventListener('notifications:refresh', onQueueRefresh);
+    };
+  }, [fetchSessionAndNotifications]);
 
   if (pathname?.startsWith('/login') || pathname?.startsWith('/signup')) {
     return null;
@@ -127,6 +152,24 @@ export default function TopNav() {
                 className="px-3 py-1.5 rounded-lg text-xs font-medium text-amber-300 bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20"
               >
                 Admin Console
+              </Link>
+            )}
+
+            {(role === 'LANDOWNER' || role === 'ADMIN') && (
+              <Link
+                href="/review"
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition inline-flex items-center gap-1.5 ${
+                  pathname?.startsWith('/review')
+                    ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                <span>Review</span>
+                {reviewCount > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">
+                    {reviewCount}
+                  </span>
+                )}
               </Link>
             )}
 

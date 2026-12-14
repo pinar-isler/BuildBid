@@ -18,6 +18,15 @@ export const TENDER_MESSAGES = {
   activityEmpty: 'No lifecycle events recorded yet.',
 } as const;
 
+export const REVIEW_MESSAGES = {
+  title: 'Review Queue',
+  subtitle: 'Resolve ambiguous matches, unmatched lines, and quotations needing extraction review.',
+  allCaughtUpTitle: 'All caught up',
+  allCaughtUpBody: 'No pending review items remain across your open and closed tenders.',
+  bulkApproveTitle: 'Bulk Approve Selected Matches',
+  shortcutsHint: 'Shortcuts: J / K to move row · A to approve · D to discard',
+} as const;
+
 export function formatAccessError(err: unknown, fallback: string): string {
   const status = (err as ApiError | undefined)?.status;
   if (status === 401) return 'Session expired or unauthenticated. Please sign in again.';
