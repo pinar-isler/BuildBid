@@ -201,7 +201,9 @@ export default function TitleDeedAnalysisPage() {
                   <tr key={sh.id}>
                     <td className="py-3 pr-4 font-medium text-white">{sh.full_name}</td>
                     <td className="py-3 pr-4 font-mono text-xs text-slate-400">
-                      {sh.masked_national_id}
+                      {sh.masked_national_id || (
+                        <span className="italic text-slate-500">Not provided</span>
+                      )}
                     </td>
                     <td className="py-3 pr-4 font-mono text-xs text-blue-400">
                       {sh.share_fraction}
