@@ -33,7 +33,7 @@ export function DeadlineBadge({ deadline, status, className = '' }: DeadlineBadg
   return (
     <span
       title={`Deadline: ${new Date(deadline).toLocaleString()}`}
-      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-mono font-medium ${tone} ${className}`}
+      className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-mono font-medium ${tone} ${className}`}
     >
       {isExpired ? 'Deadline passed' : `Closes in ${formatted}`}
     </span>

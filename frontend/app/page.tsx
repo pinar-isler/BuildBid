@@ -268,35 +268,35 @@ export default function TendersOverviewPage() {
               key={t.id}
               className="rounded-2xl border border-slate-800 bg-slate-900 p-5 flex flex-col justify-between gap-4"
             >
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
+                  <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
                     {t.project_id}
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    {toReview > 0 && (
-                      <Link
-                        href={`/review?project_id=${t.id}`}
-                        className="rounded-full bg-amber-500/20 border border-amber-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/30"
-                      >
-                        {toReview} to review
-                      </Link>
-                    )}
-                    {unread > 0 && (
-                      <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                        {unread} {unread === 1 ? 'new quotation' : 'new quotations'}
-                      </span>
-                    )}
-                    <StatusPill status={t.status} />
-                  </div>
+                  <StatusPill status={t.status} className="shrink-0 whitespace-nowrap" />
                 </div>
-                <h2 className="text-base font-bold text-white">{t.title}</h2>
+                <h2 className="text-base font-bold text-white leading-snug">{t.title}</h2>
                 <p className="text-xs text-slate-400">
                   Client: <span className="text-slate-200">{t.client_name || '—'}</span>
                   {t.location ? ` • ${t.location}` : ''} •{' '}
                   <span className="font-mono text-slate-200">{t.currency}</span>
                 </p>
-                <DeadlineBadge deadline={t.submission_deadline} status={t.status} />
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <DeadlineBadge deadline={t.submission_deadline} status={t.status} />
+                  {toReview > 0 && (
+                    <Link
+                      href={`/review?project_id=${t.id}`}
+                      className="whitespace-nowrap rounded-md bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 transition"
+                    >
+                      {toReview} to review
+                    </Link>
+                  )}
+                  {unread > 0 && (
+                    <span className="whitespace-nowrap rounded-md bg-red-500/20 border border-red-500/40 px-2 py-0.5 text-[11px] font-semibold text-red-200">
+                      {unread} {unread === 1 ? 'new quotation' : 'new quotations'}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-slate-800">
