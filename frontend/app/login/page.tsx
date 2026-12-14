@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { ButtonSpinner } from '@/components/ui';
 import { apiRequest, invalidateApiCache } from '@/lib/api';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
@@ -199,9 +200,10 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
+              aria-busy={submitting || undefined}
+              className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
             >
-              {submitting ? 'Signing In...' : 'Sign In'}
+              {submitting ? <ButtonSpinner /> : 'Sign In'}
             </button>
           </form>
         ) : (
@@ -301,9 +303,10 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex-1 py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
+                aria-busy={submitting || undefined}
+                className="inline-flex items-center justify-center flex-1 py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
               >
-                {submitting ? 'Updating...' : 'Update Password'}
+                {submitting ? <ButtonSpinner /> : 'Update Password'}
               </button>
             </div>
           </form>

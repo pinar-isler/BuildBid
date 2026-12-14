@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { UploadDropzone } from '@/components/UploadDropzone';
-import { Card } from '@/components/ui';
+import { ButtonSpinner, Card } from '@/components/ui';
 import { ALLOWED_QUOTATION_EXTENSIONS } from '@/lib/messages';
 
 interface QuotationUploadCardProps {
@@ -69,13 +69,16 @@ export function QuotationUploadCard({
           <button
             type="submit"
             disabled={quoteFiles.length === 0 || uploadingQuote}
-            className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
+            aria-busy={uploadingQuote || undefined}
+            className="inline-flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
           >
-            {uploadingQuote
-              ? 'Uploading Quotations...'
-              : quoteFiles.length > 1
-              ? `Upload ${quoteFiles.length} Quotations`
-              : 'Upload Quotation'}
+            {uploadingQuote ? (
+              <ButtonSpinner />
+            ) : quoteFiles.length > 1 ? (
+              `Upload ${quoteFiles.length} Quotations`
+            ) : (
+              'Upload Quotation'
+            )}
           </button>
         </div>
       </form>

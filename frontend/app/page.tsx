@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { StatusPill } from '@/components/ui';
+import { ButtonSpinner, StatusPill } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { apiRequest } from '@/lib/api';
 
@@ -245,9 +245,10 @@ export default function TendersOverviewPage() {
             <button
               type="submit"
               disabled={creatingTender}
-              className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
+              aria-busy={creatingTender || undefined}
+              className="inline-flex items-center justify-center w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
             >
-              {creatingTender ? 'Creating...' : 'Create Tender'}
+              {creatingTender ? <ButtonSpinner /> : 'Create Tender'}
             </button>
           </div>
         </form>

@@ -1,6 +1,7 @@
 'use client';
 
 import type { ButtonHTMLAttributes } from 'react';
+import { ButtonSpinner } from './Spinner';
 
 type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
 type ButtonSize = 'sm' | 'md';
@@ -8,6 +9,7 @@ type ButtonSize = 'sm' | 'md';
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  loading?: boolean;
 }
 
 const VARIANT_CLASSES: Record<ButtonVariant, string> = {
@@ -25,6 +27,9 @@ const SIZE_CLASSES: Record<ButtonSize, string> = {
 export function Button({
   variant = 'primary',
   size = 'md',
+  loading = false,
+  disabled,
+  children,
   className = '',
   type = 'button',
   ...props
@@ -32,8 +37,12 @@ export function Button({
   return (
     <button
       type={type}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={`inline-flex items-center justify-center gap-2 transition disabled:opacity-50 disabled:cursor-not-allowed ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...props}
-    />
+    >
+      {loading ? <ButtonSpinner /> : children}
+    </button>
   );
 }

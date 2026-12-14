@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { Card } from '@/components/ui';
+import { ButtonSpinner, Card } from '@/components/ui';
 import { formatMoneyFromMinor } from '@/lib/format';
 import type { VendorQuotation } from '@/lib/types';
 
@@ -107,17 +107,20 @@ export function QuotationListSection({
                     type="button"
                     onClick={() => onRunReconcile(q.id)}
                     disabled={reconcilingId === q.id}
-                    className={`rounded-xl disabled:opacity-50 px-4 py-2 text-xs font-semibold transition ${
+                    aria-busy={reconcilingId === q.id || undefined}
+                    className={`inline-flex items-center justify-center rounded-xl disabled:opacity-50 px-4 py-2 text-xs font-semibold transition ${
                       isMatched
                         ? 'border border-emerald-500/40 bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-200'
                         : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                     }`}
                   >
-                    {reconcilingId === q.id
-                      ? 'Reconciling...'
-                      : isMatched
-                      ? 'Re-run Fuzzy Match'
-                      : 'Run Fuzzy Match'}
+                    {reconcilingId === q.id ? (
+                      <ButtonSpinner />
+                    ) : isMatched ? (
+                      'Re-run Fuzzy Match'
+                    ) : (
+                      'Run Fuzzy Match'
+                    )}
                   </button>
                   <Link
                     href={`/reconcile/${q.id}`}
@@ -134,9 +137,10 @@ export function QuotationListSection({
                           setConfirmDeleteQuoteId(null);
                         }}
                         disabled={deletingQuoteId === q.id}
-                        className="rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-2.5 py-1 text-[11px] font-semibold text-white"
+                        aria-busy={deletingQuoteId === q.id || undefined}
+                        className="inline-flex items-center justify-center rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-2.5 py-1 text-[11px] font-semibold text-white"
                       >
-                        {deletingQuoteId === q.id ? 'Removing...' : 'Confirm'}
+                        {deletingQuoteId === q.id ? <ButtonSpinner className="h-3 w-3" /> : 'Confirm'}
                       </button>
                       <button
                         type="button"

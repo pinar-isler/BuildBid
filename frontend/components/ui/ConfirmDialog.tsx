@@ -31,8 +31,8 @@ export function ConfirmDialog({
         <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>
           {cancelLabel}
         </Button>
-        <Button variant="danger" size="sm" onClick={onConfirm} disabled={busy}>
-          {busy ? 'Working...' : confirmLabel}
+        <Button variant="danger" size="sm" onClick={onConfirm} loading={busy}>
+          {confirmLabel}
         </Button>
       </div>
     </Modal>

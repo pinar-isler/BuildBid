@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { UploadDropzone } from '@/components/UploadDropzone';
-import { Card, StatusPill } from '@/components/ui';
+import { ButtonSpinner, Card, StatusPill } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { useCountdown } from '@/hooks/useCountdown';
 import { ALLOWED_QUOTATION_EXTENSIONS, TENDER_MESSAGES } from '@/lib/messages';
@@ -107,13 +107,16 @@ export function ContractorUploadCard({
           <button
             type="submit"
             disabled={submissionsDisabled || submitting || quoteFiles.length === 0}
-            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white transition"
+            aria-busy={submitting || undefined}
+            className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white transition"
           >
-            {submitting
-              ? 'Uploading...'
-              : quoteFiles.length > 1
-              ? `Upload ${quoteFiles.length} Quotations`
-              : 'Upload Quotation Document'}
+            {submitting ? (
+              <ButtonSpinner />
+            ) : quoteFiles.length > 1 ? (
+              `Upload ${quoteFiles.length} Quotations`
+            ) : (
+              'Upload Quotation Document'
+            )}
           </button>
         </div>
       </form>

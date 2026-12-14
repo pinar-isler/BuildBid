@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { ButtonSpinner } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
 
 interface ShareholderEquity {
@@ -139,9 +140,10 @@ export default function TitleDeedAnalysisPage() {
         <button
           type="submit"
           disabled={uploading || !tapuFile}
-          className="w-full sm:w-auto rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-950 transition"
+          aria-busy={uploading || undefined}
+          className="inline-flex items-center justify-center w-full sm:w-auto rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-950 transition"
         >
-          {uploading ? 'Analyzing Tapu...' : 'Upload Tapu Document'}
+          {uploading ? <ButtonSpinner /> : 'Upload Tapu Document'}
         </button>
       </form>
 

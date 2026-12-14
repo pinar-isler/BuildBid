@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { ButtonSpinner } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { formatRelativeTime } from '@/lib/format';
 import type { TenderSummary } from '@/lib/types';
@@ -183,7 +184,13 @@ export function LiveTenderFeed({
                           : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
                       }`}
                     >
-                      {isJoining ? 'Joining...' : item.joined ? 'Joined' : 'Join & Bid'}
+                      {isJoining ? (
+                        <ButtonSpinner className="h-3 w-3" />
+                      ) : item.joined ? (
+                        'Joined'
+                      ) : (
+                        'Join & Bid'
+                      )}
                     </span>
                   </div>
                 </div>

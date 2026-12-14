@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { ButtonSpinner } from '@/components/ui';
 import { invalidateApiCache } from '@/lib/api';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
@@ -167,9 +168,10 @@ export default function SignupPage() {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
+            aria-busy={submitting || undefined}
+            className="inline-flex items-center justify-center w-full rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
           >
-            {submitting ? 'Creating Account...' : 'Create Account'}
+            {submitting ? <ButtonSpinner /> : 'Create Account'}
           </button>
         </form>
 

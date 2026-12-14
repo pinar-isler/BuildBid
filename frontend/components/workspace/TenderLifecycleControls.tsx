@@ -223,8 +223,8 @@ export function TenderLifecycleControls({
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="sm" disabled={busy}>
-              {busy ? 'Saving...' : 'Confirm'}
+            <Button type="submit" variant="primary" size="sm" loading={busy}>
+              Confirm
             </Button>
           </div>
         </form>

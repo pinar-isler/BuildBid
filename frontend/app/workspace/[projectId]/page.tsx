@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { ConfirmDialog, StatusPill, Toast, type ToastVariant } from '@/components/ui';
+import { ButtonSpinner, ConfirmDialog, StatusPill, Toast, type ToastVariant } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { BoqItemsTable, BoqUploadCard } from '@/components/workspace/BoqSection';
 import { QuotationListSection } from '@/components/workspace/QuotationListSection';
@@ -391,9 +391,10 @@ export default function ProjectWorkspacePage() {
               type="button"
               onClick={() => setConfirmDeleteOpen(true)}
               disabled={deleting}
-              className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
+              aria-busy={deleting || undefined}
+              className="inline-flex items-center justify-center rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
             >
-              {deleting ? 'Deleting...' : 'Delete Tender'}
+              {deleting ? <ButtonSpinner /> : 'Delete Tender'}
             </button>
           </div>
         </div>

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { UploadDropzone } from '@/components/UploadDropzone';
-import { Card } from '@/components/ui';
+import { ButtonSpinner, Card } from '@/components/ui';
 import { ALLOWED_BOQ_EXTENSIONS } from '@/lib/messages';
 import { formatMoneyMajor } from '@/lib/format';
 import type { MasterBOQItem } from '@/lib/types';
@@ -51,9 +51,10 @@ export function BoqUploadCard({
           <button
             type="submit"
             disabled={boqFiles.length === 0 || uploadingBoq}
-            className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
+            aria-busy={uploadingBoq || undefined}
+            className="inline-flex items-center justify-center rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
           >
-            {uploadingBoq ? 'Uploading BOQ...' : 'Upload Master BOQ'}
+            {uploadingBoq ? <ButtonSpinner /> : 'Upload Master BOQ'}
           </button>
         </div>
       </form>

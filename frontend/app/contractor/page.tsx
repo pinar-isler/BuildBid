@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ContractorUploadCard } from '@/components/contractor/ContractorUploadCard';
 import { LiveTenderFeed } from '@/components/contractor/LiveTenderFeed';
 import { MyBidsPanel } from '@/components/contractor/MyBidsPanel';
-import { Toast, type ToastVariant } from '@/components/ui';
+import { ButtonSpinner, Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
 import { formatAccessError } from '@/lib/messages';
@@ -301,9 +301,10 @@ export default function ContractorPortalPage() {
             <button
               type="submit"
               disabled={loading}
-              className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-5 py-2.5 text-sm font-semibold text-white transition"
+              aria-busy={loading || undefined}
+              className="inline-flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-5 py-2.5 text-sm font-semibold text-white transition"
             >
-              {loading ? 'Joining...' : 'Join by Code'}
+              {loading ? <ButtonSpinner /> : 'Join by Code'}
             </button>
           </form>
 

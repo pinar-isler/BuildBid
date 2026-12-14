@@ -6,4 +6,4 @@ export { Modal } from './Modal';
 export { ConfirmDialog } from './ConfirmDialog';
 export { Toast, type ToastVariant } from './Toast';
 export { EmptyState } from './EmptyState';
-export { Spinner } from './Spinner';
+export { Spinner, ButtonSpinner } from './Spinner';
