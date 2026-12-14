@@ -64,6 +64,8 @@ func RequireAuth(c *fiber.Ctx) error {
 		services.SetCachedUser(user, now)
 	}
 
+	c.Vary("Cookie")
+	c.Set("Cache-Control", "no-store, private")
 	c.Locals(ContextUserIDKey, user.ID)
 	c.Locals(ContextRoleKey, strings.ToUpper(strings.TrimSpace(user.Role)))
 	c.Locals(ContextUserKey, &user)

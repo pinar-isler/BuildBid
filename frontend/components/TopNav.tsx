@@ -9,6 +9,7 @@ import {
   getNotificationLink,
 } from './NotificationBell';
 import { useNotificationStream } from '@/hooks/useNotificationStream';
+import { invalidateApiCache } from '@/lib/api';
 import type { SessionUser } from '@/lib/types';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
@@ -125,6 +126,7 @@ export default function TopNav() {
         credentials: 'include',
       });
     } finally {
+      invalidateApiCache();
       localStorage.removeItem('buildbid_active_project');
       localStorage.removeItem('buildbid_active_project_id');
       resetNotifications();

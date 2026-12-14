@@ -7,6 +7,7 @@ const inFlightGets = new Map<string, Promise<unknown>>();
 export function invalidateApiCache(prefix?: string) {
   if (!prefix) {
     getResponseCache.clear();
+    inFlightGets.clear();
     return;
   }
   for (const key of getResponseCache.keys()) {
@@ -67,6 +68,7 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     const isFormData = options?.body instanceof FormData;
     const res = await fetch(url, {
       ...options,
+      cache: options?.cache ?? 'no-store',
       credentials: options?.credentials ?? 'include',
       headers: {
         ...(isFormData ? {} : { 'Content-Type': 'application/json' }),

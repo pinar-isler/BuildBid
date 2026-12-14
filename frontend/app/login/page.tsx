@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, invalidateApiCache } from '@/lib/api';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
@@ -53,6 +53,7 @@ export default function LoginPage() {
         return;
       }
 
+      invalidateApiCache();
       const role = String(payload?.data?.role || 'LANDOWNER').toUpperCase();
       if (role === 'ADMIN') {
         router.push('/admin');

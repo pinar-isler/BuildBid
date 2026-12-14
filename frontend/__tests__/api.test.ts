@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, invalidateApiCache } from '@/lib/api';
 
 describe('apiRequest', () => {
   afterEach(() => {
@@ -42,5 +42,30 @@ describe('apiRequest', () => {
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined();
+  });
+
+  it('clears cached GET responses immediately on invalidateApiCache()', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ data: [{ quotation_id: 1 }], message: 'ok' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ data: [{ quotation_id: 2 }], message: 'ok' }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await apiRequest<{ quotation_id: number }[]>('/my-bids');
+    expect(first).toEqual([{ quotation_id: 1 }]);
+
+    invalidateApiCache();
+
+    const second = await apiRequest<{ quotation_id: number }[]>('/my-bids');
+    expect(second).toEqual([{ quotation_id: 2 }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

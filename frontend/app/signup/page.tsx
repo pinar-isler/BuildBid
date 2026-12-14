@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { invalidateApiCache } from '@/lib/api';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
@@ -54,6 +55,7 @@ export default function SignupPage() {
         return;
       }
 
+      invalidateApiCache();
       const createdRole = payload?.data?.role || role;
       router.push(createdRole === 'CONTRACTOR' ? '/contractor' : '/');
       router.refresh();
