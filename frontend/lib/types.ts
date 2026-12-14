@@ -28,6 +28,12 @@ export interface TenderSummary {
   location?: string;
   currency: string;
   status: string;
+  submission_deadline?: string | null;
+  published_at?: string | null;
+  closed_at?: string | null;
+  awarded_quotation_id?: number | null;
+  awarded_at?: string | null;
+  award_note?: string;
   created_at?: string;
   joined?: boolean;
 }
@@ -68,8 +74,38 @@ export interface ProjectDetail {
   location: string;
   currency: string;
   status: string;
+  submission_deadline?: string | null;
+  published_at?: string | null;
+  closed_at?: string | null;
+  awarded_quotation_id?: number | null;
+  awarded_at?: string | null;
+  award_note?: string;
   master_boq_items: MasterBOQItem[];
   vendor_quotations: VendorQuotation[];
+}
+
+export interface ProjectEventItem {
+  id: number;
+  project_id: number;
+  actor_user_id?: number | null;
+  type: string;
+  payload: string;
+  created_at: string;
+}
+
+export interface MyBidItem {
+  quotation_id: number;
+  quotation_code: string;
+  project_id: number;
+  project_code: string;
+  project_title: string;
+  currency: string;
+  tender_status: string;
+  submission_deadline?: string | null;
+  extraction_status: string;
+  total_quoted_amount: number;
+  submitted_at: string;
+  state: 'SUBMITTED' | 'UNDER_REVIEW' | 'AWARDED' | 'NOT_SELECTED' | string;
 }
 
 export interface ChatThread {

@@ -8,6 +8,7 @@ import (
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
+	"buildbid/backend/internal/messages"
 	"buildbid/backend/internal/models"
 	"buildbid/backend/internal/services"
 
@@ -15,6 +16,18 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+func enforceTenderAcceptsSubmissions(project *models.ProcurementProject, now time.Time) *apperrors.AppError {
+	ok, code := services.TenderAcceptsSubmissions(project, now)
+	if ok {
+		return nil
+	}
+	msg := messages.ErrTenderNotOpen
+	if code == apperrors.CodeDeadlinePassed {
+		msg = messages.ErrDeadlinePassed
+	}
+	return apperrors.New(fiber.StatusConflict, code, msg)
+}
 
 func parseSubmissionTime(raw string) time.Time {
 	s := strings.TrimSpace(raw)

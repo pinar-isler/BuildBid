@@ -4,9 +4,12 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ConfirmDialog, StatusPill, Toast, type ToastVariant } from '@/components/ui';
+import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { BoqItemsTable, BoqUploadCard } from '@/components/workspace/BoqSection';
 import { QuotationListSection } from '@/components/workspace/QuotationListSection';
 import { QuotationUploadCard } from '@/components/workspace/QuotationUploadCard';
+import { TenderActivityLog } from '@/components/workspace/TenderActivityLog';
+import { TenderLifecycleControls } from '@/components/workspace/TenderLifecycleControls';
 import { apiRequest } from '@/lib/api';
 import { formatAccessError } from '@/lib/messages';
 import type { MasterBOQItem, ProjectDetail, VendorQuotation } from '@/lib/types';
@@ -76,6 +79,13 @@ function normalizeProjectDetail(raw: Record<string, unknown>): ProjectDetail {
     location: String(raw.location ?? raw.Location ?? ''),
     currency: String(raw.currency ?? raw.Currency ?? 'TRY'),
     status: String(raw.status ?? raw.Status ?? 'DRAFT'),
+    submission_deadline: raw.submission_deadline ? String(raw.submission_deadline) : null,
+    published_at: raw.published_at ? String(raw.published_at) : null,
+    closed_at: raw.closed_at ? String(raw.closed_at) : null,
+    awarded_quotation_id:
+      raw.awarded_quotation_id != null ? Number(raw.awarded_quotation_id) : null,
+    awarded_at: raw.awarded_at ? String(raw.awarded_at) : null,
+    award_note: raw.award_note ? String(raw.award_note) : undefined,
     master_boq_items: Array.isArray(boqRaw) ? boqRaw.map(normalizeBOQItem) : [],
     vendor_quotations: Array.isArray(quotesRaw) ? quotesRaw.map(normalizeQuotation) : [],
   };
@@ -331,11 +341,12 @@ export default function ProjectWorkspacePage() {
 
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300">
                 {project.project_id}
               </span>
               <StatusPill status={project.status} />
+              <DeadlineBadge deadline={project.submission_deadline} status={project.status} />
             </div>
             <h1 className="text-2xl font-bold text-white">{project.title}</h1>
             <p className="text-xs text-slate-400">
@@ -346,6 +357,11 @@ export default function ProjectWorkspacePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <TenderLifecycleControls
+              project={project}
+              onUpdated={loadProject}
+              onNotify={notify}
+            />
             <Link
               href={`/title-deed-analysis/${project.id}`}
               className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition"
@@ -417,6 +433,11 @@ export default function ProjectWorkspacePage() {
       </div>
 
       <BoqItemsTable boqItems={project.master_boq_items} currency={project.currency} />
+
+      <TenderActivityLog
+        projectId={project.id}
+        refreshKey={`${project.status}-${project.submission_deadline ?? ''}-${project.awarded_quotation_id ?? ''}`}
+      />
 
       <ConfirmDialog
         open={confirmDeleteOpen}

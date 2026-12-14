@@ -4,6 +4,20 @@ export const ALLOWED_QUOTATION_EXTENSIONS = ['.pdf', '.png', '.jpg', '.jpeg', '.
 export const ALLOWED_BOQ_EXTENSIONS = ['.csv'] as const;
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
+export const TENDER_MESSAGES = {
+  submissionClosedOrExpired:
+    'Submissions are closed for this tender because it is not open or the deadline has passed.',
+  publishTitle: 'Publish Tender',
+  extendTitle: 'Extend Submission Deadline',
+  closeTitle: 'Close Tender Now',
+  closeConfirm: 'Close this tender now? Contractors will no longer be able to submit quotations.',
+  reopenTitle: 'Reopen Tender',
+  awardTitle: 'Award Tender',
+  awardConfirm: 'Award this tender to the selected vendor? This action is final.',
+  myBidsEmpty: 'You have not submitted any bids yet.',
+  activityEmpty: 'No lifecycle events recorded yet.',
+} as const;
+
 export function formatAccessError(err: unknown, fallback: string): string {
   const status = (err as ApiError | undefined)?.status;
   if (status === 401) return 'Session expired or unauthenticated. Please sign in again.';

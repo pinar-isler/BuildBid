@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"strconv"
+	"time"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
@@ -39,6 +40,10 @@ func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	project, err := services.LoadProjectForUser(db, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
+	}
+
+	if appErr := enforceTenderAcceptsSubmissions(project, time.Now().UTC()); appErr != nil {
+		return appErr
 	}
 
 	form, err := c.MultipartForm()

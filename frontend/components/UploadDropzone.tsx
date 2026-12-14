@@ -16,6 +16,7 @@ interface UploadDropzoneProps {
   label?: string;
   helperText?: string;
   accept?: string;
+  disabled?: boolean;
   onValidationError?: (message: string | null) => void;
 }
 
@@ -28,11 +29,13 @@ export function UploadDropzone({
   label = 'Upload files',
   helperText,
   accept,
+  disabled = false,
   onValidationError,
 }: UploadDropzoneProps) {
   const [error, setError] = useState<string | null>(null);
 
   const handleFileList = (list: FileList | null) => {
+    if (disabled) return;
     const incoming = Array.from(list || []);
     if (incoming.length === 0) return;
 
@@ -61,11 +64,16 @@ export function UploadDropzone({
           e.preventDefault();
           handleFileList(e.dataTransfer.files);
         }}
-        className="rounded-xl border border-dashed border-slate-700 bg-slate-950/70 p-4 text-center transition hover:border-amber-500/50"
+        className={`rounded-xl border border-dashed p-4 text-center transition ${
+          disabled
+            ? 'border-slate-800 bg-slate-950/40 opacity-50 cursor-not-allowed'
+            : 'border-slate-700 bg-slate-950/70 hover:border-amber-500/50'
+        }`}
       >
         <input
           type="file"
           multiple={multiple}
+          disabled={disabled}
           accept={accept ?? allowedExtensions.join(',')}
           onChange={(e) => handleFileList(e.target.files)}
           aria-label={label}

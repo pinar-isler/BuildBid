@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { formatRelativeTime } from '@/lib/format';
 import type { TenderSummary } from '@/lib/types';
 
@@ -197,6 +198,11 @@ export function LiveTenderFeed({
                     {formatRelativeTime(item.created_at)}
                   </span>
                 </div>
+                {item.submission_deadline && (
+                  <div className="mt-1.5">
+                    <DeadlineBadge deadline={item.submission_deadline} status={item.status} />
+                  </div>
+                )}
               </button>
             );
           })

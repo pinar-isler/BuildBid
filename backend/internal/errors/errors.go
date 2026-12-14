@@ -21,6 +21,10 @@ const (
 	CodeExtractionFailed      = "EXTRACTION_FAILED"
 	CodeExtractionNeedsRev    = "EXTRACTION_NEEDS_REVIEW"
 	CodeExtractionUnavailable = "EXTRACTION_UNAVAILABLE"
+	CodeTenderNotOpen         = "TENDER_NOT_OPEN"
+	CodeDeadlinePassed        = "DEADLINE_PASSED"
+	CodeInvalidTransition     = "INVALID_STATE_TRANSITION"
+	CodeReviewIncomplete      = "REVIEW_INCOMPLETE"
 	CodeRateLimited           = "RATE_LIMITED"
 	CodeInternalError         = "INTERNAL_ERROR"
 )

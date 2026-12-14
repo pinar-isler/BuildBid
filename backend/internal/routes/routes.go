@@ -79,8 +79,16 @@ func SetupRoutes(app *fiber.App) {
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Post("/:id/join", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.JoinProject)
 	projects.Post("/:id/notifications/read", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), nh.MarkProjectNotificationsRead)
+	projects.Post("/:id/publish", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.PublishProject)
+	projects.Patch("/:id/deadline", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.ExtendProjectDeadline)
+	projects.Post("/:id/close", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CloseProject)
+	projects.Post("/:id/reopen", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.ReopenProject)
+	projects.Post("/:id/award", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.AwardProject)
+	projects.Get("/:id/events", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetProjectEvents)
 	projects.Get("/:id", handlers.GetProjectByID)
 	projects.Delete("/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteProject)
+
+	protected.Get("/my-bids", middleware.RequireRole(models.RoleContractor), handlers.GetMyBids)
 
 	projects.Post("/:projectId/boq-items", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateBOQItem)
 	projects.Post("/:projectId/boq-items/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadBOQCSV)

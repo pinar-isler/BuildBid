@@ -1,0 +1,110 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Card, EmptyState, StatusPill } from '@/components/ui';
+import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
+import { apiRequest } from '@/lib/api';
+import { formatMoneyFromMinor } from '@/lib/format';
+import { TENDER_MESSAGES } from '@/lib/messages';
+import type { MyBidItem } from '@/lib/types';
+
+const STATE_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'AWARDED', 'NOT_SELECTED'] as const;
+
+export function MyBidsPanel() {
+  const [bids, setBids] = useState<MyBidItem[]>([]);
+  const [stateFilter, setStateFilter] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadBids = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const qs = stateFilter ? `?state=${encodeURIComponent(stateFilter)}` : '';
+      const list = await apiRequest<MyBidItem[]>(`/my-bids${qs}`);
+      setBids(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load your bids.');
+    } finally {
+      setLoading(false);
+    }
+  }, [stateFilter]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadBids();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadBids]);
+
+  return (
+    <Card className="p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+        <div>
+          <h2 className="text-lg font-bold text-white">My Bids</h2>
+          <p className="text-xs text-slate-400">
+            Track the status and outcome of quotations you have submitted.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {STATE_FILTERS.map((st) => (
+            <button
+              key={st || 'ALL'}
+              type="button"
+              onClick={() => setStateFilter(st)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                stateFilter === st
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              {st || 'ALL'}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-200">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <p className="text-xs text-slate-400">Loading your bids...</p>
+      ) : bids.length === 0 ? (
+        <EmptyState title="No bids found" description={TENDER_MESSAGES.myBidsEmpty} />
+      ) : (
+        <div className="space-y-3">
+          {bids.map((b) => (
+            <div
+              key={b.quotation_id}
+              className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 flex flex-wrap items-center justify-between gap-4"
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-xs font-semibold text-amber-300">
+                    {b.project_code}
+                  </span>
+                  <StatusPill status={b.state} />
+                  <StatusPill status={b.extraction_status} />
+                  <DeadlineBadge deadline={b.submission_deadline} status={b.tender_status} />
+                </div>
+                <p className="text-sm font-semibold text-white truncate">{b.project_title}</p>
+                <p className="text-[11px] text-slate-400">
+                  Quotation {b.quotation_code} • Submitted {new Date(b.submitted_at).toLocaleString()}
+                </p>
+              </div>
+              <div className="text-right">
+                <div className="text-sm font-mono font-bold text-white">
+                  {formatMoneyFromMinor(b.total_quoted_amount, b.currency)}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}

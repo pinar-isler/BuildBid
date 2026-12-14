@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ContractorUploadCard } from '@/components/contractor/ContractorUploadCard';
 import { LiveTenderFeed } from '@/components/contractor/LiveTenderFeed';
+import { MyBidsPanel } from '@/components/contractor/MyBidsPanel';
 import { Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
@@ -20,12 +21,14 @@ function normalizeTender(raw: Record<string, unknown>, idx = 0): TenderSummary {
     location: String(raw.location ?? raw.Location ?? ''),
     currency: String(raw.currency ?? raw.Currency ?? 'TRY'),
     status: String(raw.status ?? raw.Status ?? 'OPEN'),
+    submission_deadline: raw.submission_deadline ? String(raw.submission_deadline) : null,
     created_at: raw.created_at ? String(raw.created_at) : undefined,
     joined: Boolean(raw.joined),
   };
 }
 
 export default function ContractorPortalPage() {
+  const [activeTab, setActiveTab] = useState<'submit' | 'my-bids'>('submit');
   const [searchCode, setSearchCode] = useState('');
   const [joinedTenders, setJoinedTenders] = useState<TenderSummary[]>([]);
   const [selectedTender, setSelectedTender] = useState<TenderSummary | null>(null);
@@ -247,14 +250,44 @@ export default function ContractorPortalPage() {
         />
 
         <section className="space-y-6 min-w-0">
-          <div>
-            <h1 className="text-2xl font-bold text-white">Contractor Bid Portal</h1>
-            <p className="text-sm text-slate-400 mt-1">
-              Pick an open landowner tender from the live feed on the left or enter a tender code to join and upload your quotation.
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-bold text-white">Contractor Bid Portal</h1>
+              <p className="text-sm text-slate-400 mt-1">
+                Pick an open landowner tender from the live feed on the left or enter a tender code to join and upload your quotation.
+              </p>
+            </div>
+            <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1">
+              <button
+                type="button"
+                onClick={() => setActiveTab('submit')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'submit'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Submit Quotations
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('my-bids')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'my-bids'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                My Bids
+              </button>
+            </div>
           </div>
 
-          <form
+          {activeTab === 'my-bids' ? (
+            <MyBidsPanel />
+          ) : (
+            <>
+              <form
             onSubmit={handleLookup}
             className="rounded-2xl border border-slate-800 bg-slate-900 p-5 flex flex-col sm:flex-row gap-3"
           >
@@ -315,6 +348,8 @@ export default function ContractorPortalPage() {
               onSubmit={handleUploadQuotations}
               onValidationError={(msg) => msg && notify(msg, 'error')}
             />
+          )}
+            </>
           )}
         </section>
       </div>

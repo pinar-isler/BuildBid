@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { StatusPill } from '@/components/ui';
+import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { apiRequest } from '@/lib/api';
 
 interface TenderSummary {
@@ -13,6 +15,7 @@ interface TenderSummary {
   location: string;
   currency: string;
   status: string;
+  submission_deadline?: string | null;
 }
 
 function normalizeTender(raw: Record<string, unknown>, idx: number): TenderSummary {
@@ -23,7 +26,8 @@ function normalizeTender(raw: Record<string, unknown>, idx: number): TenderSumma
     client_name: String(raw.client_name ?? raw.ClientName ?? ''),
     location: String(raw.location ?? raw.Location ?? ''),
     currency: String(raw.currency ?? raw.Currency ?? 'TRY'),
-    status: String(raw.status ?? raw.Status ?? 'Open'),
+    status: String(raw.status ?? raw.Status ?? 'DRAFT'),
+    submission_deadline: raw.submission_deadline ? String(raw.submission_deadline) : null,
   };
 }
 
@@ -268,9 +272,7 @@ export default function TendersOverviewPage() {
                         {unread} {unread === 1 ? 'new quotation' : 'new quotations'}
                       </span>
                     )}
-                    <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-emerald-300">
-                      {t.status}
-                    </span>
+                    <StatusPill status={t.status} />
                   </div>
                 </div>
                 <h2 className="text-base font-bold text-white">{t.title}</h2>
@@ -279,6 +281,7 @@ export default function TendersOverviewPage() {
                   {t.location ? ` • ${t.location}` : ''} •{' '}
                   <span className="font-mono text-slate-200">{t.currency}</span>
                 </p>
+                <DeadlineBadge deadline={t.submission_deadline} status={t.status} />
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-slate-800">

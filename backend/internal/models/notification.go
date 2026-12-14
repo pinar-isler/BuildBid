@@ -8,6 +8,11 @@ const (
 	NotificationQuotationSubmitted   = "QUOTATION_SUBMITTED"
 	NotificationQuotationNeedsReview = "QUOTATION_NEEDS_REVIEW"
 	NotificationTenderCreated        = "TENDER_CREATED"
+	NotificationTenderClosed         = "TENDER_CLOSED"
+	NotificationDeadlineSoon         = "DEADLINE_SOON"
+	NotificationDeadlineExtended     = "DEADLINE_EXTENDED"
+	NotificationQuotationAwarded     = "QUOTATION_AWARDED"
+	NotificationQuotationNotSelected = "QUOTATION_NOT_SELECTED"
 )
 
 type Notification struct {

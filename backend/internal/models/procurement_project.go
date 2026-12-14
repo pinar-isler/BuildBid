@@ -51,6 +51,14 @@ type ProcurementProject struct {
 	Currency   string `gorm:"type:varchar(10);not null" json:"currency"`
 	Status     string `gorm:"type:varchar(30);not null;default:'DRAFT'" json:"status"`
 
+	SubmissionDeadline     *time.Time `gorm:"index" json:"submission_deadline,omitempty"`
+	PublishedAt            *time.Time `json:"published_at,omitempty"`
+	ClosedAt               *time.Time `json:"closed_at,omitempty"`
+	AwardedQuotationID     *uint      `gorm:"index" json:"awarded_quotation_id,omitempty"`
+	AwardedAt              *time.Time `json:"awarded_at,omitempty"`
+	AwardNote              string     `gorm:"type:varchar(500);default:''" json:"award_note,omitempty"`
+	DeadlineReminderSentAt *time.Time `json:"deadline_reminder_sent_at,omitempty"`
+
 	// Associations
 	MasterBOQItems   []MasterBOQItem   `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"master_boq_items,omitempty"`
 	VendorQuotations []VendorQuotation `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"vendor_quotations,omitempty"`

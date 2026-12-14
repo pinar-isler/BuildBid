@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
+	"time"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
@@ -148,6 +152,34 @@ func main() {
 	app.Use(logger.New())
 
 	routes.SetupRoutes(app)
+
+	jobCtx, stopJob := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopJob()
+
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+
+		if _, err := services.ProcessTenderDeadlines(config.DB, time.Now().UTC()); err != nil {
+			log.Printf("Tender deadline job error: %v", err)
+		}
+
+		for {
+			select {
+			case <-jobCtx.Done():
+				return
+			case <-ticker.C:
+				if _, err := services.ProcessTenderDeadlines(config.DB, time.Now().UTC()); err != nil {
+					log.Printf("Tender deadline job error: %v", err)
+				}
+			}
+		}
+	}()
+
+	go func() {
+		<-jobCtx.Done()
+		_ = app.Shutdown()
+	}()
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {

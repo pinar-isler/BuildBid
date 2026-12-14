@@ -6,51 +6,78 @@ import type { ComparisonRow, VendorSummary } from '@/lib/comparisonExport';
 export function VendorSummaryCards({
   summaries,
   currencySymbol,
+  canAward = false,
+  awardedQuotationId = null,
+  onAwardVendor,
 }: {
   summaries: VendorSummary[];
   currencySymbol: string;
+  canAward?: boolean;
+  awardedQuotationId?: number | null;
+  onAwardVendor?: (quotationId: number, vendorName: string) => void;
 }) {
   if (summaries.length === 0) return null;
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-      {summaries.map((s) => (
-        <div
-          key={s.quotation_id}
-          className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-1.5"
-        >
-          <div className="text-xs font-semibold text-slate-400 truncate" title={s.vendor_name}>
-            {s.vendor_name}
+      {summaries.map((s) => {
+        const isAwarded = awardedQuotationId != null && awardedQuotationId === s.quotation_id;
+        return (
+          <div
+            key={s.quotation_id}
+            className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-400 truncate" title={s.vendor_name}>
+                {s.vendor_name}
+              </div>
+              {isAwarded && (
+                <span className="rounded bg-blue-500/20 border border-blue-500/40 px-2 py-0.5 text-[10px] font-semibold text-blue-300">
+                  AWARDED
+                </span>
+              )}
+            </div>
+            <div className="text-xl font-bold font-mono text-white">
+              {currencySymbol}
+              {(s.total_evaluated_amount ?? 0).toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </div>
+            <div className="flex items-center justify-between text-xs">
+              <span
+                className={
+                  s.variance_percent <= 0
+                    ? 'text-emerald-400 font-semibold'
+                    : 'text-amber-400 font-semibold'
+                }
+              >
+                {s.variance_percent > 0
+                  ? `+${s.variance_percent.toFixed(2)}% vs Baseline`
+                  : `${s.variance_percent.toFixed(2)}% vs Baseline`}
+              </span>
+              <span
+                className={
+                  s.omitted_item_count > 0 ? 'text-red-400 font-semibold' : 'text-slate-400'
+                }
+              >
+                {s.omitted_item_count} omitted
+              </span>
+            </div>
+            {canAward && onAwardVendor && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => onAwardVendor(s.quotation_id, s.vendor_name)}
+                  className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 transition"
+                >
+                  Award to {s.vendor_name}
+                </button>
+              </div>
+            )}
           </div>
-          <div className="text-xl font-bold font-mono text-white">
-            {currencySymbol}
-            {(s.total_evaluated_amount ?? 0).toLocaleString(undefined, {
-              minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
-            })}
-          </div>
-          <div className="flex items-center justify-between text-xs">
-            <span
-              className={
-                s.variance_percent <= 0
-                  ? 'text-emerald-400 font-semibold'
-                  : 'text-amber-400 font-semibold'
-              }
-            >
-              {s.variance_percent > 0
-                ? `+${s.variance_percent.toFixed(2)}% vs Baseline`
-                : `${s.variance_percent.toFixed(2)}% vs Baseline`}
-            </span>
-            <span
-              className={
-                s.omitted_item_count > 0 ? 'text-red-400 font-semibold' : 'text-slate-400'
-              }
-            >
-              {s.omitted_item_count} omitted
-            </span>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

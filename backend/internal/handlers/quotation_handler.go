@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
@@ -43,6 +44,10 @@ func CreateQuotation(c *fiber.Ctx) error {
 	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
+	}
+
+	if appErr := enforceTenderAcceptsSubmissions(project, time.Now().UTC()); appErr != nil {
+		return appErr
 	}
 
 	if role == models.RoleContractor {

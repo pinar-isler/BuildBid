@@ -4,11 +4,13 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Download } from 'lucide-react';
+import { ConfirmDialog, Toast, type ToastVariant } from '@/components/ui';
 import {
   ComparisonTable,
   VendorSummaryCards,
 } from '@/components/comparison/ComparisonTable';
 import { apiRequest } from '@/lib/api';
+import { formatAccessError, TENDER_MESSAGES } from '@/lib/messages';
 import {
   type ComparisonMatrixResponse,
   exportComparisonCsv,
@@ -22,6 +24,11 @@ export default function ComparisonMatrixPage() {
 
   const [selectedDivision, setSelectedDivision] = useState('ALL');
   const [matrix, setMatrix] = useState<ComparisonMatrixResponse | null>(null);
+  const [projectStatus, setProjectStatus] = useState<string>('');
+  const [awardedQuotationId, setAwardedQuotationId] = useState<number | null>(null);
+  const [awardTarget, setAwardTarget] = useState<{ quotationId: number; vendorName: string } | null>(null);
+  const [awarding, setAwarding] = useState(false);
+  const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,10 +39,15 @@ export default function ComparisonMatrixPage() {
       try {
         setLoading(true);
         setError(null);
-        const res = await apiRequest<ComparisonMatrixResponse>(
-          `/projects/${projectId}/comparison-matrix`
-        );
-        if (active) setMatrix(res);
+        const [res, proj] = await Promise.all([
+          apiRequest<ComparisonMatrixResponse>(`/projects/${projectId}/comparison-matrix`),
+          apiRequest<{ status?: string; awarded_quotation_id?: number | null }>(`/projects/${projectId}`),
+        ]);
+        if (active) {
+          setMatrix(res);
+          setProjectStatus(String(proj?.status || '').toUpperCase());
+          setAwardedQuotationId(proj?.awarded_quotation_id ?? null);
+        }
       } catch (err) {
         if (active) {
           setMatrix(null);
@@ -50,6 +62,29 @@ export default function ComparisonMatrixPage() {
       active = false;
     };
   }, [projectId]);
+
+  const handleConfirmAward = async () => {
+    if (!awardTarget) return;
+    setAwarding(true);
+    try {
+      await apiRequest(`/projects/${projectId}/award`, {
+        method: 'POST',
+        body: JSON.stringify({ quotation_id: awardTarget.quotationId }),
+      });
+      setProjectStatus('AWARDED');
+      setAwardedQuotationId(awardTarget.quotationId);
+      setAwardTarget(null);
+      setToast({ message: `Tender awarded to ${awardTarget.vendorName}.`, variant: 'success' });
+    } catch (err) {
+      setToast({
+        message: formatAccessError(err, 'Failed to award tender.'),
+        variant: 'error',
+      });
+      setAwardTarget(null);
+    } finally {
+      setAwarding(false);
+    }
+  };
 
   const allRows = matrix?.rows || [];
   const rows = allRows.filter((row) => {
@@ -94,7 +129,13 @@ export default function ComparisonMatrixPage() {
         </Link>
       </div>
 
-      <VendorSummaryCards summaries={summaries} currencySymbol={currencySymbol} />
+      <VendorSummaryCards
+        summaries={summaries}
+        currencySymbol={currencySymbol}
+        canAward={projectStatus === 'CLOSED'}
+        awardedQuotationId={awardedQuotationId}
+        onAwardVendor={(quotationId, vendorName) => setAwardTarget({ quotationId, vendorName })}
+      />
 
       <div className="flex flex-col md:flex-row justify-between items-center gap-4">
         <div className="flex space-x-2">
@@ -170,6 +211,26 @@ export default function ComparisonMatrixPage() {
         currencySymbol={currencySymbol}
         loading={loading}
         error={error}
+      />
+
+      <ConfirmDialog
+        open={awardTarget !== null}
+        title={TENDER_MESSAGES.awardTitle}
+        description={
+          awardTarget
+            ? `Award this tender to ${awardTarget.vendorName}? This action is final.`
+            : TENDER_MESSAGES.awardConfirm
+        }
+        confirmLabel="Award Tender"
+        busy={awarding}
+        onConfirm={handleConfirmAward}
+        onCancel={() => !awarding && setAwardTarget(null)}
+      />
+
+      <Toast
+        message={toast?.message ?? null}
+        variant={toast?.variant ?? 'info'}
+        onDismiss={() => setToast(null)}
       />
     </div>
   );

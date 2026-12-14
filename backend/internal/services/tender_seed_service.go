@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log"
+	"time"
 
 	"buildbid/backend/internal/models"
 	"gorm.io/gorm"
@@ -148,20 +149,35 @@ func SeedSampleTenders(db *gorm.DB) {
 	}
 
 	inserted := 0
-	for _, s := range defaultSampleTenders {
+	now := time.Now().UTC()
+	for i, s := range defaultSampleTenders {
+		deadline := now.Add(time.Duration(14+(i%17)) * 24 * time.Hour)
 		var existing models.ProcurementProject
 		if err := db.Where("project_id = ?", s.ProjectID).First(&existing).Error; err == nil {
+			if existing.SubmissionDeadline == nil && existing.Status == models.ProjectStatusOpen {
+				pub := now
+				if existing.PublishedAt != nil {
+					pub = *existing.PublishedAt
+				}
+				_ = db.Model(&existing).Updates(map[string]any{
+					"submission_deadline": deadline,
+					"published_at":        pub,
+				}).Error
+			}
 			continue
 		}
 
+		pub := now
 		project := models.ProcurementProject{
-			OwnerID:    ownerID,
-			ProjectID:  s.ProjectID,
-			Title:      s.Title,
-			ClientName: s.ClientName,
-			Location:   s.Location,
-			Currency:   s.Currency,
-			Status:     s.Status,
+			OwnerID:            ownerID,
+			ProjectID:          s.ProjectID,
+			Title:              s.Title,
+			ClientName:         s.ClientName,
+			Location:           s.Location,
+			Currency:           s.Currency,
+			Status:             models.ProjectStatusOpen,
+			SubmissionDeadline: &deadline,
+			PublishedAt:        &pub,
 		}
 		if err := db.Create(&project).Error; err != nil {
 			log.Printf("Warning: failed to seed tender %s: %v", s.ProjectID, err)

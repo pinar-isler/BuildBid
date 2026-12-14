@@ -41,6 +41,25 @@ func NormalizeProjectStatuses(db *gorm.DB) error {
 	).Error
 }
 
+// MigrateDraftTendersWithQuotations idempotently promotes DRAFT tenders that already have
+// submitted quotations to OPEN so existing workflows remain accessible.
+func MigrateDraftTendersWithQuotations(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	return db.Exec(`
+		UPDATE procurement_projects
+		SET status = ?,
+		    published_at = COALESCE(published_at, CURRENT_TIMESTAMP)
+		WHERE status = ?
+		  AND EXISTS (
+		    SELECT 1 FROM vendor_quotations vq
+		    WHERE vq.procurement_project_id = procurement_projects.id
+		      AND vq.deleted_at IS NULL
+		  )
+	`, models.ProjectStatusOpen, models.ProjectStatusDraft).Error
+}
+
 func ConnectDatabase() {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -81,6 +100,7 @@ func ConnectDatabase() {
 		&models.Notification{},
 		&models.ChatMessage{},
 		&models.ChatReadState{},
+		&models.ProjectEvent{},
 	); err != nil {
 		log.Fatalf("Failed to migrate database schema: %v", err)
 	}
@@ -104,6 +124,9 @@ func ConnectDatabase() {
 
 	if err := NormalizeProjectStatuses(db); err != nil {
 		log.Printf("Warning: project status normalization failed: %v", err)
+	}
+	if err := MigrateDraftTendersWithQuotations(db); err != nil {
+		log.Printf("Warning: draft tender migration failed: %v", err)
 	}
 
 	DB = db
