@@ -84,7 +84,7 @@ export function UploadDropzone({
         <ul className="space-y-1 text-xs text-slate-300">
           {files.map((f, idx) => (
             <li key={`${f.name}-${idx}`} className="flex items-center justify-between">
-              <span className="truncate">{f.name}</span>
+              <span className="truncate">{f.name.replace(/\.csv$/i, '')}</span>
               <span className="text-slate-500">{(f.size / 1024).toFixed(1)} KB</span>
             </li>
           ))}
