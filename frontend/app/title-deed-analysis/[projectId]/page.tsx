@@ -44,7 +44,7 @@ export default function TitleDeedAnalysisPage() {
     setLoading(true);
     try {
       const res = await apiRequest<TitleDeedRecord>(
-        `/api/v1/projects/${projectId}/title-deed`
+        `/projects/${projectId}/title-deed`
       );
       setRecord(res);
     } catch {
@@ -73,7 +73,7 @@ export default function TitleDeedAnalysisPage() {
       formData.append('file', tapuFile);
 
       const saved = await apiRequest<TitleDeedRecord>(
-        `/api/v1/projects/${projectId}/title-deed/upload`,
+        `/projects/${projectId}/title-deed/upload`,
         {
           method: 'POST',
           body: formData,

@@ -46,7 +46,7 @@ export default function TendersOverviewPage() {
 
   const loadUnreadSummary = useCallback(async () => {
     try {
-      const summary = await apiRequest<Record<string, number>>('/api/v1/projects/unread-summary');
+      const summary = await apiRequest<Record<string, number>>('/projects/unread-summary');
       setUnreadByProject(summary && typeof summary === 'object' ? summary : {});
     } catch {
       // ignore transient summary error
@@ -58,7 +58,7 @@ export default function TendersOverviewPage() {
     setError(null);
     try {
       const [listRaw] = await Promise.all([
-        apiRequest<Record<string, unknown>[]>('/api/v1/projects'),
+        apiRequest<Record<string, unknown>[]>('/projects'),
         loadUnreadSummary(),
       ]);
       const list = Array.isArray(listRaw) ? listRaw.map(normalizeTender) : [];
@@ -109,7 +109,7 @@ export default function TendersOverviewPage() {
     setError(null);
     setInfoBanner(null);
     try {
-      const created = await apiRequest<Record<string, unknown>>('/api/v1/projects', {
+      const created = await apiRequest<Record<string, unknown>>('/projects', {
         method: 'POST',
         body: JSON.stringify({
           project_id: newProjectCode.trim().toUpperCase(),
