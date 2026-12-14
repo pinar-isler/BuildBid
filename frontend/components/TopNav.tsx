@@ -72,9 +72,20 @@ export default function TopNav() {
   }, [fetchNotifications, resetNotifications]);
 
   useEffect(() => {
+    if (pathname?.startsWith('/login') || pathname?.startsWith('/signup')) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (!user) {
+        void fetchSessionAndNotifications();
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [pathname, user, fetchSessionAndNotifications]);
+
+  useEffect(() => {
     const projectParam = params?.projectId ? String(params.projectId) : null;
     const timer = setTimeout(() => {
-      void fetchSessionAndNotifications();
       const currentRole = String(user?.role || '').toUpperCase();
       if (currentRole === 'CONTRACTOR') {
         setActiveProjectId(null);
@@ -89,7 +100,7 @@ export default function TopNav() {
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [pathname, params, fetchSessionAndNotifications, user?.role]);
+  }, [params, user?.role]);
 
   useEffect(() => {
     const onQueueRefresh = () => {
