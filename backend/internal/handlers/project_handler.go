@@ -120,7 +120,9 @@ func CreateProject(c *fiber.Ctx) error {
 // GetProjects lists tender projects scoped to the caller's role and ownership.
 func GetProjects(c *fiber.Ctx) error {
 	userID, role := currentActor(c)
-	query := config.DB.Order("created_at desc")
+	query := config.DB.WithContext(c.UserContext()).
+		Select("id, owner_id, project_id, title, client_name, location, currency, status, submission_deadline, published_at, closed_at, awarded_quotation_id, awarded_at, created_at").
+		Order("created_at desc")
 
 	switch role {
 	case models.RoleAdmin:
@@ -136,8 +138,29 @@ func GetProjects(c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 	}
 
+	page := 1
+	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
+		if p, pErr := strconv.Atoi(raw); pErr == nil && p > 0 {
+			page = p
+		}
+	}
+	pageSize := 50
+	if raw := strings.TrimSpace(c.Query("page_size")); raw != "" {
+		if ps, pErr := strconv.Atoi(raw); pErr == nil && ps > 0 {
+			if ps > 100 {
+				ps = 100
+			}
+			pageSize = ps
+		}
+	}
+
+	var total int64
+	if err := query.Model(&models.ProcurementProject{}).Count(&total).Error; err != nil {
+		return apperrors.Internal(messages.ErrProjectListFailed, err)
+	}
+
 	var projects []models.ProcurementProject
-	if err := query.Find(&projects).Error; err != nil {
+	if err := query.Offset((page - 1) * pageSize).Limit(pageSize).Find(&projects).Error; err != nil {
 		return apperrors.Internal(messages.ErrProjectListFailed, err)
 	}
 
@@ -145,20 +168,24 @@ func GetProjects(c *fiber.Ctx) error {
 		summaries := make([]ContractorProjectSummary, 0, len(projects))
 		for _, p := range projects {
 			summaries = append(summaries, ContractorProjectSummary{
-				ID:         p.ID,
-				ProjectID:  p.ProjectID,
-				Title:      p.Title,
-				ClientName: p.ClientName,
-				Location:   p.Location,
-				Currency:   p.Currency,
-				Status:     p.Status,
+				ID:                 p.ID,
+				ProjectID:          p.ProjectID,
+				Title:              p.Title,
+				ClientName:         p.ClientName,
+				Location:           p.Location,
+				Currency:           p.Currency,
+				Status:             p.Status,
+				SubmissionDeadline: p.SubmissionDeadline,
+				PublishedAt:        p.PublishedAt,
+				ClosedAt:           p.ClosedAt,
+				AwardedAt:          p.AwardedAt,
 			})
 		}
 		return apperrors.WriteList(
 			c,
 			fiber.StatusOK,
 			summaries,
-			fiber.Map{"total": len(summaries)},
+			fiber.Map{"total": total, "page": page, "page_size": pageSize},
 			messages.MsgProjectsListed,
 		)
 	}
@@ -334,10 +361,19 @@ func GetProjectByID(c *fiber.Ctx) error {
 	}
 
 	var full models.ProcurementProject
-	err = config.DB.
-		Preload("MasterBOQItems").
-		Preload("VendorQuotations.QuotationItems.ReconciliationRecord").
-		Preload("TitleDeedRecord.ShareholderEquities").
+	err = config.DB.WithContext(c.UserContext()).
+		Preload("MasterBOQItems", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id, procurement_project_id, item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price")
+		}).
+		Preload("VendorQuotations", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id, procurement_project_id, contractor_id, submitted_by_user_id, submitted_by_role, submitted_by_username, quotation_id, vendor_name, total_quoted_amount, extraction_status, submission_date, created_at").Order("id ASC")
+		}).
+		Preload("VendorQuotations.QuotationItems", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id, vendor_quotation_id")
+		}).
+		Preload("VendorQuotations.QuotationItems.ReconciliationRecord", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id, quotation_item_id, match_status")
+		}).
 		First(&full, project.ID).Error
 	if err != nil {
 		return apperrors.NotFound(messages.ErrProjectNotFound)

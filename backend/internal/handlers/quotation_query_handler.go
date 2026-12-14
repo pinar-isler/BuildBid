@@ -100,9 +100,31 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 		return err
 	}
 
-	query := config.DB.Preload("QuotationItems.ReconciliationRecord").
+	query := config.DB.WithContext(c.UserContext()).
+		Select("id, procurement_project_id, contractor_id, submitted_by_user_id, submitted_by_role, submitted_by_username, quotation_id, vendor_name, total_quoted_amount, extraction_status, submission_date, created_at").
 		Where("procurement_project_id = ?", project.ID).
 		Order("id ASC")
+
+	if strings.EqualFold(strings.TrimSpace(c.Query("include_items")), "true") {
+		query = query.Preload("QuotationItems.ReconciliationRecord")
+	}
+
+	page := 1
+	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
+		if p, pErr := strconv.Atoi(raw); pErr == nil && p > 0 {
+			page = p
+		}
+	}
+	pageSize := 50
+	if raw := strings.TrimSpace(c.Query("page_size")); raw != "" {
+		if ps, pErr := strconv.Atoi(raw); pErr == nil && ps > 0 {
+			if ps > 100 {
+				ps = 100
+			}
+			pageSize = ps
+		}
+	}
+	query = query.Offset((page - 1) * pageSize).Limit(pageSize)
 
 	if role == models.RoleContractor {
 		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)

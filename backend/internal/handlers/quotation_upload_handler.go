@@ -280,6 +280,7 @@ func processSingleQuotationUpload(
 		_ = os.Remove(storedPath)
 		return nil, apperrors.Internal("Failed to save uploaded vendor quotation", txErr)
 	}
+	services.InvalidateMatrixCache(project.ID)
 
 	PublishQuotationNotifications(project, &createdQuotation)
 	return &BatchQuotationFileResult{

@@ -98,6 +98,7 @@ func ApplyReconciliationAction(
 	if err := db.Save(&record).Error; err != nil {
 		return nil, apperrors.Internal(messages.ErrMatchUpdateFailed, err)
 	}
+	InvalidateMatrixCache(quotation.ProcurementProjectID)
 
 	return &record, nil
 }

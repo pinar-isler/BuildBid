@@ -60,6 +60,27 @@ func MigrateDraftTendersWithQuotations(db *gorm.DB) error {
 	`, models.ProjectStatusOpen, models.ProjectStatusDraft).Error
 }
 
+// EnsurePerfIndexes creates composite indexes idempotently for hot filter and sort paths.
+func EnsurePerfIndexes(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS idx_notifications_user_read_created ON notifications (user_id, read_at, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_chat_messages_thread_id ON chat_messages (procurement_project_id, contractor_id, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_vendor_quotations_proj_del ON vendor_quotations (procurement_project_id, deleted_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_reconciliation_status_item ON reconciliation_records (match_status, quotation_item_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_procurement_projects_owner_del ON procurement_projects (owner_id, deleted_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_procurement_projects_status_deadline ON procurement_projects (status, submission_deadline)`,
+	}
+	for _, stmt := range stmts {
+		if err := db.Exec(stmt).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func ConnectDatabase() {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -82,7 +103,8 @@ func ConnectDatabase() {
 	)
 
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: gormLogger,
+		Logger:      gormLogger,
+		PrepareStmt: true,
 	})
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
@@ -94,7 +116,7 @@ func ConnectDatabase() {
 		log.Fatalf("Failed to obtain underlying SQL DB instance: %v", err)
 	}
 
-	sqlDB.SetMaxIdleConns(5)
+	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetMaxOpenConns(25)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 
@@ -138,6 +160,9 @@ func ConnectDatabase() {
 	}
 	if err := MigrateDraftTendersWithQuotations(db); err != nil {
 		log.Printf("Warning: draft tender migration failed: %v", err)
+	}
+	if err := EnsurePerfIndexes(db); err != nil {
+		log.Printf("Warning: performance index creation failed: %v", err)
 	}
 
 	DB = db

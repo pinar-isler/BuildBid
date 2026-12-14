@@ -328,7 +328,10 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 	// Landowner: list joined contractors across owned tenders only.
 	var projects []models.ProcurementProject
-	if err := db.Where("owner_id = ?", userID).Order("created_at DESC").Find(&projects).Error; err != nil {
+	if err := db.Select("id, project_id, title").
+		Where("owner_id = ?", userID).
+		Order("created_at DESC").
+		Find(&projects).Error; err != nil {
 		return apperrors.Internal("Failed to load tenders.", err)
 	}
 	if len(projects) == 0 {
@@ -342,54 +345,70 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		projectIDs = append(projectIDs, p.ID)
 	}
 
-	var participants []models.ProjectParticipant
-	if err := db.Where("project_id IN ?", projectIDs).Order("joined_at DESC").Find(&participants).Error; err != nil {
+	type participantUserRow struct {
+		ProjectID   uint
+		UserID      uint
+		FullName    string
+		CompanyName string
+		Email       string
+		Role        string
+	}
+	var partRows []participantUserRow
+	if err := db.Table("project_participants AS pp").
+		Select("pp.project_id, pp.user_id, u.full_name, u.company_name, u.email, u.role").
+		Joins("JOIN users AS u ON u.id = pp.user_id AND u.deleted_at IS NULL").
+		Where("pp.project_id IN ? AND UPPER(u.role) <> ?", projectIDs, models.RoleLandowner).
+		Order("pp.joined_at DESC").
+		Scan(&partRows).Error; err != nil {
 		return apperrors.Internal("Failed to load tender participants.", err)
 	}
-
-	contractorIDSet := make(map[uint]struct{})
-	for _, part := range participants {
-		contractorIDSet[part.UserID] = struct{}{}
-	}
-	if len(contractorIDSet) == 0 {
+	if len(partRows) == 0 {
 		return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
 	}
 
-	contractorIDs := make([]uint, 0, len(contractorIDSet))
-	for cid := range contractorIDSet {
-		contractorIDs = append(contractorIDs, cid)
-	}
-	var contractors []models.User
-	contractorMap := make(map[uint]models.User)
-	if err := db.Select("id, full_name, company_name, email, role").Where("id IN ?", contractorIDs).Find(&contractors).Error; err == nil {
-		for _, cUser := range contractors {
-			contractorMap[cUser.ID] = cUser
-		}
+	var (
+		lastMsgs    map[chatThreadKey]models.ChatMessage
+		unreadMap   map[chatThreadKey]int64
+		archivedMap map[chatThreadKey]bool
+	)
+	if db.Dialector.Name() == "sqlite" {
+		lastMsgs = loadLastMessagesByThread(db, projectIDs, 0)
+		unreadMap = loadUnreadCountsByThread(db, userID, projectIDs, 0)
+		archivedMap = loadArchivedMapByThread(db, userID, projectIDs, 0)
+	} else {
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			lastMsgs = loadLastMessagesByThread(db, projectIDs, 0)
+		}()
+		go func() {
+			defer wg.Done()
+			unreadMap = loadUnreadCountsByThread(db, userID, projectIDs, 0)
+		}()
+		go func() {
+			defer wg.Done()
+			archivedMap = loadArchivedMapByThread(db, userID, projectIDs, 0)
+		}()
+		wg.Wait()
 	}
 
-	lastMsgs := loadLastMessagesByThread(db, projectIDs, 0)
-	unreadMap := loadUnreadCountsByThread(db, userID, projectIDs, 0)
-	archivedMap := loadArchivedMapByThread(db, userID, projectIDs, 0)
-
-	for _, part := range participants {
+	for _, part := range partRows {
 		p, ok := projectMap[part.ProjectID]
 		if !ok {
 			continue
 		}
-		cUser, hasUser := contractorMap[part.UserID]
-		if hasUser && strings.EqualFold(cUser.Role, models.RoleLandowner) {
-			continue
-		}
-		peerName := "Contractor"
-		if hasUser {
-			peerName = displayUserName(cUser, peerName)
-		}
+		peerName := displayUserName(models.User{
+			FullName:    part.FullName,
+			CompanyName: part.CompanyName,
+			Email:       part.Email,
+		}, "Contractor")
 
 		key := chatThreadKey{projectID: p.ID, contractorID: part.UserID}
 		var lastBody string
 		var lastAt *time.Time
 		if lastMsg, ok := lastMsgs[key]; ok {
-			lastBody = lastMsg.Body
+			lastBody = truncateRunes(lastMsg.Body, 120)
 			t := lastMsg.CreatedAt
 			lastAt = &t
 		}

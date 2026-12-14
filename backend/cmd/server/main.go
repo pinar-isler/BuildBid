@@ -20,6 +20,8 @@ import (
 	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/compress"
+	"github.com/gofiber/fiber/v2/middleware/etag"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/google/uuid"
@@ -138,7 +140,22 @@ func main() {
 		AppName:      "BuildBid API",
 		BodyLimit:    25 * 1024 * 1024,
 		ErrorHandler: errorHandler,
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 120 * time.Second,
+		IdleTimeout:  60 * time.Second,
 	})
+
+	app.Use(compress.New(compress.Config{
+		Level: compress.LevelBestSpeed,
+		Next: func(c *fiber.Ctx) bool {
+			return strings.HasPrefix(c.Path(), "/api/v1/notifications/stream")
+		},
+	}))
+	app.Use(etag.New(etag.Config{
+		Next: func(c *fiber.Ctx) bool {
+			return strings.HasPrefix(c.Path(), "/api/v1/notifications/stream")
+		},
+	}))
 
 	app.Use(func(c *fiber.Ctx) error {
 		reqID := strings.TrimSpace(c.Get("X-Request-ID"))

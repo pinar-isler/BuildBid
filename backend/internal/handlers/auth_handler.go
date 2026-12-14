@@ -265,6 +265,7 @@ func ChangePassword(c *fiber.Ctx) error {
 	if err := config.DB.Model(&user).Update("password_hash", hash).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "Password updated successfully.")
 }
@@ -314,6 +315,7 @@ func changePasswordWithCredentialsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if err := db.Model(&user).Update("password_hash", hash).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 
 	clearAuthCookie(c)
 	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "Password updated successfully. You can now sign in with your new password.")
@@ -375,6 +377,7 @@ func AdminUpdateUserRole(c *fiber.Ctx) error {
 	if err := config.DB.Model(&user).Update("role", newRole).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 	user.Role = newRole
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "User role updated.")
 }
@@ -413,6 +416,7 @@ func AdminUpdateUserStatus(c *fiber.Ctx) error {
 	if err := config.DB.Model(&user).Update("is_active", req.IsActive).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 	user.IsActive = req.IsActive
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "User status updated.")
 }
@@ -444,6 +448,7 @@ func AdminDeleteUser(c *fiber.Ctx) error {
 	if err := config.DB.Delete(&user).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"id": user.ID}, "User deleted.")
 }
 

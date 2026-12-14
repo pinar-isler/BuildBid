@@ -86,6 +86,7 @@ func RunReconciliation(c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
+	services.InvalidateMatrixCache(quotation.ProcurementProjectID)
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		itemIDs := make([]uint, 0, len(records))
@@ -121,6 +122,7 @@ func RunReconciliation(c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
+	services.InvalidateMatrixCache(quotation.ProcurementProjectID)
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
 		"quotation_id": quotation.ID,

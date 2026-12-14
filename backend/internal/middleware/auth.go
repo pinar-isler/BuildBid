@@ -8,7 +8,6 @@ import (
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/messages"
-	"buildbid/backend/internal/models"
 	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
@@ -53,9 +52,16 @@ func RequireAuth(c *fiber.Ctx) error {
 		return apperrors.Internal(messages.ErrInternal, nil)
 	}
 
-	var user models.User
-	if err := config.DB.First(&user, claims.Sub).Error; err != nil || !user.IsActive {
-		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	now := time.Now().UTC()
+	user, ok := services.GetCachedUser(claims.Sub, now)
+	if !ok {
+		if err := config.DB.WithContext(c.UserContext()).
+			Select("id, email, full_name, role, company_name, is_active").
+			First(&user, claims.Sub).Error; err != nil || !user.IsActive {
+			services.InvalidateUserCache(claims.Sub)
+			return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+		}
+		services.SetCachedUser(user, now)
 	}
 
 	c.Locals(ContextUserIDKey, user.ID)
