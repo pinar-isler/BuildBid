@@ -71,12 +71,23 @@ func ConnectDatabase() {
 		gormLogLevel = logger.Info
 	}
 
+	gormLogger := logger.New(
+		log.New(os.Stdout, "\r\n", log.LstdFlags),
+		logger.Config{
+			SlowThreshold:             50 * time.Millisecond,
+			LogLevel:                  gormLogLevel,
+			IgnoreRecordNotFoundError: true,
+			Colorful:                  false,
+		},
+	)
+
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: logger.Default.LogMode(gormLogLevel),
+		Logger: gormLogger,
 	})
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
 	}
+	RegisterPerfCallbacks(db)
 
 	sqlDB, err := db.DB()
 	if err != nil {

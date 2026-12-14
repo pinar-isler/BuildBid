@@ -15,6 +15,7 @@ import (
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/messages"
+	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/routes"
 	"buildbid/backend/internal/services"
 
@@ -149,6 +150,7 @@ func main() {
 		return c.Next()
 	})
 	app.Use(recover.New())
+	app.Use(middleware.PerfLogger())
 	app.Use(logger.New())
 
 	routes.SetupRoutes(app)
