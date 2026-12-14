@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  experimental: {
+    proxyTimeout: 120_000,
+  },
   allowedDevOrigins: [
     "http://192.168.1.113:3000",
     "http://10.50.0.25:3000",
