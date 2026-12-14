@@ -70,7 +70,7 @@ export default function AdminPage() {
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadData();
-    }, 0);
+    }, 250);
     return () => clearTimeout(timer);
   }, [loadData]);
 

@@ -19,15 +19,19 @@ RUN npm run build
 FROM node:22-alpine AS runner
 
 ENV NODE_ENV=production
+ENV PORT=3000
+ENV HOSTNAME="0.0.0.0"
 
 RUN addgroup -S nextjs && adduser -S nextjs -G nextjs
 
 WORKDIR /app
 
-COPY --from=builder --chown=nextjs:nextjs /app ./
+COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nextjs /app/public ./public
 
 USER nextjs
 
 EXPOSE 3000
 
-CMD ["npm", "run", "start"]
+CMD ["node", "server.js"]

@@ -35,19 +35,20 @@ export default function ReconcilePage() {
       if (!quotationId) return;
       try {
         setLoading(true);
-        const qRes = await apiRequest<Record<string, unknown>>(`/quotations/${quotationId}`);
+        const [qRes, meRes] = await Promise.all([
+          apiRequest<Record<string, unknown>>(`/quotations/${quotationId}`),
+          userRole
+            ? Promise.resolve({ role: userRole })
+            : apiRequest<{ role?: string }>('/auth/me').catch(() => null),
+        ]);
         const projId = Number(qRes.procurement_project_id ?? qRes.ProcurementProjectID ?? 0);
         const qCode = String(qRes.quotation_id ?? qRes.QuotationID ?? quotationId);
         const vName = String(qRes.vendor_name ?? qRes.VendorName ?? 'Vendor');
 
         const boqMap = new Map<number, string>();
-        let currentRole = userRole;
-        if (!currentRole) {
-          try {
-            const me = await apiRequest<{ role?: string }>('/auth/me');
-            currentRole = String(me?.role ?? '').toUpperCase() || null;
-            if (active && currentRole) setUserRole(currentRole);
-          } catch {}
+        const currentRole = String(meRes?.role ?? userRole ?? '').toUpperCase() || null;
+        if (active && currentRole && currentRole !== userRole) {
+          setUserRole(currentRole);
         }
         if (projId > 0 && currentRole !== 'CONTRACTOR') {
           try {

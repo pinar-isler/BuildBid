@@ -39,14 +39,16 @@ export default function ComparisonMatrixPage() {
       try {
         setLoading(true);
         setError(null);
-        const [res, proj] = await Promise.all([
-          apiRequest<ComparisonMatrixResponse>(`/projects/${projectId}/comparison-matrix`),
-          apiRequest<{ status?: string; awarded_quotation_id?: number | null }>(`/projects/${projectId}`),
-        ]);
+        const res = await apiRequest<
+          ComparisonMatrixResponse & {
+            project_status?: string;
+            awarded_quotation_id?: number | null;
+          }
+        >(`/projects/${projectId}/comparison-matrix`);
         if (active) {
           setMatrix(res);
-          setProjectStatus(String(proj?.status || '').toUpperCase());
-          setAwardedQuotationId(proj?.awarded_quotation_id ?? null);
+          setProjectStatus(String(res?.project_status || '').toUpperCase());
+          setAwardedQuotationId(res?.awarded_quotation_id ?? null);
         }
       } catch (err) {
         if (active) {

@@ -36,11 +36,16 @@ export default function TopNav() {
 
   const fetchSessionAndNotifications = useCallback(async () => {
     try {
-      const meRes = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+      const [meRes, sumRes] = await Promise.all([
+        fetch(`${API_BASE}/auth/me`, { credentials: 'include' }),
+        fetch(`${API_BASE}/review-queue/summary`, { credentials: 'include' }).catch(() => null),
+        fetchNotifications(),
+      ]);
       if (!meRes.ok) {
         resetNotifications();
         setNotifOpen(false);
         setUser(null);
+        setReviewCount(0);
         return;
       }
       const meJson = await meRes.json();
@@ -52,20 +57,15 @@ export default function TopNav() {
         localStorage.removeItem('buildbid_active_project_id');
         setActiveProjectId(null);
         setReviewCount(0);
-      } else {
+      } else if (sumRes && sumRes.ok) {
         try {
-          const sumRes = await fetch(`${API_BASE}/review-queue/summary`, { credentials: 'include' });
-          if (sumRes.ok) {
-            const sumJson = await sumRes.json();
-            const total = Number(sumJson?.data?.total ?? sumJson?.total ?? 0);
-            setReviewCount(Number.isFinite(total) ? total : 0);
-          }
+          const sumJson = await sumRes.json();
+          const total = Number(sumJson?.data?.total ?? sumJson?.total ?? 0);
+          setReviewCount(Number.isFinite(total) ? total : 0);
         } catch {
-          // ignore transient summary error
+          // ignore parse error
         }
       }
-
-      await fetchNotifications();
     } catch {
       // ignore transient network errors
     }
