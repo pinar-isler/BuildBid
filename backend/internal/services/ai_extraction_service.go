@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	SchemaVersion = "v1"
+	SchemaVersion = "v2"
 	MaxUploadSize = 25 * 1024 * 1024 // 25 MB
 )
 
@@ -184,19 +184,9 @@ func buildConfiguredPipeline() (*extraction.Pipeline, string, error) {
 }
 
 // MaskNationalIDKVKK validates an 11-digit Turkish ID number with the TCKN checksum
-// and returns its masked form (e.g., 100******46). Invalid or empty IDs are dropped.
+// and returns its masked form (e.g., 100******46). Synthetic identifiers are also masked.
 func MaskNationalIDKVKK(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if isAlreadyMaskedTCKN(s) {
-		return s
-	}
-	if IsValidTCKN(s) {
-		return MaskTCKN(s)
-	}
-	return ""
+	return MaskNationalID(raw)
 }
 
 func sanitizeExtractionResult(kind extraction.Kind, res *extraction.Result) {

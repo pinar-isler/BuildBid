@@ -28,8 +28,11 @@ func TestMaskNationalIDKVKKAndSanitizePayload(t *testing.T) {
 	if got := MaskNationalIDKVKK("10000000146"); got != "100******46" {
 		t.Fatalf("expected masked TCKN 100******46, got %q", got)
 	}
-	if got := MaskNationalIDKVKK("12345678901"); got != "" {
-		t.Fatalf("expected invalid checksum TCKN to be dropped, got %q", got)
+	if got := MaskNationalIDKVKK("12345678901"); got != "123******01" {
+		t.Fatalf("expected masked 11-digit ID 123******01, got %q", got)
+	}
+	if got := MaskNationalIDKVKK("SYN-DEV-004"); got != "SYN******04" {
+		t.Fatalf("expected masked synthetic ID SYN******04, got %q", got)
 	}
 	if got := MaskNationalIDKVKK(""); got != "" {
 		t.Fatalf("expected empty national ID to stay empty, got %q", got)
@@ -44,8 +47,8 @@ func TestMaskNationalIDKVKKAndSanitizePayload(t *testing.T) {
 	if strings.Contains(cleanedStr, "10000000146") || strings.Contains(cleanedStr, "12345678901") {
 		t.Fatalf("raw TCKN leaked in sanitized payload: %s", cleanedStr)
 	}
-	if !strings.Contains(cleanedStr, "100******46") {
-		t.Fatalf("expected masked valid TCKN in sanitized payload: %s", cleanedStr)
+	if !strings.Contains(cleanedStr, "100******46") || !strings.Contains(cleanedStr, "123******01") {
+		t.Fatalf("expected masked IDs in sanitized payload: %s", cleanedStr)
 	}
 }
 
@@ -117,7 +120,7 @@ func TestSanitizeExtractionResultMasksAndDropsNationalID(t *testing.T) {
 	if strings.Contains(s, "10000000146") || strings.Contains(s, "12345678901") {
 		t.Fatalf("unmasked nationalId remained in extraction result: %s", s)
 	}
-	if !strings.Contains(s, "100******46") {
-		t.Fatalf("expected masked valid TCKN in extraction result: %s", s)
+	if !strings.Contains(s, "100******46") || !strings.Contains(s, "123******01") {
+		t.Fatalf("expected masked IDs in extraction result: %s", s)
 	}
 }
