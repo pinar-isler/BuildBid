@@ -292,8 +292,11 @@ export default function TendersOverviewPage() {
                     </Link>
                   )}
                   {unread > 0 && (
-                    <span className="whitespace-nowrap rounded-md bg-red-500/20 border border-red-500/40 px-2 py-0.5 text-[11px] font-semibold text-red-200">
-                      {unread} {unread === 1 ? 'new quotation' : 'new quotations'}
+                    <span
+                      title={`${unread} unread ${unread === 1 ? 'notification' : 'notifications'}`}
+                      className="inline-flex h-5 min-w-5 items-center justify-center whitespace-nowrap rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white shadow-sm"
+                    >
+                      {unread}
                     </span>
                   )}
                 </div>
