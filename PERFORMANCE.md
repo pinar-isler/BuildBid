@@ -39,15 +39,47 @@
 
 ---
 
-## Top 10 Slowest Items & Hypotheses
+## Phase 1 Changes Kept & Measured Impact
 
-1. **Remote DB Round-Trip Cost Multiplied by Query Count (`~330–500 ms` per SQL query)**: Because Supabase `ap-southeast-2` has ~350 ms RTT, every extra query adds ~350 ms+. Reducing a handler from 8–10 queries to 1–3 queries (and caching `RequireAuth` user lookups) cuts seconds off every endpoint.
-2. **`GET /projects/:id` (`3,851 ms` p50, `8` DB queries, `111 KB`)**: Preloads full `QuotationItems.ReconciliationRecord` for all quotations plus `MasterBOQItems` and `TitleDeedRecord.ShareholderEquities`. Using lean `Select`, `LoadProjectForUser` reuse, and gzip compression will cut payload & DB round-trips dramatically.
-3. **`GET /chat/threads` (`2,695 ms` p50 / `4,754 ms` p95, `8–10` DB queries, `36.8 KB`)**: Multiple sequential queries for participant projects, contractor threads, read states, unread counts, and last messages. Can be consolidated into 2–3 indexed queries.
-4. **`GET /projects/:id/comparison-matrix` (`2,778 ms` p50, `6` DB queries, `29.6 KB`)**: Recomputes full matrix from scratch on every view without ETag/in-memory cache, and `/comparison-matrix/[projectId]` also fetches full `/projects/:id` (`111 KB`) just for `status`.
-5. **`GET /projects/:id/quotations` (`1,844 ms` p50, `5` DB queries, `106.9 KB`)**: Unpaginated `Preload("QuotationItems.ReconciliationRecord")` transfers 107 KB+ for 10 quotations. Adding pagination + HTTP compression cuts transfer & DB work.
-6. **`proxy.ts` + `TopNav.tsx` Auth Waterfall (`~1.0–2.0 s` on every click)**: `proxy.ts` hits `/auth/me` on every navigation, then `TopNav` hits `/auth/me` again sequentially before notifications & review summary. Local HMAC JWT verification + 30s TTL cache in `proxy.ts` and `RequireAuth`, plus parallel fetches + client cache, eliminates this overhead.
-7. **Startup `AutoMigrate` Latency (`~105 s` on remote DB)**: GORM `AutoMigrate` introspects `information_schema` & `pg_catalog` on all 13 tables on every boot. Skipping redundant schema introspection unless `RUN_MIGRATIONS=true` or first-run marker (while keeping idempotent indexes/startup fast) eliminates slow boots.
-8. **Missing Composite Indexes on Hot Filters**: `notifications(user_id, is_read, created_at)`, `chat_messages(procurement_project_id, contractor_id, id)`, `vendor_quotations(procurement_project_id, deleted_at)`, `reconciliation_records(match_status, quotation_item_id)`.
-9. **No HTTP Compression / ETag Caching / Keep-Alive**: `111 KB` JSON payloads sent uncompressed over HTTP; read endpoints lack `ETag` + `304 Not Modified`.
-10. **Client-Side Refetching & Unpaginated/Unvirtualized UI**: Revisiting pages refetches everything from scratch; `AdminPage`, `Projects`, `Notifications` lack client-side caching/debouncing/lazy-loading, and `ComparisonTable`/`ReconcileItemsTable` render all rows eagerly.
+### Backend
+1. **Short-TTL User Auth Cache (`backend/internal/services/user_cache.go`, `middleware/auth.go`, `auth_handler.go`)**: 25s TTL in-memory cache invalidated immediately on role, status, or password changes.
+   - **Gain**: `GET /api/v1/auth/me` dropped from `352.7 ms` (`1` DB query) to **`1.6 ms`** (`0` DB queries), and removed 1 remote DB round-trip (~330 ms) from every authenticated request.
+2. **Comparison Matrix Cache & Bounded Join Query (`backend/internal/services/matrix_cache.go`, `handlers/comparison_handler.go`)**: Replaced `Preload("QuotationItems.ReconciliationRecord")` with 1 joined query + 5-minute per-project cache invalidated on BOQ/quotation/reconciliation mutations; added `project_status` and `awarded_quotation_id` directly to the matrix response.
+   - **Gain**: `GET /projects/:id/comparison-matrix` dropped from `2,778.7 ms` (`6` queries) to **`687.9 ms` p50** (`1–2` queries warm) and eliminated the duplicate `111 KB` `/projects/:id` fetch on the Comparison Matrix page.
+3. **Pagination, Lean `Select`, & Child Preload Reduction (`project_handler.go`, `quotation_query_handler.go`)**: Added `page`/`page_size` pagination, column `Select`, and removed unnecessary `TitleDeedRecord` / item-level preloads from list views.
+   - **Gain**: `GET /projects/:id/quotations` dropped from `1,844.9 ms` / `106,909 B` / `5` queries to **`746.8 ms` / `4,463 B` / `2` queries** (95.8% payload reduction); `GET /projects/:id` dropped from `3,851.2 ms` (`8` queries) to **`2,198.4 ms`** (`6` queries).
+4. **Chat Threads Single-Join Query (`chat_handler.go`)**: Merged project & participant/contractor queries into 1 SQL `JOIN` and ran `lastMsgs`, `unreadMap`, and `archivedMap` concurrently on PostgreSQL.
+   - **Gain**: `GET /chat/threads` dropped from `8–10` DB queries (`2,695.5 ms` p50) to **`5` DB queries** (`2,134.6 ms` p50).
+5. **Composite Indexes, `PrepareStmt`, & HTTP Compression/ETag (`database.go`, `main.go`)**: Added 6 idempotent composite indexes (`EnsurePerfIndexes`), enabled `PrepareStmt: true`, `compress.New` (skipping SSE), and `etag.New`.
+
+### Frontend & Delivery
+6. **Standalone Docker Build (`frontend/next.config.ts`, `frontend/Dockerfile`)**: Enabled `output: "standalone"` running `node server.js` in production.
+7. **`proxy.ts` Prefetch/Static Skip, Local JWT Verify, & 25s Session Cache (`frontend/proxy.ts`)**: Skips router prefetches and static files, verifies HS256 JWT locally when `JWT_SECRET` is set, and caches `/auth/me` role lookups for 25s keyed by SHA-256 cookie hash.
+8. **Client `GET` Cache & Request Deduplication (`frontend/lib/api.tsx`)**: Added 15s `staleTime` GET cache and in-flight deduplication, cleared automatically on mutations.
+9. **Waterfall Elimination (`TopNav.tsx`, `reconcile/[quotationId]/page.tsx`, `comparison-matrix/[projectId]/page.tsx`, `admin/page.tsx`)**: Parallelized `TopNav` (`auth/me` + `notifications` + `review-queue/summary`) and `reconcile` (`quotations/:id` + `auth/me`) via `Promise.all`; debounced admin search (250ms); added `loading.tsx` skeletons.
+
+---
+
+## Phase 2 Final Before / After Comparison
+
+| Endpoint | Before p50 (Queries) | After p50 (Queries) | Before Payload | After Payload |
+|---|---:|---:|---:|---:|
+| `GET /api/v1/auth/me` | 352.7 ms (1) | **1.6 ms (0)** | 326 B | 251 B |
+| `GET /api/v1/projects` | 675.5 ms (2) | 668.9 ms (2) | 11,404 B | 11,044 B |
+| `GET /api/v1/projects/:id` | 3,851.2 ms (8) | **2,198.4 ms (6)** | 111,407 B | 90,657 B |
+| `GET /api/v1/projects/feed` | 1,183.7 ms (3) | **791.7 ms (2)** | 10,436 B | 10,436 B |
+| `GET /api/v1/projects/unread-summary` | 789.0 ms (2) | **414.0 ms (1)** | 258 B | 258 B |
+| `GET /api/v1/notifications` | 1,102.7 ms (3) | **819.6 ms (2)** | 7,244 B | 7,244 B |
+| `GET /api/v1/notifications/unread-count` | 722.7 ms (2) | **337.1 ms (1)** | 64 B | 64 B |
+| `GET /api/v1/projects/:id/quotations` | 1,844.9 ms (5) | **746.8 ms (2)** | 106,909 B | **4,463 B** |
+| `GET /api/v1/projects/:id/comparison-matrix` | 2,778.7 ms (6) | **687.9 ms (1–2)** | 29,609 B | 29,661 B |
+| `GET /api/v1/quotations/:id/reconciliations` | — | 1,839.8 ms (5) | — | 14,813 B |
+| `GET /api/v1/chat/threads` | 2,695.5 ms (8–10) | **2,134.6 ms (5)** | 36,751 B | 36,751 B |
+
+### Target Assessment & Honest Gaps
+- **Query Count Target (`<= 5` DB queries on list endpoints)**: **Met** (`TestQueryCounts_MainEndpointsBounded` enforces `<= 3` on `/projects`, `/quotations`, `/review-queue`, `<= 4` on `/comparison-matrix`, and `<= 5` on `/chat/threads`).
+- **Bundle Size Regression Guard**: **Met** (`npm run check-bundle`: 18 JS chunks, `791.9 KB` raw, under `870 KB` limit; wired into `.github/workflows/ci.yml`).
+- **Matrix Benchmark**: `BenchmarkComputeComparisonMatrix-16` runs in `250,398 ns/op` (`0.25 ms` CPU).
+- **Read Endpoint `p95 < 150 ms` Target**: Met on cached `/auth/me` (`1.6 ms`), **missed on DB-backed endpoints (`337–2,575 ms`)** because the active `DATABASE_URL` connects over WAN to Supabase `ap-southeast-2` (Sydney) with ~335 ms minimum RTT per SQL round-trip. Running against a local or same-region PostgreSQL instance is required to achieve sub-150 ms DB queries.
+- **Browser Lighthouse / Playwright Traces**: Not executed because Playwright and Lighthouse CLI were not installed in this environment.
+

@@ -326,44 +326,37 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, "Chats are private between landowner and contractor.")
 	}
 
-	// Landowner: list joined contractors across owned tenders only.
-	var projects []models.ProcurementProject
-	if err := db.Select("id, project_id, title").
-		Where("owner_id = ?", userID).
-		Order("created_at DESC").
-		Find(&projects).Error; err != nil {
-		return apperrors.Internal("Failed to load tenders.", err)
-	}
-	if len(projects) == 0 {
-		return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
-	}
-
-	projectMap := make(map[uint]models.ProcurementProject, len(projects))
-	projectIDs := make([]uint, 0, len(projects))
-	for _, p := range projects {
-		projectMap[p.ID] = p
-		projectIDs = append(projectIDs, p.ID)
-	}
-
+	// Landowner: list joined contractors across owned tenders in a single joined query.
 	type participantUserRow struct {
-		ProjectID   uint
-		UserID      uint
-		FullName    string
-		CompanyName string
-		Email       string
-		Role        string
+		ProjectID    uint
+		ProjectCode  string
+		ProjectTitle string
+		UserID       uint
+		FullName     string
+		CompanyName  string
+		Email        string
 	}
 	var partRows []participantUserRow
-	if err := db.Table("project_participants AS pp").
-		Select("pp.project_id, pp.user_id, u.full_name, u.company_name, u.email, u.role").
+	if err := db.Table("procurement_projects AS p").
+		Select("p.id AS project_id, p.project_id AS project_code, p.title AS project_title, pp.user_id, u.full_name, u.company_name, u.email").
+		Joins("JOIN project_participants AS pp ON pp.project_id = p.id").
 		Joins("JOIN users AS u ON u.id = pp.user_id AND u.deleted_at IS NULL").
-		Where("pp.project_id IN ? AND UPPER(u.role) <> ?", projectIDs, models.RoleLandowner).
+		Where("p.owner_id = ? AND p.deleted_at IS NULL AND UPPER(u.role) <> ?", userID, models.RoleLandowner).
 		Order("pp.joined_at DESC").
 		Scan(&partRows).Error; err != nil {
-		return apperrors.Internal("Failed to load tender participants.", err)
+		return apperrors.Internal("Failed to load tender conversations.", err)
 	}
 	if len(partRows) == 0 {
 		return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
+	}
+
+	projectIDSeen := make(map[uint]bool, len(partRows))
+	projectIDs := make([]uint, 0, len(partRows))
+	for _, pr := range partRows {
+		if !projectIDSeen[pr.ProjectID] {
+			projectIDSeen[pr.ProjectID] = true
+			projectIDs = append(projectIDs, pr.ProjectID)
+		}
 	}
 
 	var (
@@ -394,17 +387,13 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	for _, part := range partRows {
-		p, ok := projectMap[part.ProjectID]
-		if !ok {
-			continue
-		}
 		peerName := displayUserName(models.User{
 			FullName:    part.FullName,
 			CompanyName: part.CompanyName,
 			Email:       part.Email,
 		}, "Contractor")
 
-		key := chatThreadKey{projectID: p.ID, contractorID: part.UserID}
+		key := chatThreadKey{projectID: part.ProjectID, contractorID: part.UserID}
 		var lastBody string
 		var lastAt *time.Time
 		if lastMsg, ok := lastMsgs[key]; ok {
@@ -414,9 +403,9 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		}
 
 		threads = append(threads, ChatThreadSummary{
-			ProjectID:    p.ID,
-			ProjectCode:  p.ProjectID,
-			ProjectTitle: p.Title,
+			ProjectID:    part.ProjectID,
+			ProjectCode:  part.ProjectCode,
+			ProjectTitle: part.ProjectTitle,
 			ContractorID: part.UserID,
 			PeerName:     peerName,
 			PeerRole:     models.RoleContractor,

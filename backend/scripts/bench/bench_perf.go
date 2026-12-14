@@ -80,21 +80,15 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	var qEnv struct {
-		Data []struct {
-			ID uint `json:"id"`
-		} `json:"data"`
-		Quotations []struct {
-			ID uint `json:"id"`
-		} `json:"quotations"`
+	var qList []struct {
+		ID uint `json:"id"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&qEnv)
+	bodyBytes, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	_ = json.Unmarshal(bodyBytes, &qList)
 	var perfQuoteID uint
-	if len(qEnv.Data) > 0 {
-		perfQuoteID = qEnv.Data[0].ID
-	} else if len(qEnv.Quotations) > 0 {
-		perfQuoteID = qEnv.Quotations[0].ID
+	if len(qList) > 0 {
+		perfQuoteID = qList[0].ID
 	}
 
 	type target struct {
