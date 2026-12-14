@@ -59,6 +59,7 @@ func SetupRoutes(app *fiber.App) {
 	auth.Post("/logout", handlers.Logout)
 	auth.Get("/me", middleware.RequireAuth, handlers.Me)
 	auth.Post("/change-password", middleware.RequireAuth, handlers.ChangePassword)
+	auth.Post("/change-password-credentials", authRateLimit, handlers.ChangePasswordWithCredentials)
 
 	protected := api.Group("/", middleware.RequireAuth)
 	nh := handlers.NewNotificationHandler(config.DB)
