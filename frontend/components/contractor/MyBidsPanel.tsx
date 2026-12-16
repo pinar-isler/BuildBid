@@ -8,7 +8,13 @@ import { formatMoneyFromMinor } from '@/lib/format';
 import { TENDER_MESSAGES } from '@/lib/messages';
 import type { MyBidItem } from '@/lib/types';
 
-const STATE_FILTERS = ['', 'SUBMITTED', 'UNDER_REVIEW', 'AWARDED', 'NOT_SELECTED'] as const;
+const STATE_FILTERS = [
+  { value: '', label: 'All' },
+  { value: 'SUBMITTED', label: 'Submitted' },
+  { value: 'UNDER_REVIEW', label: 'Under Review' },
+  { value: 'AWARDED', label: 'Awarded' },
+  { value: 'NOT_SELECTED', label: 'Not Selected' },
+] as const;
 
 export function MyBidsPanel() {
   const [bids, setBids] = useState<MyBidItem[]>([]);
@@ -50,16 +56,16 @@ export function MyBidsPanel() {
         <div className="flex flex-wrap gap-1.5">
           {STATE_FILTERS.map((st) => (
             <button
-              key={st || 'ALL'}
+              key={st.value || 'ALL'}
               type="button"
-              onClick={() => setStateFilter(st)}
+              onClick={() => setStateFilter(st.value)}
               className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                stateFilter === st
+                stateFilter === st.value
                   ? 'bg-amber-500 text-slate-950'
                   : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              {st || 'ALL'}
+              {st.label}
             </button>
           ))}
         </div>

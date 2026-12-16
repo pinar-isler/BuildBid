@@ -20,10 +20,21 @@ const STATUS_STYLE: Record<string, string> = {
   DISCARDEDORUNCATALOGED: 'bg-red-500/15 text-red-300 border-red-500/30',
 };
 
+function formatStatusLabel(raw: string): string {
+  const exactKey = String(raw || '').trim().toUpperCase();
+  if (exactKey === 'NEEDS_VERIFICATION' || exactKey === 'READY') return 'OPEN';
+  if (raw.includes('_')) {
+    return raw
+      .split('_')
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+      .join(' ');
+  }
+  return raw;
+}
+
 export function StatusPill({ status, className = '' }: StatusPillProps) {
-  const exactKey = String(status || '').trim().toUpperCase();
-  const displayLabel =
-    exactKey === 'NEEDS_VERIFICATION' || exactKey === 'READY' ? 'OPEN' : status;
+  const displayLabel = formatStatusLabel(status);
   const key = String(displayLabel || '').replace(/[\s_-]+/g, '').toUpperCase();
   const style =
     STATUS_STYLE[String(displayLabel || '').trim().toUpperCase()] ||
@@ -32,7 +43,7 @@ export function StatusPill({ status, className = '' }: StatusPillProps) {
 
   return (
     <span
-      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${style} ${className}`}
+      className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-semibold ${style} ${className}`}
     >
       {displayLabel}
     </span>
