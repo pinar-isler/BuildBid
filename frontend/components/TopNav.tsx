@@ -1,10 +1,10 @@
 'use client';
 
+import { Moon, Sun } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { CommandPalette } from '@/components/ui/CommandPalette';
-import { getSavedLocale, setSavedLocale, type Locale } from '@/lib/i18n';
 import {
   NotificationBell,
   getNotificationBody,
@@ -25,34 +25,35 @@ export default function TopNav() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [reviewCount, setReviewCount] = useState<number>(0);
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    if (typeof window === 'undefined') return 'dark';
-    try {
-      return window.localStorage.getItem('buildbid_theme') === 'light' ? 'light' : 'dark';
-    } catch {
-      return 'dark';
-    }
-  });
-  const [locale, setLocale] = useState<Locale>(() => getSavedLocale());
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   useEffect(() => {
-    document.documentElement.classList.toggle('light', theme === 'light');
-  }, [theme]);
+    const sync = () => {
+      try {
+        const saved = window.localStorage.getItem('buildbid_theme');
+        const prefersLight =
+          window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        const resolved: 'dark' | 'light' =
+          saved === 'light' || (!saved && prefersLight) ? 'light' : 'dark';
+        document.documentElement.classList.toggle('light', resolved === 'light');
+        setTheme(resolved);
+      } catch {
+        // ignore storage errors
+      }
+    };
+    const timer = window.setTimeout(sync, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const toggleTheme = () => {
     const next = theme === 'dark' ? 'light' : 'dark';
     setTheme(next);
+    document.documentElement.classList.toggle('light', next === 'light');
     try {
       window.localStorage.setItem('buildbid_theme', next);
     } catch {
       // ignore storage errors
     }
-  };
-
-  const toggleLocale = () => {
-    const next: Locale = locale === 'en' ? 'tr' : 'en';
-    setLocale(next);
-    setSavedLocale(next);
   };
 
   const {
@@ -255,23 +256,23 @@ export default function TopNav() {
           <div className="relative flex items-center gap-3">
             <button
               type="button"
-              onClick={toggleLocale}
-              aria-label="Toggle language"
-              title="Switch EN / TR"
-              suppressHydrationWarning
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white transition"
-            >
-              {locale.toUpperCase()}
-            </button>
-            <button
-              type="button"
               onClick={toggleTheme}
-              aria-label="Toggle color theme"
-              title="Toggle light/dark theme"
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               suppressHydrationWarning
-              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white transition"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition"
             >
-              {theme === 'dark' ? 'Light' : 'Dark'}
+              {theme === 'dark' ? (
+                <>
+                  <Sun size={14} className="text-amber-400" />
+                  <span className="hidden sm:inline">Light</span>
+                </>
+              ) : (
+                <>
+                  <Moon size={14} className="text-blue-400" />
+                  <span className="hidden sm:inline">Dark</span>
+                </>
+              )}
             </button>
             <CommandPalette role={user?.role} />
             {user && (
