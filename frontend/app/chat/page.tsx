@@ -22,12 +22,14 @@ import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
 import { formatDaySeparator, generateClientId, renderSafeMessageText } from '@/lib/chatUtils';
 import { formatTime } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
 import type { ChatMessageItem, ChatThread, NotificationItem, SessionUser } from '@/lib/types';
 
 const CHAT_PAGE_SIZE = 50;
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export default function ChatPage() {
+  const { t: tr } = useI18n();
   const [me, setMe] = useState<SessionUser | null>(null);
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [selectedThread, setSelectedThread] = useState<ChatThread | null>(null);
@@ -497,13 +499,13 @@ export default function ChatPage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <MessageSquare size={16} className="text-amber-400" />
-                <h1 className="text-sm font-bold text-white">Tender Chat</h1>
+                <h1 className="text-sm font-bold text-white">{tr('chat.title')}</h1>
               </div>
               <button
                 type="button"
                 onClick={() => void loadThreads()}
                 className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 p-1.5 text-slate-300 transition"
-                title="Refresh conversations"
+                title={tr('common.refresh')}
               >
                 <RefreshCw size={13} />
               </button>
@@ -512,7 +514,7 @@ export default function ChatPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search tender or contact..."
+              placeholder={tr('chat.searchPlaceholder')}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
             />
             <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-950 p-1 border border-slate-800">
@@ -523,7 +525,7 @@ export default function ChatPage() {
                   !showArchived ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Active ({activeCount})
+                {tr('chat.active')} ({activeCount})
               </button>
               <button
                 type="button"
@@ -532,7 +534,7 @@ export default function ChatPage() {
                   showArchived ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Archived ({archivedCount})
+                {tr('chat.archived')} ({archivedCount})
               </button>
             </div>
           </div>
@@ -540,11 +542,11 @@ export default function ChatPage() {
           <div className="flex-1 overflow-y-auto divide-y divide-slate-800/70">
             {loadingThreads ? (
               <div className="p-5">
-                <Spinner label="Loading conversations..." />
+                <Spinner label={tr('common.loading')} />
               </div>
             ) : filteredThreads.length === 0 ? (
               <p className="p-5 text-xs text-slate-400">
-                No conversations yet. Contractors appear here once they join a tender.
+                {tr('chat.noThreads')}
               </p>
             ) : (
               filteredThreads.map((t) => {

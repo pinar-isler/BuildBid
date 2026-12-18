@@ -2,24 +2,26 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { useI18n, type TranslationKey } from '@/lib/i18n';
 
 interface CommandItem {
-  label: string;
+  labelKey: TranslationKey;
   href: string;
   roles?: string[];
 }
 
 const COMMANDS: CommandItem[] = [
-  { label: 'Tenders Dashboard', href: '/', roles: ['LANDOWNER', 'ADMIN'] },
-  { label: 'Review Queue', href: '/review', roles: ['LANDOWNER', 'ADMIN'] },
-  { label: 'Contractor Bid Portal', href: '/contractor', roles: ['CONTRACTOR', 'ADMIN'] },
-  { label: 'Tender Chat', href: '/chat', roles: ['LANDOWNER', 'CONTRACTOR'] },
-  { label: 'Company Profile & Logo', href: '/profile' },
-  { label: 'Admin Console', href: '/admin', roles: ['ADMIN'] },
+  { labelKey: 'palette.tenders', href: '/', roles: ['LANDOWNER', 'ADMIN'] },
+  { labelKey: 'palette.review', href: '/review', roles: ['LANDOWNER', 'ADMIN'] },
+  { labelKey: 'palette.contractor', href: '/contractor', roles: ['CONTRACTOR', 'ADMIN'] },
+  { labelKey: 'palette.chat', href: '/chat', roles: ['LANDOWNER', 'CONTRACTOR'] },
+  { labelKey: 'palette.profile', href: '/profile' },
+  { labelKey: 'palette.admin', href: '/admin', roles: ['ADMIN'] },
 ];
 
 export function CommandPalette({ role }: { role?: string }) {
   const router = useRouter();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -39,12 +41,12 @@ export function CommandPalette({ role }: { role?: string }) {
   const items = useMemo(() => {
     const upperRole = String(role || '').toUpperCase();
     const q = query.trim().toLowerCase();
-    return COMMANDS.filter((c) => {
+    return COMMANDS.map((c) => ({ ...c, label: t(c.labelKey) })).filter((c) => {
       if (c.roles && upperRole && !c.roles.includes(upperRole)) return false;
       if (!q) return true;
       return c.label.toLowerCase().includes(q) || c.href.toLowerCase().includes(q);
     });
-  }, [query, role]);
+  }, [query, role, t]);
 
   if (!open) return null;
 
@@ -52,7 +54,7 @@ export function CommandPalette({ role }: { role?: string }) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Quick navigation"
+      aria-label={t('palette.trigger')}
       onClick={() => setOpen(false)}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 pt-24 px-4"
     >
@@ -65,13 +67,13 @@ export function CommandPalette({ role }: { role?: string }) {
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Jump to a page... (Esc to close)"
-          aria-label="Search commands"
+          placeholder={t('palette.placeholder')}
+          aria-label={t('palette.placeholder')}
           className="w-full border-b border-slate-800 bg-slate-950 px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none"
         />
         <ul className="max-h-64 overflow-y-auto divide-y divide-slate-800/70">
           {items.length === 0 ? (
-            <li className="px-4 py-4 text-xs text-slate-400">No matching commands.</li>
+            <li className="px-4 py-4 text-xs text-slate-400">{t('palette.empty')}</li>
           ) : (
             items.map((item) => (
               <li key={item.href}>

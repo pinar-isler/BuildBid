@@ -10,6 +10,7 @@ import {
   VendorSummaryCards,
 } from '@/components/comparison/ComparisonTable';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { formatAccessError, TENDER_MESSAGES } from '@/lib/messages';
 import {
   type ComparisonMatrixResponse,
@@ -19,6 +20,7 @@ import {
 import { getCurrencySymbol } from '@/lib/format';
 
 export default function ComparisonMatrixPage() {
+  const { t } = useI18n();
   const params = useParams<{ projectId: string }>();
   const projectId = params?.projectId || '';
 
@@ -201,7 +203,7 @@ export default function ComparisonMatrixPage() {
             disabled={rows.length === 0}
             className="bg-red-600 text-white px-4 py-2 rounded text-sm flex items-center hover:bg-red-700 transition disabled:opacity-50"
           >
-            <Download size={14} className="mr-2" /> Export PDF
+            <Download size={14} className="mr-2" /> {t('comparison.exportPdf')}
           </button>
         </div>
       </div>

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ButtonSpinner, StatusPill } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 interface TenderSummary {
   id: number;
@@ -33,6 +34,7 @@ function normalizeTender(raw: Record<string, unknown>, idx: number): TenderSumma
 
 export default function TendersOverviewPage() {
   const router = useRouter();
+  const { t: tr } = useI18n();
 
   const [tenders, setTenders] = useState<TenderSummary[]>([]);
   const [unreadByProject, setUnreadByProject] = useState<Record<string, number>>({});
@@ -164,9 +166,9 @@ export default function TendersOverviewPage() {
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-white">Tenders ({tenders.length})</h1>
+          <h1 className="text-2xl font-bold text-white">{tr('home.title')} ({tenders.length})</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Select a tender to open its dedicated workspace, Tapu analysis, and comparison matrix.
+            {tr('home.subtitle')}
           </p>
         </div>
 
@@ -175,7 +177,7 @@ export default function TendersOverviewPage() {
           onClick={() => setShowCreateForm((prev) => !prev)}
           className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition"
         >
-          {showCreateForm ? 'Cancel' : '+ New Tender'}
+          {showCreateForm ? tr('common.cancel') : tr('home.newTender')}
         </button>
       </div>
 
@@ -197,7 +199,7 @@ export default function TendersOverviewPage() {
           className="rounded-2xl border border-slate-800 bg-slate-900 p-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-6 items-end"
         >
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Tender Code</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{tr('home.projectCode')}</label>
             <input
               type="text"
               required
@@ -208,7 +210,7 @@ export default function TendersOverviewPage() {
             />
           </div>
           <div className="lg:col-span-2">
-            <label className="block text-[11px] text-slate-400 mb-1">Title</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{tr('home.projectTitle')}</label>
             <input
               type="text"
               required
@@ -219,7 +221,7 @@ export default function TendersOverviewPage() {
             />
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Client</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{tr('home.clientName')}</label>
             <input
               type="text"
               required
@@ -230,7 +232,7 @@ export default function TendersOverviewPage() {
             />
           </div>
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Currency</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{tr('home.currency')}</label>
             <select
               value={newCurrency}
               onChange={(e) => setNewCurrency(e.target.value)}
@@ -248,7 +250,7 @@ export default function TendersOverviewPage() {
               aria-busy={creatingTender || undefined}
               className="inline-flex items-center justify-center w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
             >
-              {creatingTender ? <ButtonSpinner /> : 'Create Tender'}
+              {creatingTender ? <ButtonSpinner /> : tr('home.createTender')}
             </button>
           </div>
         </form>
@@ -256,7 +258,7 @@ export default function TendersOverviewPage() {
 
       {tenders.length === 0 ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-sm text-slate-400">
-          No tenders found. Click <span className="text-amber-400">+ New Tender</span> to create one.
+          {tr('home.noTenders')} {tr('home.noTendersHint')}
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -277,7 +279,7 @@ export default function TendersOverviewPage() {
                 </div>
                 <h2 className="text-base font-bold text-white leading-snug">{t.title}</h2>
                 <p className="text-xs text-slate-400">
-                  Client: <span className="text-slate-200">{t.client_name || '—'}</span>
+                  {tr('home.clientName')}: <span className="text-slate-200">{t.client_name || '—'}</span>
                   {t.location ? ` • ${t.location}` : ''} •{' '}
                   <span className="font-mono text-slate-200">{t.currency}</span>
                 </p>
@@ -288,7 +290,7 @@ export default function TendersOverviewPage() {
                       href={`/review?project_id=${t.id}`}
                       className="whitespace-nowrap rounded-md bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 transition"
                     >
-                      {toReview} to review
+                      {toReview} {tr('ws.pendingReview')}
                     </Link>
                   )}
                   {unread > 0 && (
@@ -307,14 +309,14 @@ export default function TendersOverviewPage() {
                   href={`/title-deed-analysis/${t.id}`}
                   className="text-xs text-slate-400 hover:text-white transition"
                 >
-                  Tapu Analysis
+                  {tr('ws.tapuAnalysis')}
                 </Link>
                 <button
                   type="button"
                   onClick={() => handleOpenWorkspace(t.id)}
                   className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-1.5 text-xs font-semibold text-slate-950 transition"
                 >
-                  Go to Workspace &rarr;
+                  {tr('home.openWorkspace')} &rarr;
                 </button>
               </div>
             </div>

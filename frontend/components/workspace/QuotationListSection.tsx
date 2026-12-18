@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { ButtonSpinner, Card } from '@/components/ui';
 import { formatMoneyFromMinor } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
 import type { VendorQuotation } from '@/lib/types';
 
 interface QuotationListSectionProps {
@@ -33,6 +34,7 @@ export function QuotationListSection({
   onRunReconcile,
   onDeleteQuotation,
 }: QuotationListSectionProps) {
+  const { t } = useI18n();
   const [confirmDeleteQuoteId, setConfirmDeleteQuoteId] = useState<number | null>(null);
 
   return (
@@ -78,7 +80,7 @@ export function QuotationListSection({
                           : 'bg-blue-500/15 border border-blue-500/30 text-blue-300'
                       }`}
                     >
-                      {source === 'owner' ? 'Uploaded by Owner' : 'Submitted by Contractor'}
+                      {source === 'owner' ? t('ws.uploadedByOwner') : t('ws.submittedByContractor')}
                     </span>
                     {source === 'contractor' && q.submitted_by_username && (
                       <span className="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] text-blue-200">
@@ -90,17 +92,17 @@ export function QuotationListSection({
                     </span>
                     {isMatched && (
                       <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                        Smart Matched
+                        {t('ws.smartMatched')}
                       </span>
                     )}
                     {hasPendingReview && (
                       <span className="rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-medium text-amber-300">
-                        Pending Review
+                        {t('ws.pendingReview')}
                       </span>
                     )}
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {q.quotation_items.length} line items · Total:{' '}
+                    {t('ws.lineItems', { count: q.quotation_items.length })} · {t('common.total')}:{' '}
                     <span className="font-mono text-slate-200">
                       {formatMoneyFromMinor(q.total_quoted_amount, currency)}
                     </span>

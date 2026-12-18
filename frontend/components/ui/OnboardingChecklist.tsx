@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useI18n } from '@/lib/i18n';
 
 interface ChecklistStep {
   id: string;
@@ -17,6 +18,7 @@ export function OnboardingChecklist({
   storageKey: string;
   steps: ChecklistStep[];
 }) {
+  const { t } = useI18n();
   const [dismissed, setDismissed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     try {
@@ -44,14 +46,14 @@ export function OnboardingChecklist({
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-xs font-bold uppercase tracking-wider text-amber-300">
-          Getting Started
+          {t('onboarding.title')}
         </h2>
         <button
           type="button"
           onClick={handleDismiss}
           className="text-[11px] text-slate-400 hover:text-white underline"
         >
-          Dismiss
+          {t('onboarding.dismiss')}
         </button>
       </div>
       <ul className="flex flex-wrap gap-2">

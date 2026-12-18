@@ -10,8 +10,10 @@ import {
 } from '@/components/reconcile/ReconcileItemsTable';
 import { ButtonSpinner, ConfirmDialog, Toast, type ToastVariant } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 export default function ReconcilePage() {
+  const { t } = useI18n();
   const params = useParams<{ quotationId: string }>();
   const router = useRouter();
   const quotationId = params?.quotationId || '';
@@ -255,7 +257,7 @@ export default function ReconcilePage() {
                 aria-busy={bulkLoading === 'approve_all' || undefined}
                 className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition"
               >
-                {bulkLoading === 'approve_all' ? <ButtonSpinner /> : 'Approve All'}
+                {bulkLoading === 'approve_all' ? <ButtonSpinner /> : t('reconcile.approveAll')}
               </button>
               <button
                 type="button"
@@ -263,7 +265,7 @@ export default function ReconcilePage() {
                 disabled={!hasReconciledRecords || bulkLoading !== null}
                 className="rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-slate-200 transition"
               >
-                {bulkLoading === 'discard_all' ? 'Discarding All...' : 'Discard All'}
+                {bulkLoading === 'discard_all' ? t('common.loading') : t('reconcile.discardAll')}
               </button>
               <button
                 type="button"
@@ -280,7 +282,7 @@ export default function ReconcilePage() {
               href={`/workspace/${projectId}`}
               className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition"
             >
-              &larr; Back to Workspace
+              &larr; {t('common.back')}
             </Link>
           )}
         </div>

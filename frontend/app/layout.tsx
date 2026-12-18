@@ -3,6 +3,7 @@ import Script from 'next/script';
 import './globals.css';
 import { Suspense } from "react";
 import TopNav from "@/components/TopNav";
+import { I18nProvider } from "@/lib/i18n";
 
 export const metadata: Metadata = {
   title: 'BuildBid Dashboard',
@@ -34,14 +35,16 @@ export default function RootLayout({
         <Script id="buildbid-theme-init" strategy="beforeInteractive">
           {THEME_INIT_SCRIPT}
         </Script>
-        <Suspense fallback={<div className="h-16 border-b border-slate-800" />}>
-          <TopNav />
-        </Suspense>
-        <main className="p-6 max-w-7xl mx-auto">
-          <Suspense fallback={<div className="text-slate-400">Loading workspace...</div>}>
-            {children}
+        <I18nProvider>
+          <Suspense fallback={<div className="h-16 border-b border-slate-800" />}>
+            <TopNav />
           </Suspense>
-        </main>
+          <main className="p-6 max-w-7xl mx-auto">
+            <Suspense fallback={<div className="text-slate-400">Loading workspace...</div>}>
+              {children}
+            </Suspense>
+          </main>
+        </I18nProvider>
       </body>
     </html>
   );

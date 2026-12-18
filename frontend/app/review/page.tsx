@@ -9,6 +9,7 @@ import {
 } from '@/components/review/ReviewQueueTable';
 import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { formatAccessError, REVIEW_MESSAGES } from '@/lib/messages';
 import type {
   MasterBOQItem,
@@ -18,6 +19,7 @@ import type {
 } from '@/lib/types';
 
 function ReviewQueuePageInner() {
+  const { t } = useI18n();
   const searchParams = useSearchParams();
   const initialProjectId = searchParams?.get('project_id') || '';
   const initialQuotationId = searchParams?.get('quotation_id') || '';
@@ -154,9 +156,9 @@ function ReviewQueuePageInner() {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
           <h1 className="text-2xl font-bold text-white">
-            {REVIEW_MESSAGES.title} ({totalCount})
+            {t('review.title')} ({totalCount})
           </h1>
-          <p className="text-xs text-slate-400 mt-1">{REVIEW_MESSAGES.subtitle}</p>
+          <p className="text-xs text-slate-400 mt-1">{t('review.subtitle')}</p>
         </div>
 
         {summary && (

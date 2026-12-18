@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ButtonSpinner, Card } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
 import { formatMoneyFromMinor } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
 
 export interface InventoryItem {
   id: number;
@@ -31,6 +32,7 @@ export function ContractorInventoryPanel({
   onRefresh,
   onNotify,
 }: ContractorInventoryPanelProps) {
+  const { t } = useI18n();
   const [invCode, setInvCode] = useState('');
   const [invName, setInvName] = useState('');
   const [invUnit, setInvUnit] = useState('');
@@ -117,14 +119,14 @@ export function ContractorInventoryPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
           <h2 className="text-lg font-bold text-white">
-            My Material Inventory / Warehouse ({inventory.length})
+            {t('contractor.inventory')} ({inventory.length})
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Maintain your available materials and run pre-checks before submitting quotations.
+            {t('contractor.inventorySubtitle')}
           </p>
         </div>
         <label className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer transition">
-          {importing ? <ButtonSpinner /> : 'Import CSV'}
+          {importing ? <ButtonSpinner /> : t('common.importCsv')}
           <input
             type="file"
             accept=".csv"
@@ -148,7 +150,7 @@ export function ContractorInventoryPanel({
           required
           value={invName}
           onChange={(e) => setInvName(e.target.value)}
-          placeholder="Material name *"
+          placeholder={t('contractor.materialName')}
           className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
         />
         <input
@@ -165,7 +167,7 @@ export function ContractorInventoryPanel({
           min="0"
           value={invStock}
           onChange={(e) => setInvStock(e.target.value)}
-          placeholder="Stock qty"
+          placeholder={t('contractor.stockQty')}
           className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
         />
         <button

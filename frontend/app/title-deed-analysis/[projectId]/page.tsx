@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ButtonSpinner } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 interface ShareholderEquity {
   id: number;
@@ -30,6 +31,7 @@ interface TitleDeedRecord {
 }
 
 export default function TitleDeedAnalysisPage() {
+  const { t } = useI18n();
   const params = useParams();
   const projectId = String(params?.projectId || '');
 
@@ -100,10 +102,10 @@ export default function TitleDeedAnalysisPage() {
             href={`/workspace/${projectId}`}
             className="text-xs text-amber-400 hover:underline"
           >
-            ← Back to Workspace
+            ← {t('common.back')}
           </Link>
           <h1 className="text-2xl font-bold text-white mt-1">
-            Title Deed (Tapu) & Shareholder Equity Analysis
+            {t('tapu.title')}
           </h1>
         </div>
 

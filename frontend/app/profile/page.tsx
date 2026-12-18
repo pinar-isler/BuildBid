@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Building2, Check, ImagePlus, Star, Trash2, User } from 'lucide-react';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 interface UserCompany {
   id: number;
@@ -22,6 +23,7 @@ interface ProfileUser {
 }
 
 export default function ProfilePage() {
+  const { t } = useI18n();
   const [profile, setProfile] = useState<ProfileUser | null>(null);
   const [fullName, setFullName] = useState('');
   const [newCompany, setNewCompany] = useState('');
@@ -180,7 +182,7 @@ export default function ProfilePage() {
   if (loading) {
     return (
       <main className="max-w-3xl mx-auto px-6 py-12">
-        <p className="text-sm text-slate-400">Loading profile...</p>
+        <p className="text-sm text-slate-400">{t('common.loading')}</p>
       </main>
     );
   }
@@ -190,9 +192,9 @@ export default function ProfilePage() {
   return (
     <main className="max-w-3xl mx-auto px-6 py-8 space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-white">Company Profile & Logo</h1>
+        <h1 className="text-2xl font-bold text-white">{t('profile.title')}</h1>
         <p className="text-sm text-slate-400 mt-1">
-          Manage your account name, company logo, and registered company names used automatically in bids.
+          {t('profile.subtitle')}
         </p>
       </div>
 
@@ -211,7 +213,7 @@ export default function ProfilePage() {
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
         <div className="flex items-center gap-2">
           <ImagePlus size={18} className="text-amber-400" />
-          <h2 className="text-base font-semibold text-white">Company Logo</h2>
+          <h2 className="text-base font-semibold text-white">{t('profile.logoSection')}</h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-5">
@@ -231,7 +233,7 @@ export default function ProfilePage() {
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <label className="cursor-pointer rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition">
-                {uploadingLogo ? 'Uploading...' : 'Upload Logo'}
+                {uploadingLogo ? t('common.uploading') : t('profile.uploadLogo')}
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/gif"
@@ -247,12 +249,12 @@ export default function ProfilePage() {
                   disabled={uploadingLogo}
                   className="rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs text-slate-200 transition"
                 >
-                  Remove
+                  {t('common.remove')}
                 </button>
               )}
             </div>
             <p className="text-[11px] text-slate-500">
-              PNG, JPEG, WebP, or GIF up to 2 MB. Shown on your profile, chat, and submitted bids.
+              {t('profile.logoHint')}
             </p>
           </div>
         </div>
@@ -262,12 +264,12 @@ export default function ProfilePage() {
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
         <div className="flex items-center gap-2">
           <User size={18} className="text-amber-400" />
-          <h2 className="text-base font-semibold text-white">Account Details</h2>
+          <h2 className="text-base font-semibold text-white">{t('profile.accountDetails')}</h2>
         </div>
 
         <form onSubmit={handleSaveName} className="space-y-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Full Name (used as fallback if no company is set)</label>
+            <label className="block text-xs text-slate-400 mb-1">{t('profile.fullNameFallback')}</label>
             <input
               type="text"
               value={fullName}
@@ -284,7 +286,7 @@ export default function ProfilePage() {
             disabled={saving || !fullName.trim()}
             className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
           >
-            {saving ? 'Saving...' : 'Save Name'}
+            {saving ? t('common.saving') : t('profile.saveName')}
           </button>
         </form>
       </section>
@@ -293,15 +295,15 @@ export default function ProfilePage() {
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
         <div className="flex items-center gap-2">
           <Building2 size={18} className="text-amber-400" />
-          <h2 className="text-base font-semibold text-white">Registered Companies</h2>
+          <h2 className="text-base font-semibold text-white">{t('profile.companiesTitle')}</h2>
         </div>
         <p className="text-xs text-slate-400">
-          When submitting a bid: if you have 1 company it is filled automatically; if you have multiple you can select which one to use; if none your account name is used.
+          {t('profile.companiesHint')}
         </p>
 
         {companies.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-700 bg-slate-950/60 p-4 text-xs text-slate-400">
-            No company registered yet. Bids will automatically use <strong className="text-slate-200">{profile?.full_name}</strong>.
+            {t('profile.noCompanies')} <strong className="text-slate-200">{profile?.full_name}</strong>.
           </div>
         ) : (
           <ul className="space-y-2">
@@ -314,7 +316,7 @@ export default function ProfilePage() {
                   <span className="text-sm font-medium text-white truncate">{c.name}</span>
                   {c.is_default && (
                     <span className="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      Default
+                      {t('profile.defaultBadge')}
                     </span>
                   )}
                 </div>
@@ -326,7 +328,7 @@ export default function ProfilePage() {
                         onClick={() => void handleSetDefault(c.id)}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2.5 py-1 text-[11px] text-slate-200"
                       >
-                        <Star size={11} /> Set Default
+                        <Star size={11} /> {t('profile.setDefault')}
                       </button>
                     )}
                     <button
@@ -349,7 +351,7 @@ export default function ProfilePage() {
             type="text"
             value={newCompany}
             onChange={(e) => setNewCompany(e.target.value)}
-            placeholder="Add a company name (e.g., Demir İnşaat A.Ş.)"
+            placeholder={t('profile.addCompanyPlaceholder')}
             className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
           />
           <button
@@ -357,7 +359,7 @@ export default function ProfilePage() {
             disabled={saving || newCompany.trim().length < 2}
             className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
           >
-            + Add Company
+            {t('profile.addCompany')}
           </button>
         </form>
       </section>

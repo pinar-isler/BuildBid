@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Card } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { TENDER_MESSAGES } from '@/lib/messages';
 import type { ProjectEventItem } from '@/lib/types';
 
@@ -31,6 +32,7 @@ export function TenderActivityLog({
   projectId: string | number;
   refreshKey?: string | number;
 }) {
+  const { t } = useI18n();
   const [items, setItems] = useState<UnifiedActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -85,9 +87,9 @@ export function TenderActivityLog({
 
   return (
     <Card className="p-5 space-y-3">
-      <h2 className="text-sm font-semibold text-white">Tender Activity Log</h2>
+      <h2 className="text-sm font-semibold text-white">{t('ws.activityLog')}</h2>
       {loading ? (
-        <p className="text-xs text-slate-400">Loading activity...</p>
+        <p className="text-xs text-slate-400">{t('common.loading')}</p>
       ) : items.length === 0 ? (
         <p className="text-xs text-slate-400">{TENDER_MESSAGES.activityEmpty}</p>
       ) : (

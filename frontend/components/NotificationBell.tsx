@@ -1,6 +1,7 @@
 'use client';
 
 import type { NotificationItem } from '@/lib/types';
+import { useI18n } from '@/lib/i18n';
 
 export function getNotificationBody(n: NotificationItem): string {
   return n.body || n.message || '';
@@ -29,6 +30,7 @@ export function NotificationBell({
   onMarkAllRead,
   onNavigate,
 }: NotificationBellProps) {
+  const { t } = useI18n();
   return (
     <div className="relative">
       <button
@@ -40,7 +42,7 @@ export function NotificationBell({
             : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700'
         }`}
       >
-        Alerts
+        {t('nav.alerts')}
         {unreadCount > 0 && (
           <span className="ml-1.5 inline-flex items-center justify-center rounded-full bg-red-600 px-1.5 py-0.2 text-[10px] font-bold text-white">
             {unreadCount}
@@ -51,20 +53,20 @@ export function NotificationBell({
       {open && (
         <div className="absolute right-0 top-10 w-80 rounded-xl border border-slate-700 bg-slate-900 p-3 shadow-2xl z-50">
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
-            <span className="text-xs font-semibold text-white">Notifications</span>
+            <span className="text-xs font-semibold text-white">{t('nav.notifications')}</span>
             {unreadCount > 0 && (
               <button
                 type="button"
                 onClick={onMarkAllRead}
                 className="text-[11px] text-amber-400 hover:underline"
               >
-                Mark all read
+                {t('common.markAllRead')}
               </button>
             )}
           </div>
           <div className="max-h-72 overflow-y-auto space-y-2">
             {notifications.length === 0 ? (
-              <p className="text-xs text-slate-400 py-2">No notifications yet.</p>
+              <p className="text-xs text-slate-400 py-2">{t('nav.noNotifications')}</p>
             ) : (
               notifications.map((n) => {
                 const body = getNotificationBody(n);
@@ -92,7 +94,7 @@ export function NotificationBell({
                           onClick={() => onMarkRead(n.id)}
                           className="text-[11px] font-medium text-amber-400 hover:underline"
                         >
-                          Mark read
+                          {t('common.markRead')}
                         </button>
                       )}
                       {link && (
@@ -104,7 +106,7 @@ export function NotificationBell({
                           }}
                           className="text-[11px] text-blue-400 hover:underline"
                         >
-                          Open tender
+                          {t('nav.openTender')}
                         </button>
                       )}
                     </div>

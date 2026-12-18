@@ -11,6 +11,7 @@ import { QuotationUploadCard } from '@/components/workspace/QuotationUploadCard'
 import { TenderActivityLog } from '@/components/workspace/TenderActivityLog';
 import { TenderLifecycleControls } from '@/components/workspace/TenderLifecycleControls';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
 import type { MasterBOQItem, ProjectDetail, VendorQuotation } from '@/lib/types';
 
@@ -93,6 +94,7 @@ function normalizeProjectDetail(raw: Record<string, unknown>): ProjectDetail {
 
 export default function ProjectWorkspacePage() {
   const params = useParams();
+  const { t } = useI18n();
   const router = useRouter();
   const projectId = String(params?.projectId || '');
 
@@ -406,13 +408,13 @@ export default function ProjectWorkspacePage() {
               href={`/title-deed-analysis/${project.id}`}
               className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition"
             >
-              Tapu Analysis
+              {t('ws.tapuAnalysis')}
             </Link>
             <Link
               href={`/comparison-matrix/${project.id}`}
               className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition"
             >
-              Open Comparison Matrix &rarr;
+              {t('ws.openMatrix')}
             </Link>
             <button
               type="button"
@@ -421,35 +423,11 @@ export default function ProjectWorkspacePage() {
               aria-busy={deleting || undefined}
               className="inline-flex items-center justify-center rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
             >
-              {deleting ? <ButtonSpinner /> : 'Delete Tender'}
+              {deleting ? <ButtonSpinner /> : t('ws.deleteTender')}
             </button>
           </div>
         </div>
       </div>
-
-      {project.vendor_quotations.length > 0 && (
-        <div className="flex items-center justify-end gap-2">
-          <label htmlFor="quotation-sort" className="text-xs font-medium text-slate-400">
-            Sort quotations:
-          </label>
-          <select
-            id="quotation-sort"
-            value={quotationSort}
-            onChange={(e) =>
-              setQuotationSort(
-                e.target.value as 'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc'
-              )
-            }
-            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
-          >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="name_asc">Vendor name (A–Z)</option>
-            <option value="total_asc">Total (lowest first)</option>
-            <option value="total_desc">Total (highest first)</option>
-          </select>
-        </div>
-      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <BoqUploadCard
@@ -467,7 +445,7 @@ export default function ProjectWorkspacePage() {
       {project.vendor_quotations.length > 0 && (
         <div className="flex items-center justify-end gap-2">
           <label htmlFor="quotation-sort" className="text-xs font-medium text-slate-400">
-            Sort quotations:
+            {t('ws.sortBids')}
           </label>
           <select
             id="quotation-sort"
@@ -479,20 +457,20 @@ export default function ProjectWorkspacePage() {
             }
             className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
           >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="name_asc">Vendor name (A–Z)</option>
-            <option value="total_asc">Total (lowest first)</option>
-            <option value="total_desc">Total (highest first)</option>
+            <option value="newest">{t('ws.sortNewest')}</option>
+            <option value="oldest">{t('ws.sortOldest')}</option>
+            <option value="name_asc">{t('ws.sortNameAsc')}</option>
+            <option value="total_asc">{t('ws.sortTotalAsc')}</option>
+            <option value="total_desc">{t('ws.sortTotalDesc')}</option>
           </select>
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <QuotationListSection
-          title="Owner-Uploaded Quotations"
-          subtitle={`Uploaded by you in this workspace. Automatically smart-matched against the ${project.master_boq_items.length} Master BOQ items on upload.`}
-          emptyText="No owner-uploaded quotations yet."
+          title={t('ws.ownerQuotes')}
+          subtitle={t('ws.matchingHint', { count: project.master_boq_items.length })}
+          emptyText={t('ws.noOwnerQuotes')}
           source="owner"
           quotations={ownerQuotations}
           currency={project.currency}
@@ -502,15 +480,9 @@ export default function ProjectWorkspacePage() {
           onDeleteQuotation={handleDeleteQuotation}
         />
         <QuotationListSection
-          title="Contractor-Submitted Quotations"
-          subtitle={
-            <>
-              Submitted by contractors via the Contractor Portal. Click{' '}
-              <span className="text-emerald-400 font-medium">Run Smart Match</span> to reconcile
-              against the {project.master_boq_items.length} Master BOQ items.
-            </>
-          }
-          emptyText="No contractor quotations submitted yet."
+          title={t('ws.contractorQuotes')}
+          subtitle={t('ws.matchingHint', { count: project.master_boq_items.length })}
+          emptyText={t('ws.noContractorQuotes')}
           source="contractor"
           quotations={contractorQuotations}
           currency={project.currency}

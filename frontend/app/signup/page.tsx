@@ -5,11 +5,14 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, MailCheck, ShieldCheck } from 'lucide-react';
 import OtpCodeInput from '@/components/OtpCodeInput';
+import { LanguageToggle } from '@/components/ui/LanguageToggle';
+import { useI18n } from '@/lib/i18n';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export default function SignupPage() {
   const router = useRouter();
+  const { t } = useI18n();
   const [step, setStep] = useState<'details' | 'otp'>('details');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -167,6 +170,9 @@ export default function SignupPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
+        <div className="mb-4 flex justify-end">
+          <LanguageToggle />
+        </div>
         {/* Step indicator */}
         <div className="mb-6 flex items-center justify-center gap-2 text-[11px] font-semibold">
           <span
@@ -176,7 +182,7 @@ export default function SignupPage() {
                 : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
             }`}
           >
-            1. Details
+            {t('auth.stepDetails')}
           </span>
           <span className="h-px w-6 bg-slate-700" />
           <span
@@ -186,7 +192,7 @@ export default function SignupPage() {
                 : 'bg-slate-950 text-slate-500 border-slate-800'
             }`}
           >
-            2. Verify Email
+            {t('auth.stepVerifyEmail')}
           </span>
         </div>
 
@@ -194,11 +200,11 @@ export default function SignupPage() {
           <>
             <div className="mb-6">
               <Link href="/login" className="text-xs font-medium text-amber-400 hover:underline">
-                Back to Sign In
+                {t('auth.backToSignIn')}
               </Link>
-              <h1 className="mt-2 text-2xl font-bold text-white">Create BuildBid Account</h1>
+              <h1 className="mt-2 text-2xl font-bold text-white">{t('auth.createTitle')}</h1>
               <p className="mt-1 text-sm text-slate-400">
-                We&apos;ll verify your email address with a 6-digit code before activating your account.
+                {t('auth.createSubtitle')}
               </p>
             </div>
 
@@ -211,7 +217,7 @@ export default function SignupPage() {
             <form onSubmit={handleRequestCode} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                  Full Name
+                  {t('auth.fullName')}
                 </label>
                 <input
                   type="text"
@@ -225,7 +231,7 @@ export default function SignupPage() {
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                  Email Address
+                  {t('auth.email')}
                 </label>
                 <input
                   type="email"
@@ -239,21 +245,21 @@ export default function SignupPage() {
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                  Account Role
+                  {t('auth.role')}
                 </label>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value === 'CONTRACTOR' ? 'CONTRACTOR' : 'LANDOWNER')}
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-amber-400 focus:outline-none"
                 >
-                  <option value="LANDOWNER">Landowner (Create & Manage Tenders)</option>
-                  <option value="CONTRACTOR">Contractor (Lookup Tenders & Submit Bids)</option>
+                  <option value="LANDOWNER">{t('auth.roleLandowner')}</option>
+                  <option value="CONTRACTOR">{t('auth.roleContractor')}</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                  Company Name (Optional)
+                  {t('auth.companyNameOptional')}
                 </label>
                 <input
                   type="text"
@@ -266,7 +272,7 @@ export default function SignupPage() {
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                  Password
+                  {t('auth.password')}
                 </label>
                 <div className="relative">
                   <input
@@ -274,7 +280,7 @@ export default function SignupPage() {
                     required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Min 10 chars, uppercase, lowercase, digit"
+                    placeholder={t('auth.passwordRule')}
                     className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 pr-16 text-sm text-white focus:border-amber-400 focus:outline-none"
                   />
                   <button
@@ -282,7 +288,7 @@ export default function SignupPage() {
                     onClick={() => setShowPassword((prev) => !prev)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white"
                   >
-                    {showPassword ? 'Hide' : 'Show'}
+                    {showPassword ? t('common.hide') : t('common.show')}
                   </button>
                 </div>
               </div>
@@ -292,14 +298,14 @@ export default function SignupPage() {
                 disabled={submitting}
                 className="w-full rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
               >
-                {submitting ? 'Sending Verification Code...' : 'Send Verification Code'}
+                {submitting ? t('auth.sendingCode') : t('auth.sendCode')}
               </button>
             </form>
 
             <p className="mt-6 text-center text-xs text-slate-400">
-              Already have an account?{' '}
+              {t('auth.alreadyHaveAccount')}{' '}
               <Link href="/login" className="font-semibold text-amber-400 hover:underline">
-                Sign in
+                {t('auth.signIn')}
               </Link>
             </p>
           </>
@@ -309,14 +315,14 @@ export default function SignupPage() {
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400">
                 <MailCheck size={24} />
               </div>
-              <h1 className="text-2xl font-bold text-white">Verify your email</h1>
+              <h1 className="text-2xl font-bold text-white">{t('auth.verifyTitle')}</h1>
               <p className="text-sm text-slate-400 mt-1">
-                Enter the 6-digit code sent to{' '}
+                {t('auth.verifySubtitle')}{' '}
                 <span className="font-mono font-semibold text-slate-200">{maskedEmail}</span>
               </p>
               <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500">
                 <ShieldCheck size={12} className="text-emerald-400" />
-                Code expires in 10 minutes
+                {t('auth.codeExpires')}
               </p>
             </div>
 
@@ -350,7 +356,7 @@ export default function SignupPage() {
                 disabled={submitting || otpCode.length !== 6}
                 className="w-full rounded-xl bg-amber-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-50"
               >
-                {submitting ? 'Verifying...' : 'Verify & Create Account'}
+                {submitting ? t('auth.verifying') : t('auth.verifyAndCreate')}
               </button>
             </form>
 
@@ -365,7 +371,7 @@ export default function SignupPage() {
                 }}
                 className="inline-flex items-center gap-1 hover:text-white transition"
               >
-                <ArrowLeft size={13} /> Edit details
+                <ArrowLeft size={13} /> {t('auth.editDetails')}
               </button>
 
               <button
@@ -374,7 +380,7 @@ export default function SignupPage() {
                 disabled={resendIn > 0 || submitting}
                 className="font-semibold text-amber-400 hover:underline disabled:text-slate-500 disabled:no-underline"
               >
-                {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}
+                {resendIn > 0 ? t('auth.resendIn', { seconds: resendIn }) : t('auth.resendCode')}
               </button>
             </div>
           </>

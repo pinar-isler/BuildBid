@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useI18n } from '@/lib/i18n';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
@@ -32,6 +33,7 @@ interface SystemStats {
 }
 
 export default function AdminPage() {
+  const { t: tr } = useI18n();
   const [tab, setTab] = useState<'users' | 'tenders' | 'system'>('users');
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [tenders, setTenders] = useState<AdminTender[]>([]);
@@ -166,8 +168,8 @@ export default function AdminPage() {
     <main className="max-w-7xl mx-auto px-6 py-8 text-slate-100">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-white">Administration Console</h1>
-          <p className="text-sm text-slate-400">Manage users, roles, account states, and tender workspaces.</p>
+          <h1 className="text-2xl font-bold text-white">{tr('admin.title')}</h1>
+          <p className="text-sm text-slate-400">{tr('admin.users')} · {tr('admin.tenders')} · {tr('admin.stats')}</p>
         </div>
         <div className="flex gap-2">
           {(['users', 'tenders', 'system'] as const).map((t) => (
@@ -178,7 +180,7 @@ export default function AdminPage() {
                 tab === t ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
-              {t}
+              {t === 'users' ? tr('admin.users') : t === 'tenders' ? tr('admin.tenders') : tr('admin.stats')}
             </button>
           ))}
         </div>
@@ -202,7 +204,7 @@ export default function AdminPage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search name, email, or company..."
+              placeholder={tr('admin.searchUsers')}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white"
             />
             <select
@@ -210,9 +212,9 @@ export default function AdminPage() {
               onChange={(e) => setRoleFilter(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm text-white"
             >
-              <option value="ALL">All Roles</option>
-              <option value="ADMIN">ADMIN</option>
-              <option value="LANDOWNER">LANDOWNER</option>
+              <option value="ALL">{tr('common.all')}</option>
+              <option value="ADMIN">{tr('role.ADMIN')}</option>
+              <option value="LANDOWNER">{tr('role.LANDOWNER')}</option>
               <option value="CONTRACTOR">CONTRACTOR</option>
             </select>
           </div>

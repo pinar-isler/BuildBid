@@ -4,12 +4,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { ButtonSpinner } from '@/components/ui';
+import { LanguageToggle } from '@/components/ui/LanguageToggle';
 import { apiRequest, invalidateApiCache } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export default function LoginPage() {
   const router = useRouter();
+  const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'change-password'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -119,17 +122,20 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-xl">
+        <div className="mb-4 flex justify-end">
+          <LanguageToggle />
+        </div>
         <div className="mb-6 text-center">
           <span className="inline-block px-3 py-1 text-xs font-semibold tracking-wider uppercase rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 mb-3">
-            BuildBid Procurement Portal
+            {t('auth.portalBadge')}
           </span>
           <h1 className="text-2xl font-bold text-white">
-            {mode === 'login' ? 'Sign In' : 'Change Password'}
+            {mode === 'login' ? t('auth.signIn') : t('auth.changePassword')}
           </h1>
           <p className="text-sm text-slate-400 mt-1">
             {mode === 'login'
-              ? 'Sign in with your email and password to access your workspace'
-              : 'Verify your current password to set a new password'}
+              ? t('auth.signInSubtitle')
+              : t('auth.forgotSubtitle')}
           </p>
         </div>
 
@@ -149,7 +155,7 @@ export default function LoginPage() {
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Email Address
+                {t('auth.email')}
               </label>
               <input
                 type="email"
@@ -164,13 +170,13 @@ export default function LoginPage() {
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-medium text-slate-300">Password</label>
+                <label className="block text-xs font-medium text-slate-300">{t('auth.password')}</label>
                 <div className="flex items-center gap-3">
                   <Link
                     href="/forgot-password"
                     className="text-xs font-medium text-amber-400 hover:underline"
                   >
-                    Forgot password?
+                    {t('auth.forgotPassword')}
                   </Link>
                   <button
                     type="button"
@@ -181,7 +187,7 @@ export default function LoginPage() {
                     }}
                     className="text-xs font-medium text-slate-400 hover:text-amber-300 hover:underline"
                   >
-                    Change password
+                    {t('auth.changePassword')}
                   </button>
                 </div>
               </div>
@@ -192,7 +198,7 @@ export default function LoginPage() {
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
+                  placeholder={t('auth.passwordPlaceholder')}
                   className="w-full px-3.5 py-2.5 pr-16 rounded-lg bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-amber-500"
                 />
                 <button
@@ -200,7 +206,7 @@ export default function LoginPage() {
                   onClick={() => setShowPassword((prev) => !prev)}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-400 hover:text-white"
                 >
-                  {showPassword ? 'Hide' : 'Show'}
+                  {showPassword ? t('common.hide') : t('common.show')}
                 </button>
               </div>
             </div>
@@ -211,14 +217,14 @@ export default function LoginPage() {
               aria-busy={submitting || undefined}
               className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
             >
-              {submitting ? <ButtonSpinner /> : 'Sign In'}
+              {submitting ? <ButtonSpinner /> : t('auth.signIn')}
             </button>
           </form>
         ) : (
           <form onSubmit={handleChangePassword} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Email Address
+                {t('auth.email')}
               </label>
               <input
                 type="email"
@@ -233,7 +239,7 @@ export default function LoginPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Current Password
+                {t('auth.currentPassword')}
               </label>
               <div className="relative">
                 <input
@@ -257,7 +263,7 @@ export default function LoginPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                New Password
+                {t('auth.newPassword')}
               </label>
               <div className="relative">
                 <input
@@ -281,7 +287,7 @@ export default function LoginPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Confirm New Password
+                {t('auth.confirmNewPassword')}
               </label>
               <input
                 type={showNewPassword ? 'text' : 'password'}
@@ -306,7 +312,7 @@ export default function LoginPage() {
                 }}
                 className="w-1/3 py-2.5 px-4 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition"
               >
-                Back
+                {t('common.back')}
               </button>
               <button
                 type="submit"
@@ -314,16 +320,16 @@ export default function LoginPage() {
                 aria-busy={submitting || undefined}
                 className="inline-flex items-center justify-center flex-1 py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
               >
-                {submitting ? <ButtonSpinner /> : 'Update Password'}
+                {submitting ? <ButtonSpinner /> : t('auth.updatePassword')}
               </button>
             </div>
           </form>
         )}
 
         <p className="mt-6 text-center text-xs text-slate-400">
-          Need an account?{' '}
+          {t('auth.needAccount')}{' '}
           <Link href="/signup" className="font-semibold text-amber-400 hover:underline">
-            Create an account
+            {t('auth.createAccountLink')}
           </Link>
         </p>
       </div>

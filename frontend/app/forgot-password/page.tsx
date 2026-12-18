@@ -4,10 +4,13 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
 import OtpCodeInput from '@/components/OtpCodeInput';
+import { LanguageToggle } from '@/components/ui/LanguageToggle';
+import { useI18n } from '@/lib/i18n';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export default function ForgotPasswordPage() {
+  const { t } = useI18n();
   const [step, setStep] = useState<'email' | 'reset' | 'done'>('email');
   const [email, setEmail] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
@@ -137,6 +140,9 @@ export default function ForgotPasswordPage() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl">
+        <div className="mb-4 flex justify-end">
+          <LanguageToggle />
+        </div>
         {/* Step indicator */}
         {step !== 'done' && (
           <div className="mb-6 flex items-center justify-center gap-2 text-[11px] font-semibold">
@@ -147,7 +153,7 @@ export default function ForgotPasswordPage() {
                   : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
               }`}
             >
-              1. Email
+              {t('auth.stepEmail')}
             </span>
             <span className="h-px w-6 bg-slate-700" />
             <span
@@ -157,7 +163,7 @@ export default function ForgotPasswordPage() {
                   : 'bg-slate-950 text-slate-500 border-slate-800'
               }`}
             >
-              2. Reset Password
+              {t('auth.stepResetPassword')}
             </span>
           </div>
         )}
@@ -168,9 +174,9 @@ export default function ForgotPasswordPage() {
               <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400">
                 <KeyRound size={22} />
               </div>
-              <h1 className="text-2xl font-bold text-white">Forgot Password</h1>
+              <h1 className="text-2xl font-bold text-white">{t('auth.forgotTitle')}</h1>
               <p className="text-sm text-slate-400 mt-1">
-                Enter your account email and we&apos;ll send a 6-digit code to reset your password.
+                {t('auth.forgotSubtitle')}
               </p>
             </div>
 
@@ -201,14 +207,14 @@ export default function ForgotPasswordPage() {
                 disabled={submitting}
                 className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
               >
-                {submitting ? 'Sending Reset Code...' : 'Send Reset Code'}
+                {submitting ? t('auth.sendingResetCode') : t('auth.sendResetCode')}
               </button>
             </form>
 
             <p className="mt-6 text-center text-xs text-slate-400">
-              Remembered your password?{' '}
+              {t('auth.rememberedPassword')}{' '}
               <Link href="/login" className="font-semibold text-amber-400 hover:underline">
-                Back to Sign In
+                {t('auth.backToSignIn')}
               </Link>
             </p>
           </>
@@ -217,14 +223,14 @@ export default function ForgotPasswordPage() {
         {step === 'reset' && (
           <>
             <div className="mb-5 text-center">
-              <h1 className="text-2xl font-bold text-white">Reset your password</h1>
+              <h1 className="text-2xl font-bold text-white">{t('auth.resetTitle')}</h1>
               <p className="text-sm text-slate-400 mt-1">
-                Enter the 6-digit code sent to{' '}
+                {t('auth.verifySubtitle')}{' '}
                 <span className="font-mono font-semibold text-slate-200">{maskedEmail}</span>
               </p>
               <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500">
                 <ShieldCheck size={12} className="text-emerald-400" />
-                Code expires in 10 minutes
+                {t('auth.codeExpires')}
               </p>
             </div>
 
@@ -256,7 +262,7 @@ export default function ForgotPasswordPage() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  New Password
+                  {t('auth.newPassword')}
                 </label>
                 <div className="relative">
                   <input
@@ -280,7 +286,7 @@ export default function ForgotPasswordPage() {
 
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Confirm New Password
+                  {t('auth.confirmNewPassword')}
                 </label>
                 <input
                   type={showPassword ? 'text' : 'password'}
@@ -298,7 +304,7 @@ export default function ForgotPasswordPage() {
                 disabled={submitting || otpCode.length !== 6}
                 className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition disabled:opacity-50"
               >
-                {submitting ? 'Resetting Password...' : 'Reset Password'}
+                {submitting ? t('auth.resetting') : t('auth.resetButton')}
               </button>
             </form>
 
@@ -313,7 +319,7 @@ export default function ForgotPasswordPage() {
                 }}
                 className="inline-flex items-center gap-1 hover:text-white transition"
               >
-                <ArrowLeft size={13} /> Change email
+                <ArrowLeft size={13} /> {t('auth.changeEmail')}
               </button>
 
               <button
@@ -322,7 +328,7 @@ export default function ForgotPasswordPage() {
                 disabled={resendIn > 0 || submitting}
                 className="font-semibold text-amber-400 hover:underline disabled:text-slate-500 disabled:no-underline"
               >
-                {resendIn > 0 ? `Resend in ${resendIn}s` : 'Resend code'}
+                {resendIn > 0 ? t('auth.resendIn', { seconds: resendIn }) : t('auth.resendCode')}
               </button>
             </div>
           </>
@@ -333,15 +339,15 @@ export default function ForgotPasswordPage() {
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
               <CheckCircle2 size={28} />
             </div>
-            <h1 className="text-2xl font-bold text-white">Password updated</h1>
+            <h1 className="text-2xl font-bold text-white">{t('auth.passwordUpdatedTitle')}</h1>
             <p className="text-sm text-slate-400">
-              Your password has been reset securely. Sign in with your new password and email verification code.
+              {t('auth.passwordUpdatedBody')}
             </p>
             <Link
               href="/login"
               className="mt-2 inline-block w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-sm transition"
             >
-              Go to Sign In
+              {t('auth.goToSignIn')}
             </Link>
           </div>
         )}

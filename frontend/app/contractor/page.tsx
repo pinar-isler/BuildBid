@@ -12,6 +12,7 @@ import { MyBidsPanel } from '@/components/contractor/MyBidsPanel';
 import { ButtonSpinner, Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
 import type { SessionUser, TenderSummary } from '@/lib/types';
 
@@ -33,6 +34,7 @@ function normalizeTender(raw: Record<string, unknown>, idx = 0): TenderSummary {
 }
 
 export default function ContractorPortalPage() {
+  const { t: tr } = useI18n();
   const [activeTab, setActiveTab] = useState<'submit' | 'my-bids' | 'inventory'>('submit');
   const [searchCode, setSearchCode] = useState('');
   const [joinedTenders, setJoinedTenders] = useState<TenderSummary[]>([]);
@@ -288,9 +290,9 @@ export default function ContractorPortalPage() {
         <section className="space-y-6 min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-bold text-white">Contractor Bid Portal</h1>
+              <h1 className="text-2xl font-bold text-white">{tr('contractor.title')}</h1>
               <p className="text-sm text-slate-400 mt-1">
-                Pick an open landowner tender from the live feed on the left or enter a tender code to join and upload your quotation.
+                {tr('contractor.subtitle')}
               </p>
             </div>
             <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1">
@@ -303,7 +305,7 @@ export default function ContractorPortalPage() {
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                Submit Quotations
+                {tr('contractor.uploadBid')}
               </button>
               <button
                 type="button"
@@ -314,7 +316,7 @@ export default function ContractorPortalPage() {
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                My Bids
+                {tr('contractor.myBids')}
               </button>
               <button
                 type="button"
@@ -325,7 +327,7 @@ export default function ContractorPortalPage() {
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                Warehouse ({inventory.length})
+                {tr('contractor.inventory')} ({inventory.length})
               </button>
             </div>
           </div>
@@ -349,7 +351,7 @@ export default function ContractorPortalPage() {
               type="text"
               value={searchCode}
               onChange={(e) => setSearchCode(e.target.value)}
-              placeholder="Enter Tender Code (e.g. BB-2026-4821)"
+              placeholder={tr('contractor.lookupCode')}
               className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
             />
             <button
@@ -358,14 +360,14 @@ export default function ContractorPortalPage() {
               aria-busy={loading || undefined}
               className="inline-flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-5 py-2.5 text-sm font-semibold text-white transition"
             >
-              {loading ? <ButtonSpinner /> : 'Join by Code'}
+              {loading ? <ButtonSpinner /> : tr('contractor.joinTender')}
             </button>
           </form>
 
           {joinedTenders.length > 0 && (
             <div className="space-y-3">
               <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-                Your Joined Tenders ({joinedTenders.length})
+                {tr('contractor.joinedTenders')} ({joinedTenders.length})
               </h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 {joinedTenders.map((t) => {
