@@ -33,6 +33,17 @@ export default function SignupPage() {
     return () => window.clearTimeout(t);
   }, [resendIn]);
 
+  const parseJsonSafe = async (res: Response) => {
+    const text = await res.text();
+    try {
+      return text ? JSON.parse(text) : {};
+    } catch {
+      throw new Error(
+        `Unable to reach the backend API (HTTP ${res.status}). Make sure the Go backend server is running on port 8080.`
+      );
+    }
+  };
+
   const requestCode = async () => {
     const trimmedEmail = email.trim().toLowerCase();
     const res = await fetch(`${API_BASE}/auth/signup/request-code`, {
@@ -47,7 +58,7 @@ export default function SignupPage() {
         company_name: companyName.trim(),
       }),
     });
-    const payload = await res.json();
+    const payload = await parseJsonSafe(res);
     if (!res.ok) {
       throw new Error(payload?.error?.message || 'Unable to send verification code.');
     }
@@ -113,7 +124,7 @@ export default function SignupPage() {
             code: codeToVerify,
           }),
         });
-        const payload = await res.json();
+        const payload = await parseJsonSafe(res);
         if (!res.ok) {
           setError(payload?.error?.message || 'Invalid verification code.');
           return;

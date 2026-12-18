@@ -90,7 +90,7 @@ var (
 	cacheMigrateOnce sync.Once
 	schemaLoadOnce   sync.Once
 	cachedSchemasDir string
-	cachedValidators map[extraction.Kind]extraction.Validator
+	cachedValidators *extraction.Validators
 	cachedSchemaErr  error
 	aiHTTPTransport  = &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
@@ -152,7 +152,7 @@ func HasAIProviderConfigured() bool {
 		strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != ""
 }
 
-func loadCachedSchemas() (string, map[extraction.Kind]extraction.Validator, error) {
+func loadCachedSchemas() (string, *extraction.Validators, error) {
 	schemaLoadOnce.Do(func() {
 		dir, err := resolveSchemasDir()
 		if err != nil {
