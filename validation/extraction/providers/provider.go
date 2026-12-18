@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	DefaultTimeout     = 30 * time.Second
-	DefaultMaxRetries  = 2
+	DefaultTimeout     = 20 * time.Second
+	DefaultMaxRetries  = 1
 	DefaultBackoffBase = 250 * time.Millisecond
+	maxResponseBytes   = 4 * 1024 * 1024
 )
 
 type Options struct {
@@ -152,6 +153,9 @@ func (a adapter) postJSON(ctx context.Context, to endpoint, payload map[string]a
 				response.Body.Close()
 			}
 			cancel()
+			if errors.Is(rtErr, context.DeadlineExceeded) || errors.Is(rtErr, context.Canceled) || ctx.Err() != nil {
+				return nil, providerError("The %s request timed out.", to.name)
+			}
 			lastErr = providerError("The %s request could not be sent.", to.name)
 			continue
 		}
@@ -160,7 +164,7 @@ func (a adapter) postJSON(ctx context.Context, to endpoint, payload map[string]a
 		var readErr error
 		hasBody := response.Body != nil
 		if hasBody {
-			body, readErr = io.ReadAll(response.Body)
+			body, readErr = io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
 			response.Body.Close()
 		}
 		cancel()

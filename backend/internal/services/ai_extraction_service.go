@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/pinar-isler/BuildBid/validation/extraction"
 	"github.com/pinar-isler/BuildBid/validation/extraction/providers"
 	"github.com/pinar-isler/BuildBid/validation/matching"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -86,15 +88,37 @@ type ExtractedTitleDeed struct {
 
 var (
 	cacheMigrateOnce sync.Once
-	tcknDigitsRe     = regexp.MustCompile(`\b[1-9][0-9]{10}\b`)
+	schemaLoadOnce   sync.Once
+	cachedSchemasDir string
+	cachedValidators map[extraction.Kind]extraction.Validator
+	cachedSchemaErr  error
+	aiHTTPTransport  = &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
+		MaxIdleConns:          50,
+		MaxIdleConnsPerHost:   20,
+	}
+	tcknDigitsRe = regexp.MustCompile(`\b[1-9][0-9]{10}\b`)
 )
 
-func ensureCacheTable() {
+// MigrateExtractionCache creates the extraction cache table at startup.
+func MigrateExtractionCache(db *gorm.DB) {
+	if db == nil {
+		return
+	}
 	cacheMigrateOnce.Do(func() {
-		if config.DB != nil {
-			_ = config.DB.AutoMigrate(&ExtractionCacheEntry{})
-		}
+		_ = db.AutoMigrate(&ExtractionCacheEntry{})
 	})
+}
+
+func ensureCacheTable() {
+	MigrateExtractionCache(config.DB)
 }
 
 func resolveSchemasDir() (string, error) {
@@ -128,16 +152,30 @@ func HasAIProviderConfigured() bool {
 		strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != ""
 }
 
+func loadCachedSchemas() (string, map[extraction.Kind]extraction.Validator, error) {
+	schemaLoadOnce.Do(func() {
+		dir, err := resolveSchemasDir()
+		if err != nil {
+			cachedSchemaErr = err
+			return
+		}
+		validators, err := extraction.LoadValidators(os.DirFS(dir))
+		if err != nil {
+			cachedSchemaErr = err
+			return
+		}
+		cachedSchemasDir = dir
+		cachedValidators = validators
+	})
+	return cachedSchemasDir, cachedValidators, cachedSchemaErr
+}
+
 func buildConfiguredPipeline() (*extraction.Pipeline, string, error) {
-	schemasDir, err := resolveSchemasDir()
+	schemasDir, validators, err := loadCachedSchemas()
 	if err != nil {
 		return nil, "", err
 	}
 	schemasFS := os.DirFS(schemasDir)
-	validators, err := extraction.LoadValidators(schemasFS)
-	if err != nil {
-		return nil, "", err
-	}
 
 	primaryName := strings.ToLower(strings.TrimSpace(os.Getenv("AI_PROVIDER")))
 	if primaryName == "" {
@@ -155,12 +193,12 @@ func buildConfiguredPipeline() (*extraction.Pipeline, string, error) {
 			if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) == "" && strings.TrimSpace(os.Getenv("GOOGLE_API_KEY")) == "" {
 				return nil, errors.New("GEMINI_API_KEY or GOOGLE_API_KEY is not configured")
 			}
-			return providers.NewGeminiProvider(http.DefaultTransport, schemasFS, opts)
+			return providers.NewGeminiProvider(aiHTTPTransport, schemasFS, opts)
 		case "openai":
 			if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) == "" {
 				return nil, errors.New("OPENAI_API_KEY is not configured")
 			}
-			return providers.NewOpenAIProvider(http.DefaultTransport, schemasFS, opts)
+			return providers.NewOpenAIProvider(aiHTTPTransport, schemasFS, opts)
 		default:
 			return nil, fmt.Errorf("unsupported AI provider: %s", name)
 		}
@@ -197,6 +235,11 @@ func MaskNationalIDKVKK(raw string) string {
 }
 
 func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind extraction.Kind) (extraction.Result, error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
+		defer cancel()
+	}
 	ensureCacheTable()
 	docHash := ComputeSHA256(rawBytes)
 	modelName := activeModelName()

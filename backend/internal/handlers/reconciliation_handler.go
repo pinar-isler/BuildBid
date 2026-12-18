@@ -88,14 +88,18 @@ func RunReconciliation(c *fiber.Ctx) error {
 	}
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		toUpsert := make([]models.ReconciliationRecord, 0, len(records))
 		for i := range records {
 			if records[i].IsHumanVerified {
 				continue
 			}
+			toUpsert = append(toUpsert, records[i])
+		}
+		if len(toUpsert) > 0 {
 			if err := tx.Clauses(clause.OnConflict{
 				Columns:   []clause.Column{{Name: "quotation_item_id"}},
 				DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified", "deleted_at"}),
-			}).Create(&records[i]).Error; err != nil {
+			}).CreateInBatches(&toUpsert, 100).Error; err != nil {
 				return err
 			}
 		}
@@ -113,11 +117,127 @@ func RunReconciliation(c *fiber.Ctx) error {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
 
+	qid := quotation.ID
+	RecordProjectActivity(config.DB, project.ID, models.ActivitySmartMatch, &qid, quotation.VendorName, userID, role,
+		"Smart Match executed on quotation from "+quotation.VendorName+".")
+
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
 		"quotation_id": quotation.ID,
 		"reconciled":   len(records),
 		"records":      records,
 	}, messages.MsgReconcileCompleted)
+}
+
+// RunProjectSmartMatch runs Smart Match across ALL quotations in a project in a single click.
+func RunProjectSmartMatch(c *fiber.Ctx) error {
+	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
+	if err != nil || projectID == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
+	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(projectID), services.AccessOwnerOrAdmin)
+	if err != nil {
+		return err
+	}
+
+	var boqItems []models.MasterBOQItem
+	if err := config.DB.Where("procurement_project_id = ?", project.ID).Order("id ASC").Find(&boqItems).Error; err != nil {
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
+	}
+	if len(boqItems) == 0 {
+		return apperrors.BadRequest(messages.ErrNoBOQItems)
+	}
+
+	var quotations []models.VendorQuotation
+	if err := config.DB.
+		Preload("QuotationItems.ReconciliationRecord").
+		Where("procurement_project_id = ?", project.ID).
+		Order("created_at DESC, id DESC").
+		Find(&quotations).Error; err != nil {
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
+	}
+	if len(quotations) == 0 {
+		return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+			"project_id":            project.ID,
+			"quotations_processed":  0,
+			"items_matched":         0,
+			"items_pending_review":  0,
+			"items_unmatched":       0,
+			"total_records_updated": 0,
+		}, "No quotations found to match.")
+	}
+
+	allToUpsert := make([]models.ReconciliationRecord, 0)
+	pendingQuotationIDs := make([]uint, 0)
+	processedQuotations := 0
+	matchedCount := 0
+	pendingReviewCount := 0
+	unmatchedCount := 0
+
+	for _, q := range quotations {
+		if len(q.QuotationItems) == 0 {
+			continue
+		}
+		records, recErr := services.ReconcileWithValidationMatcher(q.QuotationItems, boqItems)
+		if recErr != nil {
+			return apperrors.Internal(messages.ErrReconcileFailed, recErr)
+		}
+		processedQuotations++
+		for _, rec := range records {
+			switch rec.MatchStatus {
+			case "AutoMatched", "HumanApproved", "ManuallyOverridden":
+				matchedCount++
+			case "PendingReview":
+				pendingReviewCount++
+			default:
+				unmatchedCount++
+			}
+			if !rec.IsHumanVerified {
+				allToUpsert = append(allToUpsert, rec)
+			}
+		}
+		if strings.EqualFold(q.ExtractionStatus, "Pending") {
+			pendingQuotationIDs = append(pendingQuotationIDs, q.ID)
+		}
+	}
+
+	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		if len(allToUpsert) > 0 {
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "quotation_item_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified", "deleted_at"}),
+			}).CreateInBatches(&allToUpsert, 100).Error; err != nil {
+				return err
+			}
+		}
+		if len(pendingQuotationIDs) > 0 {
+			if err := tx.Model(&models.VendorQuotation{}).
+				Where("id IN ?", pendingQuotationIDs).
+				Update("extraction_status", "Completed").Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
+	}
+
+	RecordProjectActivity(config.DB, project.ID, models.ActivitySmartMatch, nil, "All Bids", userID, role,
+		"Smart Match completed for "+strconv.Itoa(processedQuotations)+" bid(s): "+
+			strconv.Itoa(matchedCount)+" matched, "+
+			strconv.Itoa(pendingReviewCount)+" pending review, "+
+			strconv.Itoa(unmatchedCount)+" unmatched.")
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"project_id":            project.ID,
+		"quotations_processed":  processedQuotations,
+		"items_matched":         matchedCount,
+		"items_pending_review":  pendingReviewCount,
+		"items_unmatched":       unmatchedCount,
+		"total_records_updated": len(allToUpsert),
+	}, "Smart Match completed for all bids.")
 }
 
 // VerifyReconciliation applies a human approval, override, or discard decision to a match record.

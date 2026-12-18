@@ -58,6 +58,12 @@ func SetupRoutes(app *fiber.App) {
 	auth.Post("/login", authRateLimit, handlers.Login)
 	auth.Post("/logout", handlers.Logout)
 	auth.Get("/me", middleware.RequireAuth, handlers.Me)
+	auth.Patch("/profile", middleware.RequireAuth, handlers.UpdateProfile)
+	auth.Post("/profile/logo", middleware.RequireAuth, handlers.UploadProfileLogo)
+	auth.Delete("/profile/logo", middleware.RequireAuth, handlers.DeleteProfileLogo)
+	auth.Post("/companies", middleware.RequireAuth, handlers.AddUserCompany)
+	auth.Patch("/companies/:id/default", middleware.RequireAuth, handlers.SetDefaultUserCompany)
+	auth.Delete("/companies/:id", middleware.RequireAuth, handlers.DeleteUserCompany)
 	auth.Post("/change-password", middleware.RequireAuth, handlers.ChangePassword)
 
 	protected := api.Group("/", middleware.RequireAuth)
@@ -91,9 +97,19 @@ func SetupRoutes(app *fiber.App) {
 	projects.Get("/:projectId/quotations", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationsByProject)
 
 	projects.Get("/:projectId/comparison-matrix", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetComparisonMatrix)
+	projects.Post("/:projectId/smart-match", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.RunProjectSmartMatch)
+	projects.Get("/:projectId/activity", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetProjectActivity)
 	projects.Get("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetTitleDeedByProject)
 	projects.Post("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UpsertTitleDeedByProject)
 	projects.Post("/:projectId/title-deed/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadTitleDeedFile)
+
+	contractorInv := protected.Group("/contractor/inventory", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin))
+	contractorInv.Get("/", handlers.ListContractorInventory)
+	contractorInv.Post("/", handlers.CreateContractorInventoryItem)
+	contractorInv.Post("/upload-csv", handlers.UploadContractorInventoryCSV)
+	contractorInv.Post("/precheck", handlers.PrecheckQuotationAgainstInventory)
+	contractorInv.Patch("/:id", handlers.UpdateContractorInventoryItem)
+	contractorInv.Delete("/:id", handlers.DeleteContractorInventoryItem)
 
 	protected.Get("/quotations/:id", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationByID)
 	protected.Delete("/quotations/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteQuotation)
@@ -105,6 +121,7 @@ func SetupRoutes(app *fiber.App) {
 	protected.Get("/chat/threads", handlers.ListChatThreads)
 	projects.Get("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.ListChatMessages)
 	projects.Post("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.SendChatMessage)
+	projects.Post("/:projectId/chat/read", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.MarkChatThreadRead)
 
 	admin := protected.Group("/admin", middleware.RequireRole(models.RoleAdmin))
 	admin.Get("/users", handlers.AdminListUsers)

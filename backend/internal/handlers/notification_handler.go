@@ -137,6 +137,32 @@ func CreateQuotationNotificationsInTx(
 	return nil
 }
 
+// archivedProjectIDs returns the set of project IDs that are closed, archived, completed, cancelled, or soft-deleted.
+func archivedProjectIDs(db *gorm.DB) []uint {
+	if db == nil {
+		return nil
+	}
+	var projects []models.ProcurementProject
+	if err := db.Unscoped().Select("id, status, deleted_at").Find(&projects).Error; err != nil {
+		return nil
+	}
+	var ids []uint
+	for _, p := range projects {
+		if IsProjectArchived(p) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
+func excludeArchivedChatNotifications(q *gorm.DB, db *gorm.DB) *gorm.DB {
+	archived := archivedProjectIDs(db)
+	if len(archived) == 0 {
+		return q
+	}
+	return q.Where("NOT (type = ? AND project_id IN ?)", models.NotificationChatMessage, archived)
+}
+
 func getUnreadNotificationCountWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	userID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
 	if userID == 0 {
@@ -144,9 +170,11 @@ func getUnreadNotificationCountWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	var count int64
-	if err := db.Model(&models.Notification{}).
-		Where("user_id = ? AND is_read = ?", userID, false).
-		Count(&count).Error; err != nil {
+	q := excludeArchivedChatNotifications(
+		db.Model(&models.Notification{}).Where("user_id = ? AND is_read = ?", userID, false),
+		db,
+	)
+	if err := q.Count(&count).Error; err != nil {
 		return apperrors.Internal("Failed to count unread notifications.", err)
 	}
 
@@ -164,11 +192,13 @@ func getProjectUnreadSummaryWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		Count     int64 `gorm:"column:count"`
 	}
 	var rows []row
-	if err := db.Model(&models.Notification{}).
-		Select("project_id, COUNT(*) AS count").
-		Where("user_id = ? AND is_read = ? AND project_id IS NOT NULL", userID, false).
-		Group("project_id").
-		Scan(&rows).Error; err != nil {
+	q := excludeArchivedChatNotifications(
+		db.Model(&models.Notification{}).
+			Select("project_id, COUNT(*) AS count").
+			Where("user_id = ? AND is_read = ? AND project_id IS NOT NULL", userID, false),
+		db,
+	)
+	if err := q.Group("project_id").Scan(&rows).Error; err != nil {
 		return apperrors.Internal("Failed to load unread summary.", err)
 	}
 
@@ -225,8 +255,11 @@ func (h *NotificationHandler) List(c *fiber.Ctx) error {
 	}
 
 	var items []models.Notification
-	if err := h.conn().
-		Where("user_id = ?", userID).
+	listQ := excludeArchivedChatNotifications(
+		h.conn().Where("user_id = ?", userID),
+		h.conn(),
+	)
+	if err := listQ.
 		Order("created_at DESC, id DESC").
 		Limit(50).
 		Find(&items).Error; err != nil {
@@ -234,9 +267,11 @@ func (h *NotificationHandler) List(c *fiber.Ctx) error {
 	}
 
 	var unreadCount int64
-	if err := h.conn().Model(&models.Notification{}).
-		Where("user_id = ? AND is_read = ?", userID, false).
-		Count(&unreadCount).Error; err != nil {
+	countQ := excludeArchivedChatNotifications(
+		h.conn().Model(&models.Notification{}).Where("user_id = ? AND is_read = ?", userID, false),
+		h.conn(),
+	)
+	if err := countQ.Count(&unreadCount).Error; err != nil {
 		return apperrors.Internal("Failed to count unread notifications.", err)
 	}
 

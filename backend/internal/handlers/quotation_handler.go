@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/csv"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"buildbid/backend/internal/config"
@@ -308,18 +310,84 @@ func resolveSubmitterUsername(db *gorm.DB, userID uint) string {
 	return strings.TrimSpace(user.Email)
 }
 
+// resolveContractorVendorName picks the vendor name for a contractor bid:
+// - 0 registered companies -> falls back to account FullName (username)
+// - 1 registered company -> always uses that company directly
+// - >1 registered companies -> uses requested if it matches a registered company, else default/first
+func resolveContractorVendorName(db *gorm.DB, userID uint, requested string) string {
+	var actor models.User
+	if err := db.Preload("Companies", func(tx *gorm.DB) *gorm.DB {
+		return tx.Order("is_default DESC, id ASC")
+	}).First(&actor, userID).Error; err != nil {
+		return strings.TrimSpace(requested)
+	}
+
+	var registered []string
+	seen := make(map[string]struct{})
+	for _, c := range actor.Companies {
+		name := strings.TrimSpace(c.Name)
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			registered = append(registered, name)
+		}
+	}
+	if len(registered) == 0 {
+		if legacy := strings.TrimSpace(actor.CompanyName); legacy != "" {
+			registered = append(registered, legacy)
+		}
+	}
+
+	switch len(registered) {
+	case 0:
+		if full := strings.TrimSpace(actor.FullName); full != "" {
+			return full
+		}
+		if strings.TrimSpace(actor.Email) != "" {
+			return strings.TrimSpace(actor.Email)
+		}
+		return strings.TrimSpace(requested)
+	case 1:
+		return registered[0]
+	default:
+		reqTrim := strings.TrimSpace(requested)
+		for _, r := range registered {
+			if strings.EqualFold(r, reqTrim) {
+				return r
+			}
+		}
+		return registered[0]
+	}
+}
+
+func applyQuotationSort(query *gorm.DB, sortParam string) *gorm.DB {
+	switch strings.ToLower(strings.TrimSpace(sortParam)) {
+	case "oldest":
+		return query.Order("created_at ASC, id ASC")
+	case "name_asc":
+		return query.Order("LOWER(vendor_name) ASC, id DESC")
+	case "total_asc":
+		return query.Order("total_quoted_amount ASC, id DESC")
+	case "total_desc":
+		return query.Order("total_quoted_amount DESC, id DESC")
+	default:
+		return query.Order("created_at DESC, id DESC")
+	}
+}
+
 func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuotation) {
 	if db == nil || len(quotations) == 0 {
 		return
 	}
 	userIDSet := make(map[uint]struct{})
 	for i := range quotations {
-		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
-			continue
-		}
 		if quotations[i].SubmittedByUserID != nil && *quotations[i].SubmittedByUserID > 0 {
 			userIDSet[*quotations[i].SubmittedByUserID] = struct{}{}
-		} else if quotations[i].ContractorID != nil && *quotations[i].ContractorID > 0 {
+		}
+		if quotations[i].ContractorID != nil && *quotations[i].ContractorID > 0 {
 			userIDSet[*quotations[i].ContractorID] = struct{}{}
 		}
 	}
@@ -331,12 +399,14 @@ func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuot
 	for id := range userIDSet {
 		ids = append(ids, id)
 	}
+
 	var users []models.User
-	if err := db.Select("id, full_name, email").Where("id IN ?", ids).Find(&users).Error; err != nil {
+	if err := db.Select("id, full_name, email, company_logo_url").Where("id IN ?", ids).Find(&users).Error; err != nil {
 		return
 	}
 
 	nameByID := make(map[uint]string, len(users))
+	logoByID := make(map[uint]string, len(users))
 	for _, u := range users {
 		name := strings.TrimSpace(u.FullName)
 		if name == "" {
@@ -345,9 +415,22 @@ func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuot
 		if name != "" {
 			nameByID[u.ID] = name
 		}
+		if strings.TrimSpace(u.CompanyLogoURL) != "" {
+			logoByID[u.ID] = u.CompanyLogoURL
+		}
 	}
 
 	for i := range quotations {
+		if quotations[i].SubmittedByUserID != nil {
+			if logo, ok := logoByID[*quotations[i].SubmittedByUserID]; ok {
+				quotations[i].VendorLogoURL = logo
+			}
+		}
+		if quotations[i].VendorLogoURL == "" && quotations[i].ContractorID != nil {
+			if logo, ok := logoByID[*quotations[i].ContractorID]; ok {
+				quotations[i].VendorLogoURL = logo
+			}
+		}
 		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
 			continue
 		}
@@ -395,19 +478,25 @@ func autoReconcileOwnerQuotationInTx(
 
 	reconciledCount := 0
 	recByItemID := make(map[uint]*models.ReconciliationRecord, len(records))
+	toUpsert := make([]models.ReconciliationRecord, 0, len(records))
 	for i := range records {
 		if records[i].IsHumanVerified {
 			continue
 		}
+		toUpsert = append(toUpsert, records[i])
+	}
+	if len(toUpsert) > 0 {
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "quotation_item_id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified", "deleted_at"}),
-		}).Create(&records[i]).Error; err != nil {
+		}).CreateInBatches(&toUpsert, 100).Error; err != nil {
 			return 0, err
 		}
-		recCopy := records[i]
-		recByItemID[records[i].QuotationItemID] = &recCopy
-		reconciledCount++
+		for i := range toUpsert {
+			recCopy := toUpsert[i]
+			recByItemID[toUpsert[i].QuotationItemID] = &recCopy
+			reconciledCount++
+		}
 	}
 
 	for i := range quotation.QuotationItems {
@@ -446,14 +535,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 
 	vendorName := strings.TrimSpace(req.VendorName)
 	if role == models.RoleContractor {
-		var actor models.User
-		if err := config.DB.First(&actor, userID).Error; err == nil {
-			if strings.TrimSpace(actor.CompanyName) != "" {
-				vendorName = strings.TrimSpace(actor.CompanyName)
-			} else if strings.TrimSpace(actor.FullName) != "" {
-				vendorName = strings.TrimSpace(actor.FullName)
-			}
-		}
+		vendorName = resolveContractorVendorName(config.DB, userID, vendorName)
 	}
 
 	if vendorName == "" || len(req.Items) == 0 {
@@ -536,6 +618,9 @@ func CreateQuotation(c *fiber.Ctx) error {
 	}
 
 	PublishQuotationNotifications(project, &createdQuotation)
+	qid := createdQuotation.ID
+	RecordProjectActivity(config.DB, project.ID, models.ActivityBidAdded, &qid, createdQuotation.VendorName, userID, role,
+		"Bid added from "+createdQuotation.VendorName+" ("+strconv.Itoa(len(createdQuotation.QuotationItems))+" items).")
 	return c.Status(fiber.StatusCreated).JSON(createdQuotation)
 }
 
@@ -559,7 +644,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	}
 
 	res, appErr := processSingleQuotationUpload(
-		c,
+		c.UserContext(),
 		config.DB,
 		project,
 		userID,
@@ -623,33 +708,48 @@ func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	requestedVendor := c.FormValue("vendor_name")
 	submissionDate := c.FormValue("submission_date")
 
-	results := make([]BatchQuotationFileResult, 0, len(files))
+	reqCtx := c.UserContext()
+	results := make([]BatchQuotationFileResult, len(files))
+	const maxConcurrentUploads = 3
+	sem := make(chan struct{}, maxConcurrentUploads)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
 	succeeded := 0
 	failed := 0
 
-	for _, fileHeader := range files {
-		itemRes, appErr := processSingleQuotationUpload(
-			c,
-			db,
-			project,
-			userID,
-			role,
-			fileHeader,
-			requestedVendor,
-			submissionDate,
-		)
-		if appErr != nil {
-			failed++
-			results = append(results, BatchQuotationFileResult{
-				Filename: fileHeader.Filename,
-				Error:    appErr.Message,
-				Code:     appErr.Code,
-			})
-			continue
-		}
-		succeeded++
-		results = append(results, *itemRes)
+	for idx, fileHeader := range files {
+		wg.Add(1)
+		go func(i int, fh *multipart.FileHeader) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			itemRes, appErr := processSingleQuotationUpload(
+				reqCtx,
+				db,
+				project,
+				userID,
+				role,
+				fh,
+				requestedVendor,
+				submissionDate,
+			)
+			mu.Lock()
+			defer mu.Unlock()
+			if appErr != nil {
+				failed++
+				results[i] = BatchQuotationFileResult{
+					Filename: fh.Filename,
+					Error:    appErr.Message,
+					Code:     appErr.Code,
+				}
+				return
+			}
+			succeeded++
+			results[i] = *itemRes
+		}(idx, fileHeader)
 	}
+	wg.Wait()
 
 	if succeeded == 0 {
 		firstErr := "All files in the batch failed validation."
@@ -672,7 +772,7 @@ func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
 }
 
 func processSingleQuotationUpload(
-	c *fiber.Ctx,
+	ctx context.Context,
 	db *gorm.DB,
 	project *models.ProcurementProject,
 	userID uint,
@@ -731,14 +831,7 @@ func processSingleQuotationUpload(
 	vendorName := strings.TrimSpace(requestedVendorName)
 	submissionDate := strings.TrimSpace(submissionDateRaw)
 	if role == models.RoleContractor {
-		var actor models.User
-		if err := db.First(&actor, userID).Error; err == nil {
-			if strings.TrimSpace(actor.CompanyName) != "" {
-				vendorName = strings.TrimSpace(actor.CompanyName)
-			} else if strings.TrimSpace(actor.FullName) != "" {
-				vendorName = strings.TrimSpace(actor.FullName)
-			}
-		}
+		vendorName = resolveContractorVendorName(db, userID, vendorName)
 	}
 
 	ext := strings.ToLower(filepath.Ext(validated.SanitizedName))
@@ -788,7 +881,7 @@ func processSingleQuotationUpload(
 			_ = os.Remove(storedPath)
 			return nil, apperrors.BadRequest("AI provider API key is required to extract PDF/PNG/JPEG quotations")
 		}
-		extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), rawBytes, ext)
+		extracted, aiErr := services.ExtractQuotationDocument(ctx, rawBytes, ext)
 		if aiErr != nil {
 			_ = os.Remove(storedPath)
 			return nil, apperrors.BadRequest(aiErr.Error())
@@ -876,6 +969,9 @@ func processSingleQuotationUpload(
 	}
 
 	PublishQuotationNotifications(project, &createdQuotation)
+	qid := createdQuotation.ID
+	RecordProjectActivity(db, project.ID, models.ActivityBidAdded, &qid, createdQuotation.VendorName, userID, role,
+		"Bid uploaded from "+createdQuotation.VendorName+" ("+fileHeader.Filename+", "+strconv.Itoa(len(createdQuotation.QuotationItems))+" items).")
 	return &BatchQuotationFileResult{
 		Filename:       fileHeader.Filename,
 		Cached:         false,
@@ -898,17 +994,14 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 		return err
 	}
 
-	query := config.DB.Preload("QuotationItems.ReconciliationRecord").
-		Where("procurement_project_id = ?", project.ID).
-		Order("id ASC")
+	query := applyQuotationSort(
+		config.DB.Preload("QuotationItems.ReconciliationRecord").
+			Where("procurement_project_id = ?", project.ID),
+		c.Query("sort"),
+	)
 
 	if role == models.RoleContractor {
-		actor, _ := c.Locals(middleware.ContextUserKey).(*models.User)
-		if actor != nil && strings.TrimSpace(actor.CompanyName) != "" {
-			query = query.Where("LOWER(vendor_name) = LOWER(?)", strings.TrimSpace(actor.CompanyName))
-		} else {
-			query = query.Where("submitted_by_user_id = ?", userID)
-		}
+		query = query.Where("submitted_by_user_id = ? OR contractor_id = ?", userID, userID)
 	}
 
 	var quotations []models.VendorQuotation
@@ -964,7 +1057,7 @@ func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	var quotation models.VendorQuotation
-	if err := db.Select("id, procurement_project_id").First(&quotation, uint(id)).Error; err != nil {
+	if err := db.Select("id, procurement_project_id, vendor_name").First(&quotation, uint(id)).Error; err != nil {
 		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
 
@@ -972,6 +1065,10 @@ func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if _, err := services.LoadProjectForUser(db, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin); err != nil {
 		return err
 	}
+
+	deletedVendor := quotation.VendorName
+	deletedID := quotation.ID
+	deletedProjectID := quotation.ProcurementProjectID
 
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
@@ -993,6 +1090,9 @@ func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal("Failed to delete vendor quotation.", err)
 	}
+
+	RecordProjectActivity(db, deletedProjectID, models.ActivityBidDeleted, &deletedID, deletedVendor, userID, role,
+		"Bid deleted from "+deletedVendor+".")
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"id": quotation.ID}, "Vendor quotation deleted successfully.")
 }

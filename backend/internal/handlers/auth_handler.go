@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/base64"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
 
 type SignupRequest struct {
@@ -141,6 +144,16 @@ func Signup(c *fiber.Ctx) error {
 		}
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	if companyName != "" {
+		company := models.UserCompany{
+			UserID:    user.ID,
+			Name:      companyName,
+			IsDefault: true,
+		}
+		if err := config.DB.Create(&company).Error; err == nil {
+			user.Companies = []models.UserCompany{company}
+		}
+	}
 
 	secret, err := services.GetJWTSecret()
 	if err != nil {
@@ -202,12 +215,286 @@ func Logout(c *fiber.Ctx) error {
 	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "Signed out successfully.")
 }
 
+func loadUserWithCompanies(userID uint) (*models.User, error) {
+	var user models.User
+	if err := config.DB.
+		Preload("Companies", func(db *gorm.DB) *gorm.DB {
+			return db.Order("is_default DESC, id ASC")
+		}).
+		First(&user, userID).Error; err != nil {
+		return nil, err
+	}
+	if len(user.Companies) == 0 && strings.TrimSpace(user.CompanyName) != "" {
+		user.Companies = []models.UserCompany{
+			{
+				UserID:    user.ID,
+				Name:      strings.TrimSpace(user.CompanyName),
+				LogoURL:   user.CompanyLogoURL,
+				IsDefault: true,
+			},
+		}
+	}
+	return &user, nil
+}
+
 func Me(c *fiber.Ctx) error {
 	user, ok := c.Locals(middleware.ContextUserKey).(*models.User)
 	if !ok || user == nil {
 		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
 	}
+	if full, err := loadUserWithCompanies(user.ID); err == nil {
+		return apperrors.WriteSuccess(c, fiber.StatusOK, full, "Session verified.")
+	}
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Session verified.")
+}
+
+type UpdateProfileRequest struct {
+	FullName    *string `json:"full_name"`
+	CompanyName *string `json:"company_name"`
+}
+
+func UpdateProfile(c *fiber.Ctx) error {
+	actorID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	if actorID == 0 {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	}
+	var req UpdateProfileRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+
+	updates := make(map[string]any)
+	if req.FullName != nil {
+		name := strings.TrimSpace(*req.FullName)
+		if len(name) < 2 {
+			return apperrors.BadRequest("Full name must be at least 2 characters.")
+		}
+		updates["full_name"] = name
+	}
+	if req.CompanyName != nil {
+		updates["company_name"] = strings.TrimSpace(*req.CompanyName)
+	}
+	if len(updates) > 0 {
+		if err := config.DB.Model(&models.User{}).Where("id = ?", actorID).Updates(updates).Error; err != nil {
+			return apperrors.Internal(messages.ErrInternal, err)
+		}
+	}
+	user, err := loadUserWithCompanies(actorID)
+	if err != nil {
+		return apperrors.NotFound("User not found.")
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Profile updated.")
+}
+
+const maxLogoBytes = 2 * 1024 * 1024 // 2 MB
+
+func UploadProfileLogo(c *fiber.Ctx) error {
+	actorID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	if actorID == 0 {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	}
+
+	fileHeader, err := c.FormFile("logo")
+	if err != nil {
+		fileHeader, err = c.FormFile("file")
+	}
+	if err != nil || fileHeader == nil {
+		return apperrors.BadRequest("Logo image file is required.")
+	}
+	if fileHeader.Size <= 0 || fileHeader.Size > maxLogoBytes {
+		return apperrors.BadRequest("Logo must be smaller than 2 MB.")
+	}
+
+	f, err := fileHeader.Open()
+	if err != nil {
+		return apperrors.Internal("Failed to read logo file.", err)
+	}
+	defer f.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxLogoBytes+1))
+	if err != nil || len(raw) == 0 || len(raw) > maxLogoBytes {
+		return apperrors.BadRequest("Logo must be smaller than 2 MB.")
+	}
+
+	mime := http.DetectContentType(raw)
+	switch mime {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+	default:
+		return apperrors.BadRequest("Logo must be a PNG, JPEG, WebP, or GIF image.")
+	}
+
+	dataURL := "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(raw)
+	if err := config.DB.Model(&models.User{}).Where("id = ?", actorID).Update("company_logo_url", dataURL).Error; err != nil {
+		return apperrors.Internal("Failed to save company logo.", err)
+	}
+	user, err := loadUserWithCompanies(actorID)
+	if err != nil {
+		return apperrors.NotFound("User not found.")
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Company logo updated.")
+}
+
+func DeleteProfileLogo(c *fiber.Ctx) error {
+	actorID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	if actorID == 0 {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	}
+	if err := config.DB.Model(&models.User{}).Where("id = ?", actorID).Update("company_logo_url", "").Error; err != nil {
+		return apperrors.Internal("Failed to remove company logo.", err)
+	}
+	user, err := loadUserWithCompanies(actorID)
+	if err != nil {
+		return apperrors.NotFound("User not found.")
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Company logo removed.")
+}
+
+type AddUserCompanyRequest struct {
+	Name      string `json:"name"`
+	IsDefault bool   `json:"is_default"`
+}
+
+func syncPrimaryCompany(tx *gorm.DB, userID uint) error {
+	var companies []models.UserCompany
+	if err := tx.Where("user_id = ?", userID).Order("is_default DESC, id ASC").Find(&companies).Error; err != nil {
+		return err
+	}
+	primary := ""
+	if len(companies) > 0 {
+		primary = companies[0].Name
+		if !companies[0].IsDefault {
+			_ = tx.Model(&models.UserCompany{}).Where("id = ?", companies[0].ID).Update("is_default", true).Error
+		}
+	}
+	return tx.Model(&models.User{}).Where("id = ?", userID).Update("company_name", primary).Error
+}
+
+func AddUserCompany(c *fiber.Ctx) error {
+	actorID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	if actorID == 0 {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	}
+	var req AddUserCompanyRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+	name := strings.TrimSpace(req.Name)
+	if len(name) < 2 {
+		return apperrors.BadRequest("Company name must be at least 2 characters.")
+	}
+	if len(name) > 200 {
+		return apperrors.BadRequest("Company name cannot exceed 200 characters.")
+	}
+
+	err := config.DB.Transaction(func(tx *gorm.DB) error {
+		// Seed legacy User.CompanyName into user_companies if none exist yet.
+		var count int64
+		if err := tx.Model(&models.UserCompany{}).Where("user_id = ?", actorID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			var u models.User
+			if err := tx.Select("id, company_name").First(&u, actorID).Error; err == nil {
+				if legacy := strings.TrimSpace(u.CompanyName); legacy != "" && !strings.EqualFold(legacy, name) {
+					_ = tx.Create(&models.UserCompany{
+						UserID:    actorID,
+						Name:      legacy,
+						IsDefault: true,
+					}).Error
+					count = 1
+				}
+			}
+		}
+
+		// Prevent duplicate company names per account.
+		var dup int64
+		if err := tx.Model(&models.UserCompany{}).
+			Where("user_id = ? AND LOWER(name) = LOWER(?)", actorID, name).
+			Count(&dup).Error; err != nil {
+			return err
+		}
+		if dup > 0 {
+			return apperrors.Conflict("This company name is already registered on your account.")
+		}
+
+		makeDefault := req.IsDefault || count == 0
+		if makeDefault {
+			_ = tx.Model(&models.UserCompany{}).Where("user_id = ?", actorID).Update("is_default", false).Error
+		}
+		company := models.UserCompany{
+			UserID:    actorID,
+			Name:      name,
+			IsDefault: makeDefault,
+		}
+		if err := tx.Create(&company).Error; err != nil {
+			return err
+		}
+		return syncPrimaryCompany(tx, actorID)
+	})
+	if err != nil {
+		return err
+	}
+
+	user, err := loadUserWithCompanies(actorID)
+	if err != nil {
+		return apperrors.NotFound("User not found.")
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusCreated, user, "Company added.")
+}
+
+func SetDefaultUserCompany(c *fiber.Ctx) error {
+	actorID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || id == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		var comp models.UserCompany
+		if err := tx.Where("id = ? AND user_id = ?", uint(id), actorID).First(&comp).Error; err != nil {
+			return apperrors.NotFound("Company not found.")
+		}
+		if err := tx.Model(&models.UserCompany{}).Where("user_id = ?", actorID).Update("is_default", false).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&comp).Update("is_default", true).Error; err != nil {
+			return err
+		}
+		return syncPrimaryCompany(tx, actorID)
+	})
+	if err != nil {
+		return err
+	}
+	user, err := loadUserWithCompanies(actorID)
+	if err != nil {
+		return apperrors.NotFound("User not found.")
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Default company updated.")
+}
+
+func DeleteUserCompany(c *fiber.Ctx) error {
+	actorID, _ := c.Locals(middleware.ContextUserIDKey).(uint)
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || id == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+	err = config.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("id = ? AND user_id = ?", uint(id), actorID).Delete(&models.UserCompany{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return apperrors.NotFound("Company not found.")
+		}
+		return syncPrimaryCompany(tx, actorID)
+	})
+	if err != nil {
+		return err
+	}
+	user, err := loadUserWithCompanies(actorID)
+	if err != nil {
+		return apperrors.NotFound("User not found.")
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Company removed.")
 }
 
 func ChangePassword(c *fiber.Ctx) error {

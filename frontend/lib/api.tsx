@@ -27,20 +27,57 @@ function extractErrorMessage(raw: string, status: number): string {
 }
 
 export type ApiError = Error & { status?: number };
+export type ApiRequestOptions = RequestInit & { timeoutMs?: number };
 
-export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const isFormData = options?.body instanceof FormData;
+export async function apiRequest<T>(path: string, options?: ApiRequestOptions): Promise<T> {
+  const { timeoutMs, signal: externalSignal, ...fetchOptions } = options ?? {};
+  const isFormData = fetchOptions.body instanceof FormData;
   const normalizedPath = path.startsWith('/api/v1') ? path.slice('/api/v1'.length) : path;
   const url = `${API_BASE}${normalizedPath.startsWith('/') ? '' : '/'}${normalizedPath}`;
 
-  const res = await fetch(url, {
-    ...options,
-    credentials: options?.credentials ?? 'include',
-    headers: {
-      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-      ...options?.headers,
-    },
-  });
+  const effectiveTimeout = timeoutMs ?? (isFormData ? 90_000 : 30_000);
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, effectiveTimeout);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...fetchOptions,
+      signal: controller.signal,
+      credentials: fetchOptions.credentials ?? 'include',
+      headers: {
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+        ...fetchOptions.headers,
+      },
+    });
+  } catch (err) {
+    if (timedOut) {
+      const timeoutErr = new Error(
+        `Request timed out after ${Math.round(effectiveTimeout / 1000)}s. Please try again.`
+      ) as ApiError;
+      timeoutErr.status = 408;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    globalThis.clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 
   if (!res.ok) {
     const raw = await res.text();

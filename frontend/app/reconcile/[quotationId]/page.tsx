@@ -238,23 +238,6 @@ export default function ReconcilePage() {
     }
   }
 
-  useEffect(() => {
-    let active = true;
-    async function loadRole() {
-      try {
-        const me = await apiRequest<{ role?: string; data?: { role?: string } }>("/api/v1/auth/me");
-        const r = String(me?.role ?? me?.data?.role ?? "").toUpperCase();
-        if (active && r) setUserRole(r);
-      } catch {
-        // Ignore; backend enforces 401/403 on mutations
-      }
-    }
-    loadRole();
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const canMutateReconciliation = userRole === "LANDOWNER" || userRole === "ADMIN";
   const pendingCount = items.filter(
     (i) =>
@@ -284,7 +267,7 @@ export default function ReconcilePage() {
                 disabled={rerunning || bulkLoading !== null}
                 className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
               >
-                {rerunning ? "Running Fuzzy Match..." : "Run Fuzzy Match"}
+                {rerunning ? "Running Smart Match..." : hasReconciledRecords ? "Re-run Smart Match" : "Smart Match"}
               </button>
               <button
                 type="button"
@@ -397,7 +380,7 @@ export default function ReconcilePage() {
           <h3 className="font-semibold text-sm text-white">Item Reconciliation Matches</h3>
           {!hasReconciledRecords && items.length > 0 && canMutateReconciliation && (
             <span className="text-xs text-amber-300">
-              Click &ldquo;Run Fuzzy Match&rdquo; above to generate matches.
+              Click &ldquo;Smart Match&rdquo; above to generate matches.
             </span>
           )}
         </div>

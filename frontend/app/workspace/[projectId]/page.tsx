@@ -14,10 +14,24 @@ interface MasterBOQItem {
   estimated_unit_price: number;
 }
 
+interface ActivityLogEntry {
+  id: number;
+  project_id: number;
+  action: string;
+  quotation_id?: number;
+  vendor_name: string;
+  actor_name: string;
+  actor_role: string;
+  summary: string;
+  created_at: string;
+}
+
 interface VendorQuotation {
   id: number;
   quotation_id: string;
   vendor_name: string;
+  vendor_logo_url?: string;
+  created_at?: string;
   total_quoted_amount: number;
   extraction_status: string;
   submitted_by_user_id: number | null;
@@ -66,6 +80,8 @@ function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQu
     id: Number(raw.id ?? raw.ID ?? idx + 1),
     quotation_id: String(raw.quotation_id ?? raw.QuotationID ?? ''),
     vendor_name: String(raw.vendor_name ?? raw.VendorName ?? 'Unknown Vendor'),
+    vendor_logo_url: raw.vendor_logo_url ? String(raw.vendor_logo_url) : undefined,
+    created_at: raw.created_at ? String(raw.created_at) : raw.CreatedAt ? String(raw.CreatedAt) : undefined,
     total_quoted_amount: Number(raw.total_quoted_amount ?? raw.TotalQuotedAmount ?? 0),
     extraction_status: String(raw.extraction_status ?? raw.ExtractionStatus ?? 'Completed'),
     submitted_by_user_id: subUserRaw != null ? Number(subUserRaw) : null,
@@ -138,6 +154,9 @@ export default function ProjectWorkspacePage() {
   const [error, setError] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
   const [reconcilingId, setReconcilingId] = useState<number | null>(null);
+  const [smartMatchingAll, setSmartMatchingAll] = useState(false);
+  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc'>('newest');
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
 
   const [boqFile, setBoqFile] = useState<File | null>(null);
   const [uploadingBoq, setUploadingBoq] = useState(false);
@@ -157,8 +176,12 @@ export default function ProjectWorkspacePage() {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiRequest<Record<string, unknown>>(`/api/v1/projects/${projectId}`);
+      const [data, actData] = await Promise.all([
+        apiRequest<Record<string, unknown>>(`/api/v1/projects/${projectId}`),
+        apiRequest<ActivityLogEntry[]>(`/api/v1/projects/${projectId}/activity`).catch(() => []),
+      ]);
       setProject(normalizeProjectDetail(data));
+      setActivityLogs(Array.isArray(actData) ? actData : []);
       try {
         localStorage.setItem('buildbid_active_project', projectId);
         localStorage.setItem('buildbid_active_project_id', projectId);
@@ -384,6 +407,29 @@ export default function ProjectWorkspacePage() {
     }
   };
 
+  const handleSmartMatchAll = async () => {
+    if (!projectId) return;
+    setSmartMatchingAll(true);
+    setError(null);
+    setInfoBanner(null);
+    try {
+      const res = await apiRequest<{
+        quotations_processed: number;
+        items_matched: number;
+        items_pending_review: number;
+        items_unmatched: number;
+      }>(`/api/v1/projects/${projectId}/smart-match`, { method: 'POST' });
+      setInfoBanner(
+        `Smart Match complete across ${res.quotations_processed} bid(s): ${res.items_matched} matched, ${res.items_pending_review} pending review, ${res.items_unmatched} unmatched.`
+      );
+      await loadProject();
+    } catch (err) {
+      setError(formatAccessError(err, 'Smart Match failed'));
+    } finally {
+      setSmartMatchingAll(false);
+    }
+  };
+
   const handleRunReconcile = async (quotationId: number) => {
     setReconcilingId(quotationId);
     setError(null);
@@ -393,7 +439,7 @@ export default function ProjectWorkspacePage() {
       });
       router.push(`/reconcile/${quotationId}`);
     } catch (err) {
-      setError(formatAccessError(err, 'Reconciliation failed'));
+      setError(formatAccessError(err, 'Smart Match failed'));
       setReconcilingId(null);
     }
   };
@@ -455,8 +501,34 @@ export default function ProjectWorkspacePage() {
     return false;
   };
 
-  const ownerQuotations = quotations.filter((q) => !isContractorQuotation(q));
-  const contractorQuotations = quotations.filter((q) => isContractorQuotation(q));
+  const sortQuotations = (list: VendorQuotation[]): VendorQuotation[] => {
+    const copy = [...list];
+    copy.sort((a, b) => {
+      switch (sortBy) {
+        case 'oldest': {
+          const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+          const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+          return ta !== tb ? ta - tb : a.id - b.id;
+        }
+        case 'name_asc':
+          return a.vendor_name.localeCompare(b.vendor_name) || b.id - a.id;
+        case 'total_asc':
+          return a.total_quoted_amount - b.total_quoted_amount || b.id - a.id;
+        case 'total_desc':
+          return b.total_quoted_amount - a.total_quoted_amount || b.id - a.id;
+        case 'newest':
+        default: {
+          const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+          const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+          return tb !== ta ? tb - ta : b.id - a.id;
+        }
+      }
+    });
+    return copy;
+  };
+
+  const ownerQuotations = sortQuotations(quotations.filter((q) => !isContractorQuotation(q)));
+  const contractorQuotations = sortQuotations(quotations.filter((q) => isContractorQuotation(q)));
 
   const renderQuotationRow = (q: VendorQuotation, source: 'owner' | 'contractor') => {
     const hasAnyRecord = q.quotation_items.some((item) => item.match_status !== null);
@@ -475,6 +547,14 @@ export default function ProjectWorkspacePage() {
       >
         <div>
           <div className="flex flex-wrap items-center gap-2">
+            {q.vendor_logo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={q.vendor_logo_url}
+                alt={q.vendor_name}
+                className="h-6 w-6 rounded-full object-cover border border-slate-700"
+              />
+            ) : null}
             <span className="font-semibold text-sm text-white">{q.vendor_name}</span>
             <span className="font-mono text-xs text-slate-400">{q.quotation_id}</span>
             <span
@@ -496,7 +576,7 @@ export default function ProjectWorkspacePage() {
             </span>
             {isMatched && (
               <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                Fuzzy Matched
+                Smart Matched
               </span>
             )}
             {hasPendingReview && (
@@ -529,10 +609,10 @@ export default function ProjectWorkspacePage() {
             }`}
           >
             {reconcilingId === q.id
-              ? 'Reconciling...'
+              ? 'Matching...'
               : isMatched
-              ? 'Re-run Fuzzy Match'
-              : 'Run Fuzzy Match'}
+              ? 'Re-run Smart Match'
+              : 'Smart Match'}
           </button>
           <Link
             href={`/reconcile/${q.id}`}
@@ -745,6 +825,42 @@ export default function ProjectWorkspacePage() {
         </form>
       </div>
 
+      {/* Single consistent toolbar: Smart Match All Bids + Bid List Sorting */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => void handleSmartMatchAll()}
+            disabled={smartMatchingAll || quotations.length === 0 || boqItems.length === 0}
+            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition"
+          >
+            {smartMatchingAll
+              ? 'Running Smart Match...'
+              : `Smart Match All Bids (${quotations.length})`}
+          </button>
+          <span className="text-xs text-slate-400">
+            Matches every bid against the {boqItems.length} Master BOQ items in one click.
+          </span>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <span className="text-slate-400">Sort bids:</span>
+          <select
+            value={sortBy}
+            onChange={(e) =>
+              setSortBy(e.target.value as 'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc')
+            }
+            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none"
+          >
+            <option value="newest">Newest First</option>
+            <option value="oldest">Oldest First</option>
+            <option value="name_asc">Company Name (A–Z)</option>
+            <option value="total_asc">Total Price (Low → High)</option>
+            <option value="total_desc">Total Price (High → Low)</option>
+          </select>
+        </label>
+      </div>
+
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
           <div>
@@ -752,7 +868,7 @@ export default function ProjectWorkspacePage() {
               Owner-Uploaded Quotations ({ownerQuotations.length})
             </h2>
             <p className="text-xs text-slate-400">
-              Uploaded by you in this workspace. Automatically fuzzy-matched against the{' '}
+              Uploaded by you in this workspace. Automatically matched against the{' '}
               {boqItems.length} Master BOQ items on upload.
             </p>
           </div>
@@ -773,8 +889,8 @@ export default function ProjectWorkspacePage() {
             </h2>
             <p className="text-xs text-slate-400">
               Submitted by contractors via the Contractor Portal. Click{' '}
-              <span className="text-emerald-400 font-medium">Run Fuzzy Match</span> to reconcile
-              against the {boqItems.length} Master BOQ items.
+              <span className="text-emerald-400 font-medium">Smart Match</span> above to match all
+              bids at once.
             </p>
           </div>
 
@@ -787,6 +903,54 @@ export default function ProjectWorkspacePage() {
           )}
         </section>
       </div>
+
+      {/* Activity Log */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-base font-bold text-white">Activity Log ({activityLogs.length})</h2>
+            <p className="text-xs text-slate-400">
+              Tracks which bids were added, deleted, or matched for this tender and when.
+            </p>
+          </div>
+        </div>
+        {activityLogs.length === 0 ? (
+          <p className="text-sm text-slate-400 py-2">No bid activity recorded yet.</p>
+        ) : (
+          <div className="divide-y divide-slate-800 max-h-80 overflow-y-auto">
+            {activityLogs.map((entry) => {
+              const badgeClass =
+                entry.action === 'BID_ADDED'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  : entry.action === 'BID_DELETED'
+                  ? 'bg-red-500/15 text-red-300 border-red-500/30'
+                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+              const label =
+                entry.action === 'BID_ADDED'
+                  ? 'Bid Added'
+                  : entry.action === 'BID_DELETED'
+                  ? 'Bid Deleted'
+                  : 'Smart Match';
+              return (
+                <div key={entry.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${badgeClass}`}>
+                      {label}
+                    </span>
+                    <span className="text-slate-200 font-medium">{entry.summary}</span>
+                    {entry.actor_name && (
+                      <span className="text-slate-500">by {entry.actor_name}</span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-slate-500 font-mono shrink-0">
+                    {new Date(entry.created_at).toLocaleString()}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
         <h2 className="text-base font-bold text-white">Master BOQ Items ({boqItems.length})</h2>

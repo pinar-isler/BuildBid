@@ -190,15 +190,22 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrFileRequired)
 	}
 
+	if fileHeader.Size <= 0 || fileHeader.Size > services.MaxUploadBytes {
+		return apperrors.BadRequest("Uploaded file size is invalid or exceeds 25 MB limit.")
+	}
+
 	f, err := fileHeader.Open()
 	if err != nil {
 		return apperrors.Internal("Failed to open uploaded Tapu file.", err)
 	}
 	defer f.Close()
 
-	rawBytes, err := io.ReadAll(f)
+	rawBytes, err := io.ReadAll(io.LimitReader(f, services.MaxUploadBytes+1))
 	if err != nil {
 		return apperrors.Internal("Failed to read uploaded Tapu file.", err)
+	}
+	if _, valErr := services.ValidateUpload(fileHeader.Filename, rawBytes, services.PurposeTitleDeed); valErr != nil {
+		return valErr
 	}
 
 	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))

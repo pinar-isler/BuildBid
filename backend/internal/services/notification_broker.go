@@ -26,16 +26,19 @@ func (b *NotificationBroker) Subscribe(userID uint) (chan models.Notification, f
 	b.subscribers[userID][ch] = struct{}{}
 	b.mu.Unlock()
 
+	var once sync.Once
 	cleanup := func() {
-		b.mu.Lock()
-		if subs, ok := b.subscribers[userID]; ok {
-			delete(subs, ch)
-			if len(subs) == 0 {
-				delete(b.subscribers, userID)
+		once.Do(func() {
+			b.mu.Lock()
+			if subs, ok := b.subscribers[userID]; ok {
+				delete(subs, ch)
+				if len(subs) == 0 {
+					delete(b.subscribers, userID)
+				}
 			}
-		}
-		b.mu.Unlock()
-		close(ch)
+			b.mu.Unlock()
+			close(ch)
+		})
 	}
 
 	return ch, cleanup

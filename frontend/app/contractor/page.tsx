@@ -15,11 +15,52 @@ interface TenderSummary {
   joined?: boolean;
 }
 
+interface UserCompany {
+  id: number;
+  name: string;
+  logo_url?: string;
+  is_default: boolean;
+}
+
 interface AuthUser {
   id?: number | string;
   email?: string;
   full_name?: string;
   company_name?: string;
+  company_logo_url?: string;
+  companies?: UserCompany[];
+}
+
+interface InventoryItem {
+  id: number;
+  item_code: string;
+  item_name: string;
+  category?: string;
+  unit: string;
+  stock_quantity: number;
+  unit_price: number;
+  currency: string;
+  is_available: boolean;
+}
+
+interface PrecheckResult {
+  filename: string;
+  extraction_source: string;
+  inventory_size: number;
+  total_items: number;
+  matched_count: number;
+  missing_count: number;
+  can_submit: boolean;
+  requires_inventory: boolean;
+  items: {
+    raw_description: string;
+    quantity: number;
+    unit: string;
+    in_inventory: boolean;
+    match_type: string;
+    matched_item_name?: string;
+    stock_quantity?: number;
+  }[];
 }
 
 const FEED_POLL_MS = 15_000;
@@ -76,12 +117,39 @@ export default function ContractorPortalPage() {
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [joiningId, setJoiningId] = useState<number | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [vendorName, setVendorName] = useState('');
   const [quoteFiles, setQuoteFiles] = useState<File[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const feedInFlightRef = useRef(false);
+
+  // Contractor Warehouse / Material Inventory state
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [invLoading, setInvLoading] = useState(false);
+  const [invCode, setInvCode] = useState('');
+  const [invName, setInvName] = useState('');
+  const [invUnit, setInvUnit] = useState('adet');
+  const [invStock, setInvStock] = useState('');
+  const [invPrice, setInvPrice] = useState('');
+  const [invMsg, setInvMsg] = useState<string | null>(null);
+  const [invErr, setInvErr] = useState<string | null>(null);
+  const [prechecking, setPrechecking] = useState(false);
+  const [precheckResult, setPrecheckResult] = useState<PrecheckResult | null>(null);
+
+  const loadInventory = useCallback(async () => {
+    setInvLoading(true);
+    try {
+      const items = await apiRequest<InventoryItem[]>('/api/v1/contractor/inventory');
+      setInventory(Array.isArray(items) ? items : []);
+    } catch {
+      // ignore initial error if unauthenticated
+    } finally {
+      setInvLoading(false);
+    }
+  }, []);
 
   const loadJoinedTenders = useCallback(async () => {
     try {
@@ -105,6 +173,8 @@ export default function ContractorPortalPage() {
   }, []);
 
   const loadFeed = useCallback(async () => {
+    if (feedInFlightRef.current) return;
+    feedInFlightRef.current = true;
     try {
       const rawFeed = await apiRequest<Record<string, unknown>[]>('/api/v1/projects/feed?limit=50');
       const items = Array.isArray(rawFeed) ? rawFeed.map(normalizeTender) : [];
@@ -129,6 +199,7 @@ export default function ContractorPortalPage() {
     } catch (err) {
       setFeedError(formatAccessError(err, 'Unable to load live tender feed.'));
     } finally {
+      feedInFlightRef.current = false;
       setFeedLoading(false);
     }
   }, []);
@@ -140,7 +211,12 @@ export default function ContractorPortalPage() {
       try {
         const me = await apiRequest<AuthUser>('/api/v1/auth/me');
         if (!active) return;
-        const preferredName = (me.company_name || me.full_name || '').trim();
+        setAuthUser(me);
+        const companies = Array.isArray(me.companies) ? me.companies : [];
+        const preferredName =
+          companies.length > 0
+            ? (companies.find((c) => c.is_default)?.name || companies[0].name).trim()
+            : (me.company_name || me.full_name || '').trim();
         if (preferredName) {
           setVendorName((prev) => prev || preferredName);
         }
@@ -148,7 +224,7 @@ export default function ContractorPortalPage() {
         // ignore
       }
       if (!active) return;
-      await Promise.all([loadJoinedTenders(), loadFeed()]);
+      await Promise.all([loadJoinedTenders(), loadFeed(), loadInventory()]);
     })();
 
     const pollTimer = window.setInterval(() => {
@@ -320,12 +396,102 @@ export default function ContractorPortalPage() {
     }
   };
 
+  const handleAddInventoryItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!invName.trim()) {
+      setInvErr('Material name is required.');
+      return;
+    }
+    setInvErr(null);
+    setInvMsg(null);
+    try {
+      await apiRequest<InventoryItem>('/api/v1/contractor/inventory', {
+        method: 'POST',
+        body: JSON.stringify({
+          item_code: invCode.trim(),
+          item_name: invName.trim(),
+          unit: invUnit.trim() || 'adet',
+          stock_quantity: Number(invStock) || 0,
+          unit_price: Number(invPrice) || 0,
+          currency: 'TRY',
+          is_available: true,
+        }),
+      });
+      setInvCode('');
+      setInvName('');
+      setInvStock('');
+      setInvPrice('');
+      setInvMsg('Material saved to your warehouse table.');
+      setPrecheckResult(null);
+      await loadInventory();
+    } catch (err) {
+      setInvErr(err instanceof Error ? err.message : 'Failed to save material.');
+    }
+  };
+
+  const handleDeleteInventoryItem = async (id: number) => {
+    setInvErr(null);
+    try {
+      await apiRequest(`/api/v1/contractor/inventory/${id}`, { method: 'DELETE' });
+      setPrecheckResult(null);
+      await loadInventory();
+    } catch (err) {
+      setInvErr(err instanceof Error ? err.message : 'Failed to delete material.');
+    }
+  };
+
+  const handleUploadInventoryCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setInvErr(null);
+    setInvMsg(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await apiRequest<{ imported: number }>('/api/v1/contractor/inventory/upload-csv', {
+        method: 'POST',
+        body: fd,
+      });
+      setInvMsg(`Imported ${res.imported} material row(s) from ${file.name}.`);
+      setPrecheckResult(null);
+      await loadInventory();
+    } catch (err) {
+      setInvErr(err instanceof Error ? err.message : 'Failed to import CSV.');
+    }
+  };
+
+  const handlePrecheckDocument = async () => {
+    if (quoteFiles.length === 0) return;
+    setPrechecking(true);
+    setError(null);
+    setPrecheckResult(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', quoteFiles[0]);
+      const res = await apiRequest<PrecheckResult>('/api/v1/contractor/inventory/precheck', {
+        method: 'POST',
+        body: fd,
+      });
+      setPrecheckResult(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Pre-check failed.');
+    } finally {
+      setPrechecking(false);
+    }
+  };
+
   const handleUploadQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTender) return;
 
     if (!vendorName.trim() || quoteFiles.length === 0) {
-      setError('Enter your company name and select one or more quotation documents (.pdf, .png, .jpg, .jpeg, or .csv).');
+      setError('Select your company and one or more quotation documents (.pdf, .png, .jpg, .jpeg, or .csv).');
+      return;
+    }
+
+    if (inventory.length > 0 && precheckResult && !precheckResult.can_submit) {
+      setError('Some items in this document are missing from your warehouse material table. Add missing items before submitting.');
       return;
     }
 
@@ -615,14 +781,57 @@ export default function ContractorPortalPage() {
                 <label className="block text-xs font-medium text-slate-400 mb-1">
                   Contractor / Company Name
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={vendorName}
-                  onChange={(e) => setVendorName(e.target.value)}
-                  placeholder="e.g. Kaya Construction Ltd."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-                />
+                {(() => {
+                  const companies = Array.isArray(authUser?.companies) ? authUser.companies : [];
+                  if (companies.length > 1) {
+                    return (
+                      <div className="flex items-center gap-2">
+                        {authUser?.company_logo_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={authUser.company_logo_url}
+                            alt={vendorName}
+                            className="h-9 w-9 rounded-lg object-cover border border-slate-700 shrink-0"
+                          />
+                        ) : null}
+                        <select
+                          value={vendorName}
+                          onChange={(e) => setVendorName(e.target.value)}
+                          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+                        >
+                          {companies.map((c) => (
+                            <option key={c.id || c.name} value={c.name}>
+                              {c.name}{c.is_default ? ' (Default)' : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="flex items-center gap-2">
+                      {authUser?.company_logo_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={authUser.company_logo_url}
+                          alt={vendorName}
+                          className="h-9 w-9 rounded-lg object-cover border border-slate-700 shrink-0"
+                        />
+                      ) : null}
+                      <input
+                        type="text"
+                        required
+                        readOnly
+                        value={vendorName}
+                        placeholder="Auto-filled from your account"
+                        className="w-full rounded-xl border border-slate-700 bg-slate-950/70 px-4 py-2.5 text-sm text-slate-200 focus:outline-none cursor-not-allowed"
+                      />
+                    </div>
+                  );
+                })()}
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Auto-populated from your account ({(authUser?.companies?.length ?? 0) > 1 ? 'choose among your registered companies' : 'manage company & logo in Profile'}).
+                </p>
               </div>
 
               <div>
@@ -646,7 +855,10 @@ export default function ContractorPortalPage() {
                       <span>{quoteFiles.length} file(s) queued</span>
                       <button
                         type="button"
-                        onClick={() => setQuoteFiles([])}
+                        onClick={() => {
+                          setQuoteFiles([]);
+                          setPrecheckResult(null);
+                        }}
                         className="text-red-300 hover:underline"
                       >
                         Clear all
@@ -660,9 +872,10 @@ export default function ContractorPortalPage() {
                         <span className="truncate">{file.name}</span>
                         <button
                           type="button"
-                          onClick={() =>
-                            setQuoteFiles((prev) => prev.filter((_, i) => i !== idx))
-                          }
+                          onClick={() => {
+                            setQuoteFiles((prev) => prev.filter((_, i) => i !== idx));
+                            setPrecheckResult(null);
+                          }}
                           className="text-slate-400 hover:text-red-300 px-1.5"
                           aria-label={`Remove ${file.name}`}
                         >
@@ -674,10 +887,70 @@ export default function ContractorPortalPage() {
                 )}
               </div>
 
+              {/* Inventory pre-check results */}
+              {quoteFiles.length > 0 && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-white">
+                        Warehouse Pre-Check ({inventory.length} items in your inventory)
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Verify whether items in <span className="text-slate-200">{quoteFiles[0].name}</span> exist in your material table before submitting.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handlePrecheckDocument()}
+                      disabled={prechecking}
+                      className="rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3.5 py-1.5 text-xs font-semibold text-white transition"
+                    >
+                      {prechecking ? 'Checking...' : 'Check Against My Inventory'}
+                    </button>
+                  </div>
+
+                  {precheckResult && (
+                    <div className="space-y-2">
+                      <div
+                        className={`rounded-lg border px-3 py-2 text-xs ${
+                          precheckResult.can_submit
+                            ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
+                            : 'border-amber-500/40 bg-amber-950/40 text-amber-200'
+                        }`}
+                      >
+                        {precheckResult.can_submit
+                          ? `All ${precheckResult.total_items} item(s) found in your warehouse table. Ready to submit!`
+                          : `${precheckResult.matched_count} of ${precheckResult.total_items} item(s) matched; ${precheckResult.missing_count} missing from your inventory.`}
+                      </div>
+                      <div className="max-h-44 overflow-y-auto divide-y divide-slate-800 text-[11px]">
+                        {precheckResult.items.map((item, idx) => (
+                          <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
+                            <span className="text-slate-200 truncate">{item.raw_description}</span>
+                            {item.in_inventory ? (
+                              <span className="shrink-0 rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-emerald-300">
+                                In stock ({item.matched_item_name})
+                              </span>
+                            ) : (
+                              <span className="shrink-0 rounded bg-red-500/15 border border-red-500/30 px-2 py-0.5 text-red-300">
+                                Missing
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  disabled={submitting || quoteFiles.length === 0}
+                  disabled={
+                    submitting ||
+                    quoteFiles.length === 0 ||
+                    (inventory.length > 0 && precheckResult !== null && !precheckResult.can_submit)
+                  }
                   className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white transition"
                 >
                   {submitting
@@ -691,6 +964,120 @@ export default function ContractorPortalPage() {
           )}
         </section>
       </div>
+
+      {/* Contractor Warehouse / Material Inventory Table */}
+      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+          <div>
+            <h2 className="text-lg font-bold text-white">
+              My Material Inventory / Warehouse ({inventory.length})
+            </h2>
+            <p className="text-xs text-slate-400">
+              Your private material table. Uploaded PDF/CSV bid items are checked against this table before submission.
+            </p>
+          </div>
+          <label className="cursor-pointer rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-200 transition">
+            Import CSV
+            <input
+              type="file"
+              accept=".csv"
+              onChange={(e) => void handleUploadInventoryCSV(e)}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        {invErr && (
+          <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-3.5 py-2 text-xs text-red-200">
+            {invErr}
+          </div>
+        )}
+        {invMsg && (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3.5 py-2 text-xs text-emerald-200">
+            {invMsg}
+          </div>
+        )}
+
+        <form onSubmit={handleAddInventoryItem} className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
+          <input
+            type="text"
+            value={invCode}
+            onChange={(e) => setInvCode(e.target.value)}
+            placeholder="Code (optional)"
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+          />
+          <input
+            type="text"
+            required
+            value={invName}
+            onChange={(e) => setInvName(e.target.value)}
+            placeholder="Material name (e.g. C30 Beton)"
+            className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+          />
+          <input
+            type="text"
+            value={invUnit}
+            onChange={(e) => setInvUnit(e.target.value)}
+            placeholder="Unit (m3, ton, adet)"
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+          />
+          <input
+            type="number"
+            step="any"
+            value={invStock}
+            onChange={(e) => setInvStock(e.target.value)}
+            placeholder="Stock qty"
+            className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="rounded-xl bg-amber-500 hover:bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950 transition"
+          >
+            + Add Material
+          </button>
+        </form>
+
+        {invLoading ? (
+          <p className="text-xs text-slate-400 py-3">Loading inventory...</p>
+        ) : inventory.length === 0 ? (
+          <p className="text-xs text-slate-500 py-3">
+            Your warehouse table is empty. Add materials manually above or import a CSV file.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="border-b border-slate-800 text-slate-400 uppercase">
+                <tr>
+                  <th className="py-2 pr-3">Code</th>
+                  <th className="py-2 pr-3">Material Name</th>
+                  <th className="py-2 pr-3">Unit</th>
+                  <th className="py-2 pr-3 text-right">Stock</th>
+                  <th className="py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {inventory.map((it) => (
+                  <tr key={it.id}>
+                    <td className="py-2 pr-3 font-mono text-amber-300">{it.item_code || '—'}</td>
+                    <td className="py-2 pr-3 font-medium text-white">{it.item_name}</td>
+                    <td className="py-2 pr-3">{it.unit}</td>
+                    <td className="py-2 pr-3 text-right font-mono">{it.stock_quantity}</td>
+                    <td className="py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteInventoryItem(it.id)}
+                        className="text-red-300 hover:text-red-200 text-[11px] hover:underline"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </main>
   );
 }

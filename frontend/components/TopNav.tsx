@@ -11,6 +11,8 @@ interface SessionUser {
   full_name: string;
   email: string;
   role: string;
+  company_name?: string;
+  company_logo_url?: string;
 }
 
 interface NotificationItem {
@@ -47,6 +49,9 @@ export default function TopNav() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [liveToast, setLiveToast] = useState<NotificationItem | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const notifInFlightRef = useRef(false);
+  const userRoleRef = useRef<string>('');
+  const lastFetchedPathRef = useRef<string>('');
 
   const showToast = useCallback((item: NotificationItem) => {
     setLiveToast(item);
@@ -60,8 +65,15 @@ export default function TopNav() {
   }, []);
 
   const fetchNotificationsOnly = useCallback(async () => {
+    if (notifInFlightRef.current) return;
+    notifInFlightRef.current = true;
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 10_000);
     try {
-      const nRes = await fetch(`${API_BASE}/notifications`, { credentials: 'include' });
+      const nRes = await fetch(`${API_BASE}/notifications`, {
+        credentials: 'include',
+        signal: ctrl.signal,
+      });
       if (!nRes.ok) return;
       const nJson = await nRes.json();
       const items: NotificationItem[] = Array.isArray(nJson?.data) ? nJson.data : [];
@@ -71,24 +83,35 @@ export default function TopNav() {
       setUnreadCount(typeof metaUnread === 'number' ? metaUnread : computedUnread);
     } catch {
       // ignore transient network errors
+    } finally {
+      window.clearTimeout(t);
+      notifInFlightRef.current = false;
     }
   }, []);
 
   const fetchSessionAndNotifications = useCallback(async () => {
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 10_000);
     try {
-      const meRes = await fetch(`${API_BASE}/auth/me`, { credentials: 'include' });
+      const meRes = await fetch(`${API_BASE}/auth/me`, {
+        credentials: 'include',
+        signal: ctrl.signal,
+      });
       if (!meRes.ok) {
         setNotifications([]);
         setUnreadCount(0);
         setNotifOpen(false);
         setUser(null);
+        userRoleRef.current = '';
         return;
       }
       const meJson = await meRes.json();
       const sessionUser: SessionUser | null = meJson?.data || meJson || null;
       setUser(sessionUser);
+      const resolvedRole = String(sessionUser?.role || '').toUpperCase();
+      userRoleRef.current = resolvedRole;
 
-      if (String(sessionUser?.role || '').toUpperCase() === 'CONTRACTOR') {
+      if (resolvedRole === 'CONTRACTOR') {
         localStorage.removeItem('buildbid_active_project');
         localStorage.removeItem('buildbid_active_project_id');
         setActiveProjectId(null);
@@ -97,28 +120,40 @@ export default function TopNav() {
       await fetchNotificationsOnly();
     } catch {
       // ignore transient network errors
+    } finally {
+      window.clearTimeout(t);
     }
   }, [fetchNotificationsOnly]);
 
+  const projectParam = params?.projectId ? String(params.projectId) : null;
+
   useEffect(() => {
-    const projectParam = params?.projectId ? String(params.projectId) : null;
-    const timer = setTimeout(() => {
+    if (pathname?.startsWith('/login') || pathname?.startsWith('/signup')) return;
+    if (lastFetchedPathRef.current !== pathname) {
+      lastFetchedPathRef.current = pathname || '';
       void fetchSessionAndNotifications();
-      const currentRole = String(user?.role || '').toUpperCase();
-      if (currentRole === 'CONTRACTOR') {
-        setActiveProjectId(null);
-        return;
-      }
-      if (projectParam) {
-        setActiveProjectId(projectParam);
-        localStorage.setItem('buildbid_active_project', projectParam);
-      } else {
-        const saved = localStorage.getItem('buildbid_active_project');
-        setActiveProjectId(saved || null);
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [pathname, params, fetchSessionAndNotifications, user?.role]);
+    }
+    if (userRoleRef.current === 'CONTRACTOR') {
+      setActiveProjectId(null);
+      return;
+    }
+    if (projectParam) {
+      setActiveProjectId(projectParam);
+      localStorage.setItem('buildbid_active_project', projectParam);
+    } else {
+      const saved = localStorage.getItem('buildbid_active_project');
+      setActiveProjectId(saved || null);
+    }
+  }, [pathname, projectParam, fetchSessionAndNotifications]);
+
+  // Listen for profile updates (logo/name change) from /profile page.
+  useEffect(() => {
+    const onProfileUpdated = () => {
+      void fetchSessionAndNotifications();
+    };
+    window.addEventListener('profile:updated', onProfileUpdated);
+    return () => window.removeEventListener('profile:updated', onProfileUpdated);
+  }, [fetchSessionAndNotifications]);
 
   // Live SSE stream + visibility-aware fallback polling when signed in.
   useEffect(() => {
@@ -137,11 +172,13 @@ export default function TopNav() {
             return next;
           });
           showToast(incoming);
-          window.dispatchEvent(new Event('notifications:refresh'));
         } catch {
           // ignore malformed SSE payload
         }
       });
+      es.onerror = () => {
+        // Browser auto-reconnects; fallback poll covers transient drops.
+      };
     } catch {
       // SSE unsupported or blocked; fallback poll below still runs
     }
@@ -150,7 +187,7 @@ export default function TopNav() {
       if (document.visibilityState === 'visible') {
         void fetchNotificationsOnly();
       }
-    }, 15_000);
+    }, 30_000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -261,6 +298,7 @@ export default function TopNav() {
   };
 
   const role = String(user?.role || '').toUpperCase() || null;
+  const unreadChatCount = notifications.filter((n) => !n.is_read && n.type === 'CHAT_MESSAGE').length;
   const navLinks =
     role === 'LANDOWNER' && activeProjectId
       ? [
@@ -294,13 +332,18 @@ export default function TopNav() {
             {role && (
               <Link
                 href="/chat"
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition inline-flex items-center gap-1.5 ${
                   pathname?.startsWith('/chat')
                     ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
                 }`}
               >
                 Chat
+                {unreadChatCount > 0 && (
+                  <span className="inline-flex items-center justify-center rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-slate-950">
+                    {unreadChatCount}
+                  </span>
+                )}
               </Link>
             )}
 
@@ -417,7 +460,27 @@ export default function TopNav() {
                   </div>
                 )}
 
-                <span className="text-xs text-slate-300 hidden sm:inline">{user.full_name}</span>
+                <Link
+                  href="/profile"
+                  className="inline-flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-800 transition"
+                  title="Company Profile & Logo"
+                >
+                  {user.company_logo_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={user.company_logo_url}
+                      alt={user.company_name || user.full_name}
+                      className="h-6 w-6 rounded-full object-cover border border-slate-700"
+                    />
+                  ) : (
+                    <span className="h-6 w-6 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-[10px] font-bold text-amber-400">
+                      {(user.company_name || user.full_name || 'U').slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span className="text-xs text-slate-200 hidden sm:inline">
+                    {user.full_name}
+                  </span>
+                </Link>
                 <span
                   className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
                     role === 'ADMIN'

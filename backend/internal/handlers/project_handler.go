@@ -97,9 +97,9 @@ func CreateProject(c *fiber.Ctx) error {
 
 	CreateNotification(
 		userID,
+		models.NotificationTenderCreated,
 		"Tender Workspace Created",
 		"Created tender "+project.ProjectID+" ("+project.Title+").",
-		"success",
 		"/workspace/"+strconv.FormatUint(uint64(project.ID), 10),
 	)
 
@@ -307,7 +307,12 @@ func GetProjectByID(c *fiber.Ctx) error {
 
 	var full models.ProcurementProject
 	err = config.DB.
-		Preload("MasterBOQItems").
+		Preload("MasterBOQItems", func(db *gorm.DB) *gorm.DB {
+			return db.Order("id ASC")
+		}).
+		Preload("VendorQuotations", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at DESC, id DESC")
+		}).
 		Preload("VendorQuotations.QuotationItems.ReconciliationRecord").
 		Preload("TitleDeedRecord.ShareholderEquities").
 		First(&full, project.ID).Error
@@ -375,6 +380,10 @@ func DeleteProject(c *fiber.Ctx) error {
 			return err
 		}
 
+		if err := tx.Where("project_id = ?", pid).Delete(&models.Notification{}).Error; err != nil {
+			return err
+		}
+
 		return tx.Unscoped().Delete(project).Error
 	})
 
@@ -384,9 +393,9 @@ func DeleteProject(c *fiber.Ctx) error {
 
 	CreateNotification(
 		userID,
+		"TENDER_DELETED",
 		"Tender Workspace Deleted",
 		"Deleted tender "+project.ProjectID+" ("+project.Title+").",
-		"warning",
 		"/",
 	)
 

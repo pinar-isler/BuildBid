@@ -24,13 +24,21 @@ export async function proxy(request: NextRequest) {
   }
 
   try {
-    const meRes = await fetch(`${API_BASE}/auth/me`, {
-      method: 'GET',
-      headers: {
-        Cookie: cookieHeader,
-      },
-      cache: 'no-store',
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    let meRes: Response;
+    try {
+      meRes = await fetch(`${API_BASE}/auth/me`, {
+        method: 'GET',
+        headers: {
+          Cookie: cookieHeader,
+        },
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     if (!meRes.ok) {
       if (isAuthPage) {

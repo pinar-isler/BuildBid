@@ -3,9 +3,11 @@ package config
 import (
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"buildbid/backend/internal/models"
+
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -19,8 +21,13 @@ func ConnectDatabase() {
 		log.Fatal("DATABASE_URL environment variable is not set")
 	}
 
+	logLevel := logger.Warn
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("DB_LOG_LEVEL")), "info") {
+		logLevel = logger.Info
+	}
+
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Info),
+		Logger: logger.Default.LogMode(logLevel),
 	})
 	if err != nil {
 		log.Fatalf("Failed to connect to database: %v", err)
@@ -34,9 +41,11 @@ func ConnectDatabase() {
 	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetMaxOpenConns(100)
 	sqlDB.SetConnMaxLifetime(time.Hour)
+	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
 
 	if err := db.AutoMigrate(
 		&models.User{},
+		&models.UserCompany{},
 		&models.ProcurementProject{},
 		&models.ProjectParticipant{},
 		&models.TitleDeedRecord{},
@@ -47,6 +56,8 @@ func ConnectDatabase() {
 		&models.ReconciliationRecord{},
 		&models.Notification{},
 		&models.ChatMessage{},
+		&models.ActivityLog{},
+		&models.ContractorInventoryItem{},
 	); err != nil {
 		log.Fatalf("Failed to migrate database schema: %v", err)
 	}

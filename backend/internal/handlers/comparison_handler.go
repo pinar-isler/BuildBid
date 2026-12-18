@@ -58,7 +58,7 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 	}
 
 	var boqItems []models.MasterBOQItem
-	if err := config.DB.Where("procurement_project_id = ?", project.ID).Find(&boqItems).Error; err != nil {
+	if err := config.DB.Where("procurement_project_id = ?", project.ID).Order("id ASC").Find(&boqItems).Error; err != nil {
 		return apperrors.Internal("Failed to load Master BOQ items.", err)
 	}
 
@@ -66,6 +66,7 @@ func GetComparisonMatrix(c *fiber.Ctx) error {
 	if err := config.DB.
 		Preload("QuotationItems.ReconciliationRecord").
 		Where("procurement_project_id = ?", project.ID).
+		Order("created_at DESC, id DESC").
 		Find(&quotations).Error; err != nil {
 		return apperrors.Internal("Failed to load vendor quotations.", err)
 	}
