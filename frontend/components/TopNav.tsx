@@ -73,7 +73,11 @@ export default function TopNav() {
   }, [fetchNotifications, resetNotifications]);
 
   useEffect(() => {
-    if (pathname?.startsWith('/login') || pathname?.startsWith('/signup')) {
+    if (
+      pathname?.startsWith('/login') ||
+      pathname?.startsWith('/signup') ||
+      pathname?.startsWith('/forgot-password')
+    ) {
       return;
     }
     const timer = setTimeout(() => {
@@ -115,7 +119,11 @@ export default function TopNav() {
     };
   }, [fetchSessionAndNotifications]);
 
-  if (pathname?.startsWith('/login') || pathname?.startsWith('/signup')) {
+  if (
+    pathname?.startsWith('/login') ||
+    pathname?.startsWith('/signup') ||
+    pathname?.startsWith('/forgot-password')
+  ) {
     return null;
   }
 
