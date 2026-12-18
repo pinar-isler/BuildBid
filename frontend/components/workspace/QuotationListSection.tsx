@@ -15,6 +15,7 @@ interface QuotationListSectionProps {
   currency: string;
   reconcilingId: number | null;
   deletingQuoteId: number | null;
+  headerAction?: React.ReactNode;
   onRunReconcile: (quotationId: number) => void;
   onDeleteQuotation: (quotationId: number) => Promise<void>;
 }
@@ -28,6 +29,7 @@ export function QuotationListSection({
   currency,
   reconcilingId,
   deletingQuoteId,
+  headerAction,
   onRunReconcile,
   onDeleteQuotation,
 }: QuotationListSectionProps) {
@@ -35,11 +37,14 @@ export function QuotationListSection({
 
   return (
     <Card className="p-6 space-y-4">
-      <div>
-        <h2 className="text-base font-bold text-white">
-          {title} ({quotations.length})
-        </h2>
-        <p className="text-xs text-slate-400">{subtitle}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-white">
+            {title} ({quotations.length})
+          </h2>
+          <p className="text-xs text-slate-400">{subtitle}</p>
+        </div>
+        {headerAction}
       </div>
 
       {quotations.length === 0 ? (
@@ -85,7 +90,7 @@ export function QuotationListSection({
                     </span>
                     {isMatched && (
                       <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                        Fuzzy Matched
+                        Smart Matched
                       </span>
                     )}
                     {hasPendingReview && (
@@ -117,9 +122,9 @@ export function QuotationListSection({
                     {reconcilingId === q.id ? (
                       <ButtonSpinner />
                     ) : isMatched ? (
-                      'Re-run Fuzzy Match'
+                      'Re-run Smart Match'
                     ) : (
-                      'Run Fuzzy Match'
+                      'Run Smart Match'
                     )}
                   </button>
                   <Link

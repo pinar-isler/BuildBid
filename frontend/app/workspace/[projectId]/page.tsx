@@ -106,6 +106,7 @@ export default function ProjectWorkspacePage() {
   const [deleting, setDeleting] = useState(false);
   const [deletingQuoteId, setDeletingQuoteId] = useState<number | null>(null);
   const [reviewCount, setReviewCount] = useState(0);
+  const [smartMatchingAll, setSmartMatchingAll] = useState(false);
 
   const notify = (message: string, variant: ToastVariant = 'info') => {
     setToast({ message, variant });
@@ -234,7 +235,7 @@ export default function ProjectWorkspacePage() {
           isCached
             ? `Identical document already exists in this project${qCode ? ` (${qCode})` : ''}.`
             : isAutoReconciled
-            ? `Uploaded and automatically fuzzy-matched quotation "${files[0].name}"${qCode ? ` (${qCode})` : ''}.`
+            ? `Uploaded and automatically smart-matched quotation "${files[0].name}"${qCode ? ` (${qCode})` : ''}.`
             : `Uploaded quotation "${files[0].name}"${qCode ? ` (${qCode})` : ''}.`,
           'success'
         );
@@ -261,7 +262,7 @@ export default function ProjectWorkspacePage() {
         } else {
           notify(
             `Batch upload complete: ${res.succeeded} of ${res.total} quotation(s) uploaded${
-              autoMatched > 0 ? ` (${autoMatched} auto-fuzzy-matched)` : ''
+              autoMatched > 0 ? ` (${autoMatched} auto-smart-matched)` : ''
             }.`,
             'success'
           );
@@ -285,6 +286,27 @@ export default function ProjectWorkspacePage() {
     } catch (err) {
       notify(formatAccessError(err, 'Reconciliation failed'), 'error');
       setReconcilingId(null);
+    }
+  };
+
+  const handleSmartMatchAll = async () => {
+    if (!project || smartMatchingAll) return;
+    setSmartMatchingAll(true);
+    try {
+      const res = await apiRequest<{
+        processed_quotations?: number;
+        total_items?: number;
+        matched_items?: number;
+      }>(`/projects/${project.id}/smart-match`, { method: 'POST' });
+      notify(
+        `Smart Match complete across ${res?.processed_quotations ?? 0} quotation(s): ${res?.matched_items ?? 0} item(s) matched.`,
+        'success'
+      );
+      await loadProject();
+    } catch (err) {
+      notify(formatAccessError(err, 'Bulk Smart Match failed'), 'error');
+    } finally {
+      setSmartMatchingAll(false);
     }
   };
 
@@ -416,7 +438,7 @@ export default function ProjectWorkspacePage() {
       <div className="grid gap-6 lg:grid-cols-2">
         <QuotationListSection
           title="Owner-Uploaded Quotations"
-          subtitle={`Uploaded by you in this workspace. Automatically fuzzy-matched against the ${project.master_boq_items.length} Master BOQ items on upload.`}
+          subtitle={`Uploaded by you in this workspace. Automatically smart-matched against the ${project.master_boq_items.length} Master BOQ items on upload.`}
           emptyText="No owner-uploaded quotations yet."
           source="owner"
           quotations={ownerQuotations}
@@ -431,7 +453,7 @@ export default function ProjectWorkspacePage() {
           subtitle={
             <>
               Submitted by contractors via the Contractor Portal. Click{' '}
-              <span className="text-emerald-400 font-medium">Run Fuzzy Match</span> to reconcile
+              <span className="text-emerald-400 font-medium">Run Smart Match</span> to reconcile
               against the {project.master_boq_items.length} Master BOQ items.
             </>
           }
@@ -441,6 +463,19 @@ export default function ProjectWorkspacePage() {
           currency={project.currency}
           reconcilingId={reconcilingId}
           deletingQuoteId={deletingQuoteId}
+          headerAction={
+            project.vendor_quotations.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void handleSmartMatchAll()}
+                disabled={smartMatchingAll || project.master_boq_items.length === 0}
+                aria-busy={smartMatchingAll || undefined}
+                className="inline-flex items-center justify-center shrink-0 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-white transition"
+              >
+                {smartMatchingAll ? <ButtonSpinner /> : 'Smart Match All'}
+              </button>
+            ) : null
+          }
           onRunReconcile={handleRunReconcile}
           onDeleteQuotation={handleDeleteQuotation}
         />

@@ -37,7 +37,7 @@ export function ReconcileItemsTable({
         <h3 className="font-semibold text-sm text-white">Item Reconciliation Matches</h3>
         {!hasReconciledRecords && items.length > 0 && canMutateReconciliation && (
           <span className="text-xs text-amber-300">
-            Click &ldquo;Run Fuzzy Match&rdquo; above to generate matches.
+            Click &ldquo;Run Smart Match&rdquo; above to generate matches.
           </span>
         )}
       </div>

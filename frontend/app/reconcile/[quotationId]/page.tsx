@@ -8,7 +8,7 @@ import {
   type ReconciliationItem,
   ReconcileItemsTable,
 } from '@/components/reconcile/ReconcileItemsTable';
-import { ConfirmDialog, Toast, type ToastVariant } from '@/components/ui';
+import { ButtonSpinner, ConfirmDialog, Toast, type ToastVariant } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
 
 export default function ReconcilePage() {
@@ -136,11 +136,11 @@ export default function ReconcilePage() {
     setRerunning(true);
     try {
       await apiRequest(`/quotations/${quotationId}/reconcile`, { method: 'POST' });
-      setToast({ message: 'Fuzzy matching completed.', variant: 'success' });
+      setToast({ message: 'Smart matching completed.', variant: 'success' });
       setReloadTick((t) => t + 1);
     } catch (err) {
       setToast({
-        message: err instanceof Error ? err.message : 'Failed to run fuzzy match.',
+        message: err instanceof Error ? err.message : 'Failed to run smart match.',
         variant: 'error',
       });
     } finally {
@@ -243,17 +243,19 @@ export default function ReconcilePage() {
                 type="button"
                 onClick={handleRerunFuzzyMatch}
                 disabled={rerunning || bulkLoading !== null}
-                className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
+                aria-busy={rerunning || undefined}
+                className="inline-flex items-center justify-center rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
               >
-                {rerunning ? 'Running Fuzzy Match...' : 'Run Fuzzy Match'}
+                {rerunning ? <ButtonSpinner /> : 'Run Smart Match'}
               </button>
               <button
                 type="button"
                 onClick={() => handleBulkAction('approve_all')}
                 disabled={!hasReconciledRecords || bulkLoading !== null}
-                className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition"
+                aria-busy={bulkLoading === 'approve_all' || undefined}
+                className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition"
               >
-                {bulkLoading === 'approve_all' ? 'Approving All...' : 'Approve All'}
+                {bulkLoading === 'approve_all' ? <ButtonSpinner /> : 'Approve All'}
               </button>
               <button
                 type="button"
