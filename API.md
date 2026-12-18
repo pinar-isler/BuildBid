@@ -43,5 +43,31 @@ All endpoints are served under `/api/v1` with cookie-based JWT authentication (`
 
 - `TENDER_NOT_OPEN` (409): Submission or join attempted when tender is not `OPEN`.
 - `DEADLINE_PASSED` (409): Submission or join attempted at or after `submission_deadline`.
+- `EMAIL_NOT_VERIFIED` (403): Login attempted before completing email verification.
+
+## Chat Upgrades & Announcements
+
+- `POST /api/v1/projects/:projectId/chat/messages` — Supports `client_id` (idempotency), `reply_to_id`, `ref_type`/`ref_id`/`ref_label`; emits `chat.message` SSE event.
+- `PATCH /api/v1/projects/:projectId/chat/messages/:msgId` — Sender edit within 10 minutes.
+- `DELETE /api/v1/projects/:projectId/chat/messages/:msgId` — Sender soft delete.
+- `GET /api/v1/projects/:projectId/chat/messages/search?q=` — Search messages inside an authorized thread.
+- `POST /api/v1/projects/:projectId/chat/messages/upload` — Up to 3 attachments (max 10 MB each) validated via `services.ValidateUpload`.
+- `GET /api/v1/chat/attachments/:id` — Authenticated download re-checking thread access.
+- `POST /api/v1/projects/:projectId/chat/typing` — Ephemeral typing SSE event (throttled 1/3s).
+- `PATCH /api/v1/projects/:projectId/chat/mute` — Toggle thread mute.
+- `POST /api/v1/projects/:projectId/chat/report` — Report thread to admins (recorded in activity log).
+- `GET /api/v1/projects/:projectId/announcements` / `POST` (Landowner/Admin) — Read-only broadcast announcements.
+- `GET/POST /api/v1/chat/quick-replies`, `DELETE /api/v1/chat/quick-replies/:id` — Per-user quick replies.
+- `GET/PUT /api/v1/notifications/preferences` — Per-user in-app and email digest preferences.
+- `GET /api/v1/admin/chat-reports`, `GET /api/v1/admin/chat-reports/:id/messages` (Admin read-only).
+
+## Contractor Discovery, Drafts, Withdraw & Receipts
+
+- `POST /api/v1/projects/:id/watch`, `DELETE /api/v1/projects/:id/watch`, `GET /api/v1/contractor/watchlist` (Contractor only).
+- `GET /api/v1/projects/:id/bid-template.csv` — Neutralized CSV template with BOQ item codes.
+- `GET/PUT /api/v1/projects/:id/bid-draft`, `POST /api/v1/projects/:id/bid-draft/submit` (Contractor only; private draft, exact `item_code` match, SHA-256 receipt).
+- `POST /api/v1/quotations/:id/withdraw` (Contractor only, while tender is `OPEN` before deadline).
+- `GET /api/v1/quotations/:id/receipt` (Submitter, Owner, or Admin).
+- `/api/v1/contractor/inventory/*` — Restricted to `CONTRACTOR` role only; `unit_price` in integer minor units, `unit` required.
 - `INVALID_STATE_TRANSITION` (409): Disallowed tender status change.
 - `REVIEW_INCOMPLETE` (409): Tender award blocked because selected quotation has open review items.

@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useParams, usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { CommandPalette } from '@/components/ui/CommandPalette';
+import { getSavedLocale, setSavedLocale, type Locale } from '@/lib/i18n';
 import {
   NotificationBell,
   getNotificationBody,
@@ -23,6 +25,35 @@ export default function TopNav() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [reviewCount, setReviewCount] = useState<number>(0);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    try {
+      return window.localStorage.getItem('buildbid_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+  const [locale, setLocale] = useState<Locale>(() => getSavedLocale());
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('light', theme === 'light');
+  }, [theme]);
+
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    try {
+      window.localStorage.setItem('buildbid_theme', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const toggleLocale = () => {
+    const next: Locale = locale === 'en' ? 'tr' : 'en';
+    setLocale(next);
+    setSavedLocale(next);
+  };
 
   const {
     notifications,
@@ -222,6 +253,27 @@ export default function TopNav() {
           </div>
 
           <div className="relative flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleLocale}
+              aria-label="Toggle language"
+              title="Switch EN / TR"
+              suppressHydrationWarning
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white transition"
+            >
+              {locale.toUpperCase()}
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle color theme"
+              title="Toggle light/dark theme"
+              suppressHydrationWarning
+              className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white transition"
+            >
+              {theme === 'dark' ? 'Light' : 'Dark'}
+            </button>
+            <CommandPalette role={user?.role} />
             {user && (
               <>
                 <NotificationBell
