@@ -46,6 +46,7 @@ func ConnectDatabase() {
 	if err := db.AutoMigrate(
 		&models.User{},
 		&models.UserCompany{},
+		&models.EmailVerificationCode{},
 		&models.ProcurementProject{},
 		&models.ProjectParticipant{},
 		&models.TitleDeedRecord{},

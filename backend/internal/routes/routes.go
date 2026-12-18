@@ -55,7 +55,11 @@ func SetupRoutes(app *fiber.App) {
 
 	auth := api.Group("/auth")
 	auth.Post("/signup", authRateLimit, handlers.Signup)
+	auth.Post("/signup/request-code", authRateLimit, handlers.SignupRequestCode)
+	auth.Post("/signup/verify", authRateLimit, handlers.SignupVerifyCode)
 	auth.Post("/login", authRateLimit, handlers.Login)
+	auth.Post("/login/request-code", authRateLimit, handlers.LoginRequestCode)
+	auth.Post("/login/verify", authRateLimit, handlers.LoginVerifyCode)
 	auth.Post("/logout", handlers.Logout)
 	auth.Get("/me", middleware.RequireAuth, handlers.Me)
 	auth.Patch("/profile", middleware.RequireAuth, handlers.UpdateProfile)
