@@ -6,7 +6,13 @@ const API_BASE = process.env.BACKEND_INTERNAL_URL
     ? process.env.NEXT_PUBLIC_API_URL
     : 'http://127.0.0.1:8080/api/v1';
 
-const SESSION_CACHE_TTL_MS = 25_000;
+const CACHE_ENABLED = !['false', '0'].includes(
+  String(process.env.CACHE_ENABLED ?? '').trim().toLowerCase()
+);
+const RAW_PROXY_TTL = Number(process.env.PROXY_SESSION_CACHE_TTL_SECONDS || 25);
+const SESSION_CACHE_TTL_MS =
+  Math.min(30, Math.max(1, Number.isFinite(RAW_PROXY_TTL) && RAW_PROXY_TTL > 0 ? RAW_PROXY_TTL : 25)) *
+  1000;
 const sessionCache = new Map<string, { role: string; expiresAt: number }>();
 
 function extractAuthCookieToken(cookieHeader: string): string | null {
@@ -107,7 +113,7 @@ export async function proxy(request: NextRequest) {
 
     if (!role) {
       const cacheKey = await sha256Hex(token || cookieHeader);
-      const cached = sessionCache.get(cacheKey);
+      const cached = CACHE_ENABLED ? sessionCache.get(cacheKey) : undefined;
       if (cached && cached.expiresAt > Date.now()) {
         role = cached.role;
       } else {
@@ -125,11 +131,13 @@ export async function proxy(request: NextRequest) {
 
         const mePayload = await meRes.json();
         role = String(mePayload?.data?.role || mePayload?.role || '').toUpperCase();
-        if (sessionCache.size > 1000) sessionCache.clear();
-        sessionCache.set(cacheKey, {
-          role,
-          expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
-        });
+        if (CACHE_ENABLED) {
+          if (sessionCache.size > 1000) sessionCache.clear();
+          sessionCache.set(cacheKey, {
+            role,
+            expiresAt: Date.now() + SESSION_CACHE_TTL_MS,
+          });
+        }
       }
     }
 

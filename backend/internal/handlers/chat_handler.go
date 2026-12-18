@@ -141,17 +141,29 @@ func loadLastMessagesByThread(db *gorm.DB, projectIDs []uint, contractorID uint)
 		return out
 	}
 
-	sub := db.Model(&models.ChatMessage{}).
-		Select("MAX(id)").
-		Where("procurement_project_id IN ?", projectIDs)
-	if contractorID != 0 {
-		sub = sub.Where("contractor_id = ?", contractorID)
-	}
-	sub = sub.Group("procurement_project_id, contractor_id")
-
 	var lastMsgs []models.ChatMessage
-	if err := db.Where("id IN (?)", sub).Find(&lastMsgs).Error; err != nil {
-		return out
+	if contractorID != 0 {
+		if err := db.Raw(`
+			SELECT m.* FROM chat_messages AS m
+			JOIN (
+				SELECT MAX(id) AS max_id FROM chat_messages
+				WHERE procurement_project_id IN ? AND contractor_id = ?
+				GROUP BY procurement_project_id, contractor_id
+			) lm ON lm.max_id = m.id
+		`, projectIDs, contractorID).Scan(&lastMsgs).Error; err != nil {
+			return out
+		}
+	} else {
+		if err := db.Raw(`
+			SELECT m.* FROM chat_messages AS m
+			JOIN (
+				SELECT MAX(id) AS max_id FROM chat_messages
+				WHERE procurement_project_id IN ?
+				GROUP BY procurement_project_id, contractor_id
+			) lm ON lm.max_id = m.id
+		`, projectIDs).Scan(&lastMsgs).Error; err != nil {
+			return out
+		}
 	}
 	for _, m := range lastMsgs {
 		out[chatThreadKey{projectID: m.ProcurementProjectID, contractorID: m.ContractorID}] = m
@@ -366,7 +378,7 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, "Chats are private between landowner and contractor.")
 	}
 
-	// Landowner: list joined contractors across owned tenders in a single joined query.
+	// Landowner: list joined contractors and their archive state in a single joined query.
 	type participantUserRow struct {
 		ProjectID     uint
 		ProjectCode   string
@@ -376,12 +388,14 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		FullName      string
 		CompanyName   string
 		Email         string
+		IsArchived    bool
 	}
 	var partRows []participantUserRow
 	if err := db.Table("procurement_projects AS p").
-		Select("p.id AS project_id, p.project_id AS project_code, p.title AS project_title, p.status AS project_status, pp.user_id, u.full_name, u.company_name, u.email").
+		Select("p.id AS project_id, p.project_id AS project_code, p.title AS project_title, p.status AS project_status, pp.user_id, u.full_name, u.company_name, u.email, COALESCE(crs.is_archived, FALSE) AS is_archived").
 		Joins("JOIN project_participants AS pp ON pp.project_id = p.id").
 		Joins("JOIN users AS u ON u.id = pp.user_id AND u.deleted_at IS NULL").
+		Joins("LEFT JOIN chat_read_states AS crs ON crs.procurement_project_id = p.id AND crs.contractor_id = pp.user_id AND crs.reader_id = ?", userID).
 		Where("p.owner_id = ? AND p.deleted_at IS NULL AND UPPER(u.role) <> ?", userID, models.RoleLandowner).
 		Order("pp.joined_at DESC").
 		Scan(&partRows).Error; err != nil {
@@ -401,17 +415,15 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	var (
-		lastMsgs    map[chatThreadKey]models.ChatMessage
-		unreadMap   map[chatThreadKey]int64
-		archivedMap map[chatThreadKey]bool
+		lastMsgs  map[chatThreadKey]models.ChatMessage
+		unreadMap map[chatThreadKey]int64
 	)
 	if db.Dialector.Name() == "sqlite" {
 		lastMsgs = loadLastMessagesByThread(db, projectIDs, 0)
 		unreadMap = loadUnreadCountsByThread(db, userID, projectIDs, 0)
-		archivedMap = loadArchivedMapByThread(db, userID, projectIDs, 0)
 	} else {
 		var wg sync.WaitGroup
-		wg.Add(3)
+		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			lastMsgs = loadLastMessagesByThread(db, projectIDs, 0)
@@ -419,10 +431,6 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		go func() {
 			defer wg.Done()
 			unreadMap = loadUnreadCountsByThread(db, userID, projectIDs, 0)
-		}()
-		go func() {
-			defer wg.Done()
-			archivedMap = loadArchivedMapByThread(db, userID, projectIDs, 0)
 		}()
 		wg.Wait()
 	}
@@ -435,7 +443,7 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		}, "Contractor")
 
 		key := chatThreadKey{projectID: part.ProjectID, contractorID: part.UserID}
-		archived := isArchivedProjectStatus(part.ProjectStatus) || archivedMap[key]
+		archived := isArchivedProjectStatus(part.ProjectStatus) || part.IsArchived
 		if !matchesScope(archived) {
 			continue
 		}

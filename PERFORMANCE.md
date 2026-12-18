@@ -1,7 +1,7 @@
 # BuildBid Performance Baseline & Optimization Log
 
 ## Environment & Test Dataset
-- **Database**: Remote PostgreSQL (`aws-1-ap-southeast-2.pooler.supabase.com:5432`) with ~330 ms baseline single-query network RTT from local host.
+- **Database**: Remote managed PostgreSQL instance (`<redacted-remote-db-host>:5432`) with ~330 ms baseline single-query network RTT from local host. Measure against a local PostgreSQL instance to isolate query execution time from WAN latency.
 - **Production Mode**: Compiled Go binary (`buildbid-server.exe` with `APP_ENV=production PERF_LOG=true`) + Next.js production build (`npm run build && npm run start`).
 - **Seeded Dataset** (`backend/scripts/seed_perf.go -run`): 30 tenders (`PERF-2026-001`..`030`), 450 Master BOQ items, 300 vendor quotations, 5,100 quotation line items, 2,000 reconciliation records, 500 chat messages, 30 unread notifications.
 - **Note on Dockerfiles**: `frontend/Dockerfile` already builds in production mode (`npm run build` + `npm run start`), but does not use Next.js `standalone` output; `backend/Dockerfile` already compiles a static `CGO_ENABLED=0` binary.
@@ -77,9 +77,13 @@
 | `GET /api/v1/chat/threads` | 2,695.5 ms (8–10) | **2,134.6 ms (5)** | 36,751 B | 36,751 B |
 
 ### Target Assessment & Honest Gaps
-- **Query Count Target (`<= 5` DB queries on list endpoints)**: **Met** (`TestQueryCounts_MainEndpointsBounded` enforces `<= 3` on `/projects`, `/quotations`, `/review-queue`, `<= 4` on `/comparison-matrix`, and `<= 5` on `/chat/threads`).
+- **Query Count Target (`<= 3–4` DB queries on list endpoints)**: **Met** (`TestQueryCounts_MainEndpointsBounded` enforces `<= 3` on `/projects`, `/quotations`, `/review-queue`, `/quotations/:id/reconciliations`, and `/chat/threads`, and `<= 4` on `/comparison-matrix`).
 - **Bundle Size Regression Guard**: **Met** (`npm run check-bundle`: 18 JS chunks, `791.9 KB` raw, under `870 KB` limit; wired into `.github/workflows/ci.yml`).
 - **Matrix Benchmark**: `BenchmarkComputeComparisonMatrix-16` runs in `250,398 ns/op` (`0.25 ms` CPU).
-- **Read Endpoint `p95 < 150 ms` Target**: Met on cached `/auth/me` (`1.6 ms`), **missed on DB-backed endpoints (`337–2,575 ms`)** because the active `DATABASE_URL` connects over WAN to Supabase `ap-southeast-2` (Sydney) with ~335 ms minimum RTT per SQL round-trip. Running against a local or same-region PostgreSQL instance is required to achieve sub-150 ms DB queries.
+- **Read Endpoint `p95 < 150 ms` Target**: Met on cached `/auth/me` (`1.6 ms`), **missed on DB-backed endpoints (`337–2,575 ms`)** because the benchmarked `DATABASE_URL` connected over WAN to a remote managed PostgreSQL region with ~335 ms minimum RTT per SQL round-trip. Running against a local PostgreSQL instance is required to achieve sub-150 ms DB queries.
+- **Per-Instance Cache Limitations & Env Controls**:
+  - `user_cache.go` (`USER_CACHE_TTL_SECONDS`, default `25`, capped at `30`), `matrix_cache.go` (`MATRIX_CACHE_TTL_SECONDS`, default `300`), and `frontend/proxy.ts` (`PROXY_SESSION_CACHE_TTL_SECONDS`, default `25`, capped at `30`) are **in-memory and single-instance**.
+  - Set `CACHE_ENABLED=false` (in both backend and frontend) to disable all in-memory caches completely (e.g., for multi-instance deployments before introducing Redis).
+  - Invalidation hooks run immediately on the handling instance for role change, deactivation, password change (`InvalidateUserCache`), and BOQ, quotation, and reconciliation mutations (`InvalidateMatrixCache`). On multi-instance deployments without a shared cache/pub-sub bus, peer instances remain stale until TTL expiry.
 - **Browser Lighthouse / Playwright Traces**: Not executed because Playwright and Lighthouse CLI were not installed in this environment.
 

@@ -138,6 +138,7 @@ func TestQueryCounts_MainEndpointsBounded(t *testing.T) {
 	app.Get("/projects", GetProjects)
 	app.Get("/projects/:projectId/quotations", GetQuotationsByProject)
 	app.Get("/projects/:projectId/comparison-matrix", GetComparisonMatrix)
+	app.Get("/quotations/:id/reconciliations", GetReconciliationsByQuotation)
 	app.Get("/chat/threads", ListChatThreads)
 	app.Get("/review-queue", GetReviewQueue)
 
@@ -148,7 +149,8 @@ func TestQueryCounts_MainEndpointsBounded(t *testing.T) {
 		{"/projects", 3},
 		{fmt.Sprintf("/projects/%d/quotations", projID), 3},
 		{fmt.Sprintf("/projects/%d/comparison-matrix", projID), 4},
-		{"/chat/threads", 5},
+		{"/quotations/1/reconciliations", 3},
+		{"/chat/threads", 3},
 		{"/review-queue", 3},
 	}
 

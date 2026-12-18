@@ -65,6 +65,7 @@ func CreateBOQItem(c *fiber.Ctx) error {
 	if err := config.DB.Create(&item).Error; err != nil {
 		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
+	services.InvalidateMatrixCache(project.ID)
 
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, item, messages.MsgBOQUploaded)
 }
@@ -178,6 +179,7 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 	if err := config.DB.Create(&items).Error; err != nil {
 		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
+	services.InvalidateMatrixCache(project.ID)
 
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, fiber.Map{
 		"uploaded": len(items),

@@ -21,28 +21,99 @@ type VerifyReconciliationRequest struct {
 	MasterBOQItemID *uint  `json:"master_boq_item_id"`
 }
 
-// GetReconciliationsByQuotation returns quotation items, reconciliation records, and project BOQ items.
+// GetReconciliationsByQuotation returns quotation items, reconciliation records, and project BOQ items in 3 bounded queries.
 func GetReconciliationsByQuotation(c *fiber.Ctx) error {
 	quotationID, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
-	var quotation models.VendorQuotation
-	if err := config.DB.
-		Preload("QuotationItems.ReconciliationRecord").
-		First(&quotation, uint(quotationID)).Error; err != nil {
+	userID, role := currentActor(c)
+
+	// Query 1: Load quotation and verify ownership/admin in one query.
+	type quotationWithOwner struct {
+		models.VendorQuotation
+		ProjectOwnerID *uint `gorm:"column:project_owner_id"`
+	}
+	var qRow quotationWithOwner
+	if err := config.DB.Table("vendor_quotations AS vq").
+		Select("vq.*, p.owner_id AS project_owner_id").
+		Joins("JOIN procurement_projects AS p ON p.id = vq.procurement_project_id AND p.deleted_at IS NULL").
+		Where("vq.id = ? AND vq.deleted_at IS NULL", uint(quotationID)).
+		Scan(&qRow).Error; err != nil {
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
+	}
+	if qRow.ID == 0 {
 		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
+	if strings.ToUpper(strings.TrimSpace(role)) != models.RoleAdmin {
+		if qRow.ProjectOwnerID == nil || *qRow.ProjectOwnerID != userID {
+			return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+		}
+	}
+	quotation := qRow.VendorQuotation
 
-	userID, role := currentActor(c)
-	project, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin)
-	if err != nil {
-		return err
+	// Query 2: Load quotation items and their reconciliation records in a single LEFT JOIN.
+	type itemWithRec struct {
+		ID                 uint    `gorm:"column:id"`
+		VendorQuotationID  uint    `gorm:"column:vendor_quotation_id"`
+		QuoteItemID        string  `gorm:"column:quote_item_id"`
+		RawDescription     string  `gorm:"column:raw_description"`
+		Quantity           float64 `gorm:"column:quantity"`
+		UnitOfMeasure      string  `gorm:"column:unit_of_measure"`
+		QuotedUnitPrice    int64   `gorm:"column:quoted_unit_price"`
+		IsTaxIncluded      bool    `gorm:"column:is_tax_included"`
+		RecID              *uint   `gorm:"column:rec_id"`
+		ReconciliationID   string  `gorm:"column:reconciliation_id"`
+		MasterBOQItemID    *uint   `gorm:"column:master_boq_item_id"`
+		ConfidenceScore    float64 `gorm:"column:confidence_score"`
+		MatchStatus        string  `gorm:"column:match_status"`
+		IsHumanVerified    bool    `gorm:"column:is_human_verified"`
+		RecQuotationItemID uint    `gorm:"column:rec_quotation_item_id"`
+	}
+	var joined []itemWithRec
+	if err := config.DB.Table("quotation_items AS qi").
+		Select(`qi.id, qi.vendor_quotation_id, qi.quote_item_id, qi.raw_description, qi.quantity, qi.unit_of_measure, qi.quoted_unit_price, qi.is_tax_included,
+			rr.id AS rec_id, rr.reconciliation_id, rr.master_boq_item_id, rr.confidence_score, rr.match_status, rr.is_human_verified, rr.quotation_item_id AS rec_quotation_item_id`).
+		Joins("LEFT JOIN reconciliation_records AS rr ON rr.quotation_item_id = qi.id AND rr.deleted_at IS NULL").
+		Where("qi.vendor_quotation_id = ? AND qi.deleted_at IS NULL", quotation.ID).
+		Order("qi.id ASC").
+		Scan(&joined).Error; err != nil {
+		return apperrors.Internal(messages.ErrReconcileFailed, err)
+	}
+	quotation.QuotationItems = make([]models.QuotationItem, 0, len(joined))
+	for _, r := range joined {
+		item := models.QuotationItem{
+			ID:                r.ID,
+			VendorQuotationID: r.VendorQuotationID,
+			QuoteItemID:       r.QuoteItemID,
+			RawDescription:    r.RawDescription,
+			Quantity:          r.Quantity,
+			UnitOfMeasure:     r.UnitOfMeasure,
+			QuotedUnitPrice:   r.QuotedUnitPrice,
+			IsTaxIncluded:     r.IsTaxIncluded,
+		}
+		if r.RecID != nil {
+			var boqID uint
+			if r.MasterBOQItemID != nil {
+				boqID = *r.MasterBOQItemID
+			}
+			item.ReconciliationRecord = &models.ReconciliationRecord{
+				ID:               *r.RecID,
+				ReconciliationID: r.ReconciliationID,
+				QuotationItemID:  r.RecQuotationItemID,
+				MasterBOQItemID:  boqID,
+				ConfidenceScore:  r.ConfidenceScore,
+				MatchStatus:      r.MatchStatus,
+				IsHumanVerified:  r.IsHumanVerified,
+			}
+		}
+		quotation.QuotationItems = append(quotation.QuotationItems, item)
 	}
 
+	// Query 3: Load Master BOQ items for the project.
 	var boqItems []models.MasterBOQItem
-	if err := config.DB.Where("procurement_project_id = ?", project.ID).Find(&boqItems).Error; err != nil {
+	if err := config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Order("id ASC").Find(&boqItems).Error; err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
 

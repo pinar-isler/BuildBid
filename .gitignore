@@ -36,6 +36,7 @@ pgdata/
 backend/uploads/
 backend/temp/
 *.log
+.vscode/
 
 # --- Frontend Dependencies & Production Builds ---
 frontend/node_modules/
