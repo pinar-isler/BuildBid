@@ -33,7 +33,7 @@ export default function ProfilePage() {
 
   const loadProfile = useCallback(async () => {
     try {
-      const data = await apiRequest<ProfileUser>('/api/v1/auth/me');
+      const data = await apiRequest<ProfileUser>('/auth/me');
       setProfile(data);
       setFullName(data.full_name || '');
     } catch (err) {
@@ -61,7 +61,7 @@ export default function ProfilePage() {
     setError(null);
     setStatusMsg(null);
     try {
-      const updated = await apiRequest<ProfileUser>('/api/v1/auth/profile', {
+      const updated = await apiRequest<ProfileUser>('/auth/profile', {
         method: 'PATCH',
         body: JSON.stringify({ full_name: fullName.trim() }),
       });
@@ -89,7 +89,7 @@ export default function ProfilePage() {
     try {
       const fd = new FormData();
       fd.append('logo', file);
-      const updated = await apiRequest<ProfileUser>('/api/v1/auth/profile/logo', {
+      const updated = await apiRequest<ProfileUser>('/auth/profile/logo', {
         method: 'POST',
         body: fd,
       });
@@ -108,7 +108,7 @@ export default function ProfilePage() {
     setError(null);
     setStatusMsg(null);
     try {
-      const updated = await apiRequest<ProfileUser>('/api/v1/auth/profile/logo', {
+      const updated = await apiRequest<ProfileUser>('/auth/profile/logo', {
         method: 'DELETE',
       });
       setProfile(updated);
@@ -132,7 +132,7 @@ export default function ProfilePage() {
     setError(null);
     setStatusMsg(null);
     try {
-      const updated = await apiRequest<ProfileUser>('/api/v1/auth/companies', {
+      const updated = await apiRequest<ProfileUser>('/auth/companies', {
         method: 'POST',
         body: JSON.stringify({ name }),
       });
@@ -151,7 +151,7 @@ export default function ProfilePage() {
     setError(null);
     setStatusMsg(null);
     try {
-      const updated = await apiRequest<ProfileUser>(`/api/v1/auth/companies/${id}/default`, {
+      const updated = await apiRequest<ProfileUser>(`/auth/companies/${id}/default`, {
         method: 'PATCH',
       });
       setProfile(updated);
@@ -166,7 +166,7 @@ export default function ProfilePage() {
     setError(null);
     setStatusMsg(null);
     try {
-      const updated = await apiRequest<ProfileUser>(`/api/v1/auth/companies/${id}`, {
+      const updated = await apiRequest<ProfileUser>(`/auth/companies/${id}`, {
         method: 'DELETE',
       });
       setProfile(updated);
