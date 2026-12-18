@@ -120,21 +120,25 @@ export default function ContractorPortalPage() {
     let active = true;
     (async () => {
       try {
-        const [me, companyRows] = await Promise.all([
-          apiRequest<SessionUser>('/auth/me'),
-          apiRequest<Array<{ id: number; name: string; is_default: boolean }>>('/auth/companies').catch(
-            () => []
-          ),
-        ]);
+        const me = await apiRequest<
+          SessionUser & {
+            companies?: Array<{ id: number; name: string; is_default: boolean }>;
+          }
+        >('/auth/me');
         if (!active) return;
-        const list = Array.isArray(companyRows) ? companyRows : [];
-        setCompanies(list);
-        if (list.length > 0) {
-          const def = list.find((c) => c.is_default) ?? list[0];
+        const rawCompanies = Array.isArray(me.companies) ? me.companies : [];
+        if (rawCompanies.length > 0) {
+          setCompanies(rawCompanies);
+          const def = rawCompanies.find((c) => c.is_default) ?? rawCompanies[0];
           setVendorName(def.name);
         } else {
           const preferredName = (me.company_name || me.full_name || '').trim();
-          if (preferredName) setVendorName((prev) => prev || preferredName);
+          if (preferredName) {
+            setCompanies([{ id: 0, name: preferredName, is_default: true }]);
+            setVendorName(preferredName);
+          } else {
+            setCompanies([]);
+          }
         }
       } catch {
         // ignore

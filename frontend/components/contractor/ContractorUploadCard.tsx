@@ -125,10 +125,8 @@ export function ContractorUploadCard({
 
         <div>
           <div className="flex items-center justify-between mb-1">
-            <label className="block text-xs font-medium text-slate-400">
-              {companies.length > 1
-                ? 'Select Company for This Bid'
-                : 'Contractor / Company Name'}
+            <label htmlFor="contractor-company-select" className="block text-xs font-medium text-slate-400">
+              Contractor / Company Name
             </label>
             <Link
               href="/profile"
@@ -137,30 +135,25 @@ export function ContractorUploadCard({
               Manage Companies &amp; Logo
             </Link>
           </div>
-          {companies.length > 1 ? (
-            <select
-              value={vendorName}
-              onChange={(e) => onVendorNameChange(e.target.value)}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
-            >
-              {companies.map((c) => (
-                <option key={c.id} value={c.name}>
+          <select
+            id="contractor-company-select"
+            required
+            value={vendorName}
+            disabled={submissionsDisabled || companies.length === 0}
+            onChange={(e) => onVendorNameChange(e.target.value)}
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 disabled:opacity-60 px-4 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+          >
+            {companies.length === 0 ? (
+              <option value="">No company configured — add one in Profile</option>
+            ) : (
+              companies.map((c) => (
+                <option key={`${c.id}-${c.name}`} value={c.name}>
                   {c.name}
                   {c.is_default ? ' (Default)' : ''}
                 </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              type="text"
-              required
-              readOnly={companies.length === 1}
-              value={vendorName}
-              onChange={(e) => onVendorNameChange(e.target.value)}
-              placeholder="e.g. Kaya Construction Ltd."
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 read-only:opacity-80 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-            />
-          )}
+              ))
+            )}
+          </select>
         </div>
 
         <UploadDropzone
