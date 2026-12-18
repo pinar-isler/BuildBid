@@ -157,10 +157,19 @@ export interface ReviewQueueActionResult {
   message?: string;
 }
 
+export interface ChatAttachmentItem {
+  id: number;
+  message_id: number;
+  original_name: string;
+  content_type: string;
+  size_bytes: number;
+}
+
 export interface ChatThread {
   project_id: number;
   project_code: string;
   project_title: string;
+  project_status?: string;
   contractor_id: number;
   peer_name: string;
   peer_role: string;
@@ -168,6 +177,7 @@ export interface ChatThread {
   last_at?: string;
   unread_count?: number;
   is_archived?: boolean;
+  is_muted?: boolean;
 }
 
 export interface ChatMessageItem {
@@ -178,5 +188,12 @@ export interface ChatMessageItem {
   sender_name: string;
   sender_role: string;
   body: string;
+  client_id?: string;
+  reply_to_id?: number | null;
+  is_system?: boolean;
+  system_event_type?: string;
+  edited_at?: string | null;
+  deleted_at?: string | null;
+  attachments?: ChatAttachmentItem[];
   created_at: string;
 }

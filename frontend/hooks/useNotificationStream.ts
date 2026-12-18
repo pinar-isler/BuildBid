@@ -10,6 +10,7 @@ export function useNotificationStream(userId?: number) {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [liveToast, setLiveToast] = useState<NotificationItem | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
 
   const showLiveToast = useCallback((item: NotificationItem) => {
@@ -54,6 +55,8 @@ export function useNotificationStream(userId?: number) {
     let es: EventSource | null = null;
     try {
       es = new EventSource(`${API_BASE}/notifications/stream`, { withCredentials: true });
+      es.onopen = () => setSseConnected(true);
+      es.onerror = () => setSseConnected(false);
       es.addEventListener('notification', (event: MessageEvent) => {
         try {
           const incoming = JSON.parse(event.data) as NotificationItem;
@@ -70,6 +73,18 @@ export function useNotificationStream(userId?: number) {
           // ignore malformed SSE payload
         }
       });
+      for (const evtName of ['chat.message', 'chat.read', 'chat.typing'] as const) {
+        es.addEventListener(evtName, (event: MessageEvent) => {
+          try {
+            const payload = JSON.parse(event.data);
+            window.dispatchEvent(
+              new CustomEvent(evtName.replace('.', ':'), { detail: payload })
+            );
+          } catch {
+            // ignore malformed event payload
+          }
+        });
+      }
     } catch {
       // SSE unsupported or blocked; fallback poll still runs
     }
@@ -81,11 +96,13 @@ export function useNotificationStream(userId?: number) {
 
     return () => {
       es?.close();
+      setSseConnected(false);
       window.removeEventListener('notifications:refresh', onRefresh);
     };
   }, [userId, fetchNotifications, showLiveToast]);
 
-  usePolling(fetchNotifications, 15_000, Boolean(userId));
+  // Back off polling to 60s when SSE is connected; poll faster when disconnected.
+  usePolling(fetchNotifications, sseConnected ? 60_000 : 15_000, Boolean(userId));
 
   useEffect(() => {
     return () => {
