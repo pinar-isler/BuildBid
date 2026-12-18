@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ButtonSpinner, Card } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
-import { formatMoney } from '@/lib/format';
+import { formatMoneyFromMinor } from '@/lib/format';
 
 export interface InventoryItem {
   id: number;
@@ -214,7 +214,7 @@ export function ContractorInventoryPanel({
                   <td className="py-2 pr-3 text-slate-400">{it.unit || '—'}</td>
                   <td className="py-2 pr-3 text-slate-300">{it.stock_quantity}</td>
                   <td className="py-2 pr-3 text-slate-300 font-mono">
-                    {formatMoney(it.unit_price, it.currency || 'TRY')}
+                    {formatMoneyFromMinor(it.unit_price, it.currency || 'TRY')}
                   </td>
                   <td className="py-2 text-right">
                     <button

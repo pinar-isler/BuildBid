@@ -7,6 +7,10 @@ export interface VendorBidCell {
   variance_percent: number;
   is_lowest: boolean;
   is_omitted: boolean;
+  is_pending?: boolean;
+  is_tax_included?: boolean;
+  has_mixed_tax?: boolean;
+  status?: 'matched' | 'pending' | 'omitted';
 }
 
 export interface ComparisonRow {
@@ -26,12 +30,20 @@ export interface VendorSummary {
   total_evaluated_amount: number;
   variance_percent: number;
   omitted_item_count: number;
+  pending_item_count?: number;
+  matched_item_count?: number;
+  coverage_pct?: number;
+  tax_mode?: 'included' | 'excluded' | 'mixed' | 'none';
+  currency?: string;
+  currency_mismatch?: boolean;
 }
 
 export interface ComparisonMatrixResponse {
   project_id: number;
   project_title: string;
   currency: string;
+  has_mixed_tax?: boolean;
+  total_boq_items?: number;
   baseline_total: number;
   rows: ComparisonRow[];
   vendor_summaries: VendorSummary[];

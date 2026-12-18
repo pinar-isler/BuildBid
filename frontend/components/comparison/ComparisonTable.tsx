@@ -44,7 +44,34 @@ export function VendorSummaryCards({
                 maximumFractionDigits: 2,
               })}
             </div>
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+              {typeof s.coverage_pct === 'number' && (
+                <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-slate-200 font-semibold">
+                  {s.coverage_pct.toFixed(0)}% coverage
+                </span>
+              )}
+              {s.tax_mode && s.tax_mode !== 'none' && (
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-semibold ${
+                    s.tax_mode === 'mixed'
+                      ? 'border-amber-500/40 bg-amber-950/50 text-amber-300'
+                      : 'border-slate-700 bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {s.tax_mode === 'included'
+                    ? 'VAT incl.'
+                    : s.tax_mode === 'excluded'
+                      ? 'VAT excl.'
+                      : 'Mixed VAT'}
+                </span>
+              )}
+              {s.currency_mismatch && (
+                <span className="rounded border border-red-500/40 bg-red-950/50 px-1.5 py-0.5 text-red-300 font-semibold">
+                  Currency mismatch ({s.currency})
+                </span>
+              )}
+            </div>
+            <div className="flex items-center justify-between text-xs gap-2">
               <span
                 className={
                   s.variance_percent <= 0
@@ -56,12 +83,19 @@ export function VendorSummaryCards({
                   ? `+${s.variance_percent.toFixed(2)}% vs Baseline`
                   : `${s.variance_percent.toFixed(2)}% vs Baseline`}
               </span>
-              <span
-                className={
-                  s.omitted_item_count > 0 ? 'text-red-400 font-semibold' : 'text-slate-400'
-                }
-              >
-                {s.omitted_item_count} omitted
+              <span className="text-right">
+                {(s.pending_item_count ?? 0) > 0 && (
+                  <span className="text-amber-400 font-semibold mr-2">
+                    {s.pending_item_count} pending
+                  </span>
+                )}
+                <span
+                  className={
+                    s.omitted_item_count > 0 ? 'text-red-400 font-semibold' : 'text-slate-400'
+                  }
+                >
+                  {s.omitted_item_count} omitted
+                </span>
               </span>
             </div>
             {canAward && onAwardVendor && (
@@ -145,6 +179,13 @@ export function ComparisonTable({
                 </td>
                 {vendorNames.map((vendor) => {
                   const cell = row.vendor_bids.find((v) => v.vendor_name === vendor);
+                  if (cell?.is_pending || cell?.status === 'pending') {
+                    return (
+                      <td key={vendor} className="px-6 py-4 font-mono font-semibold text-amber-600">
+                        PENDING
+                      </td>
+                    );
+                  }
                   if (!cell || cell.is_omitted) {
                     return (
                       <td key={vendor} className="px-6 py-4 font-mono font-semibold text-red-600">
