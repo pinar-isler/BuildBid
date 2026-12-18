@@ -120,7 +120,7 @@ func SetupRoutes(app *fiber.App) {
 	projects.Post("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UpsertTitleDeedByProject)
 	projects.Post("/:projectId/title-deed/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadTitleDeedFile)
 
-	contractorInv := protected.Group("/contractor/inventory", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin))
+	contractorInv := protected.Group("/contractor/inventory", middleware.RequireRole(models.RoleContractor))
 	contractorInv.Get("/", handlers.ListContractorInventory)
 	contractorInv.Post("/", handlers.CreateContractorInventoryItem)
 	contractorInv.Post("/upload-csv", handlers.UploadContractorInventoryCSV)

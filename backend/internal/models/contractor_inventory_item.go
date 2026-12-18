@@ -12,9 +12,9 @@ type ContractorInventoryItem struct {
 	NormalizedName string    `gorm:"type:varchar(255);not null;uniqueIndex:idx_contractor_inv_norm,priority:2" json:"-"`
 	Description    string    `gorm:"type:text;default:''" json:"description,omitempty"`
 	Category       string    `gorm:"type:varchar(120);default:''" json:"category,omitempty"`
-	Unit           string    `gorm:"type:varchar(50);not null;default:'adet'" json:"unit"`
+	Unit           string    `gorm:"type:varchar(50);not null" json:"unit"`
 	StockQuantity  float64   `gorm:"type:decimal(14,2);not null;default:0" json:"stock_quantity"`
-	UnitPrice      float64   `gorm:"type:decimal(14,2);not null;default:0" json:"unit_price"`
+	UnitPrice      int64     `gorm:"not null;default:0" json:"unit_price"`
 	Currency       string    `gorm:"type:varchar(10);not null;default:'TRY'" json:"currency"`
 	IsAvailable    bool      `gorm:"not null;default:true" json:"is_available"`
 	CreatedAt      time.Time `json:"created_at"`

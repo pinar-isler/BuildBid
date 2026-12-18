@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ButtonSpinner, Card } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
+import { formatMoney } from '@/lib/format';
 
 export interface InventoryItem {
   id: number;
@@ -32,7 +33,7 @@ export function ContractorInventoryPanel({
 }: ContractorInventoryPanelProps) {
   const [invCode, setInvCode] = useState('');
   const [invName, setInvName] = useState('');
-  const [invUnit, setInvUnit] = useState('adet');
+  const [invUnit, setInvUnit] = useState('');
   const [invStock, setInvStock] = useState('');
   const [invPrice, setInvPrice] = useState('');
   const [saving, setSaving] = useState(false);
@@ -45,6 +46,10 @@ export function ContractorInventoryPanel({
       onNotify('Material name is required.', 'error');
       return;
     }
+    if (!invUnit.trim()) {
+      onNotify('Unit of measure is required.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       await apiRequest<InventoryItem>('/contractor/inventory', {
@@ -52,7 +57,7 @@ export function ContractorInventoryPanel({
         body: JSON.stringify({
           item_code: invCode.trim(),
           item_name: invName.trim(),
-          unit: invUnit.trim() || 'adet',
+          unit: invUnit.trim(),
           stock_quantity: Number(invStock) || 0,
           unit_price: Number(invPrice) || 0,
           currency: 'TRY',
@@ -61,6 +66,7 @@ export function ContractorInventoryPanel({
       });
       setInvCode('');
       setInvName('');
+      setInvUnit('');
       setInvStock('');
       setInvPrice('');
       onNotify('Material saved to your warehouse table.', 'success');
@@ -147,9 +153,10 @@ export function ContractorInventoryPanel({
         />
         <input
           type="text"
+          required
           value={invUnit}
           onChange={(e) => setInvUnit(e.target.value)}
-          placeholder="Unit (m2, kg, adet)"
+          placeholder="Unit * (m2, kg, pcs)"
           className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
         />
         <input
@@ -195,6 +202,7 @@ export function ContractorInventoryPanel({
                 <th className="py-2 pr-3 font-medium">Material</th>
                 <th className="py-2 pr-3 font-medium">Unit</th>
                 <th className="py-2 pr-3 font-medium">Stock</th>
+                <th className="py-2 pr-3 font-medium">Unit Price</th>
                 <th className="py-2 pr-3 font-medium text-right">Action</th>
               </tr>
             </thead>
@@ -205,6 +213,9 @@ export function ContractorInventoryPanel({
                   <td className="py-2 pr-3 text-slate-100 font-medium">{it.item_name}</td>
                   <td className="py-2 pr-3 text-slate-400">{it.unit || '—'}</td>
                   <td className="py-2 pr-3 text-slate-300">{it.stock_quantity}</td>
+                  <td className="py-2 pr-3 text-slate-300 font-mono">
+                    {formatMoney(it.unit_price, it.currency || 'TRY')}
+                  </td>
                   <td className="py-2 text-right">
                     <button
                       type="button"
