@@ -3,9 +3,22 @@
 import { useEffect, useState } from 'react';
 import { Card } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
-import { useI18n } from '@/lib/i18n';
-import { TENDER_MESSAGES } from '@/lib/messages';
+import { useI18n, type TranslationKey } from '@/lib/i18n';
 import type { ProjectEventItem } from '@/lib/types';
+
+const ACTIVITY_KEY_MAP: Record<string, TranslationKey> = {
+  BID_ADDED: 'activity.BID_ADDED',
+  BID_DELETED: 'activity.BID_DELETED',
+  QUOTATION_UPLOADED: 'activity.QUOTATION_UPLOADED',
+  QUOTATION_DELETED: 'activity.QUOTATION_DELETED',
+  SMART_MATCH_RUN: 'activity.SMART_MATCH_RUN',
+  BOQ_UPLOADED: 'activity.BOQ_UPLOADED',
+  TENDER_PUBLISHED: 'activity.TENDER_PUBLISHED',
+  TENDER_CLOSED: 'activity.TENDER_CLOSED',
+  TENDER_REOPENED: 'activity.TENDER_REOPENED',
+  TENDER_AWARDED: 'activity.TENDER_AWARDED',
+  DEADLINE_EXTENDED: 'activity.DEADLINE_EXTENDED',
+};
 
 interface UnifiedActivityItem {
   key: string;
@@ -91,17 +104,20 @@ export function TenderActivityLog({
       {loading ? (
         <p className="text-xs text-slate-400">{t('common.loading')}</p>
       ) : items.length === 0 ? (
-        <p className="text-xs text-slate-400">{TENDER_MESSAGES.activityEmpty}</p>
+        <p className="text-xs text-slate-400">{t('activity.empty')}</p>
       ) : (
         <ul className="space-y-2 max-h-60 overflow-y-auto pr-1">
-          {items.map((item) => (
+          {items.map((item) => {
+            const labelKey = ACTIVITY_KEY_MAP[item.label.toUpperCase()];
+            const displayLabel = labelKey ? t(labelKey) : item.label;
+            return (
             <li
               key={item.key}
               className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono font-semibold text-amber-300">{item.label}</span>
+                  <span className="font-mono font-semibold text-amber-300">{displayLabel}</span>
                   {item.actor && <span className="text-[11px] text-slate-400">{item.actor}</span>}
                 </div>
                 {item.detail && <p className="text-[11px] text-slate-300 truncate">{item.detail}</p>}
@@ -110,7 +126,8 @@ export function TenderActivityLog({
                 {new Date(item.created_at).toLocaleString()}
               </span>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </Card>

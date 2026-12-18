@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { UploadDropzone } from '@/components/UploadDropzone';
 import { ButtonSpinner, Card } from '@/components/ui';
 import { ALLOWED_QUOTATION_EXTENSIONS } from '@/lib/messages';
+import { useI18n } from '@/lib/i18n';
 
 interface QuotationUploadCardProps {
   uploadingQuote: boolean;
@@ -16,6 +17,7 @@ export function QuotationUploadCard({
   onUploadQuotations,
   onValidationError,
 }: QuotationUploadCardProps) {
+  const { t } = useI18n();
   const [vendorName, setVendorName] = useState('');
   const [quoteFiles, setQuoteFiles] = useState<File[]>([]);
 
@@ -33,16 +35,16 @@ export function QuotationUploadCard({
     <Card className="p-6">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <h2 className="text-base font-bold text-white">2. Vendor Quotation Upload</h2>
+          <h2 className="text-base font-bold text-white">{t('quote.cardTitle')}</h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Upload one or multiple contractor quotations (.pdf, .png, .jpg, or .csv) for extraction &amp; auto-matching.
+            {t('quote.cardDesc')}
           </p>
         </div>
         <input
           type="text"
           value={vendorName}
           onChange={(e) => setVendorName(e.target.value)}
-          placeholder="Vendor / Contractor Name (optional for AI PDF/image extraction)"
+          placeholder={t('quote.vendorPlaceholder')}
           className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
         />
         <UploadDropzone
@@ -50,8 +52,8 @@ export function QuotationUploadCard({
           onFilesChange={(files) => setQuoteFiles(files.slice(0, 20))}
           multiple
           allowedExtensions={ALLOWED_QUOTATION_EXTENSIONS}
-          label="Quotation Files"
-          helperText="Supports .pdf, .png, .jpg, .jpeg, .csv (up to 20 files, 25 MB each)"
+          label={t('quote.filesLabel')}
+          helperText={t('quote.helper')}
           onValidationError={onValidationError}
         />
         {quoteFiles.length > 0 && (
@@ -61,7 +63,7 @@ export function QuotationUploadCard({
               onClick={() => setQuoteFiles([])}
               className="text-[11px] text-red-300 hover:underline"
             >
-              Clear selected files
+              {t('quote.clearFiles')}
             </button>
           </div>
         )}
@@ -75,9 +77,9 @@ export function QuotationUploadCard({
             {uploadingQuote ? (
               <ButtonSpinner />
             ) : quoteFiles.length > 1 ? (
-              `Upload ${quoteFiles.length} Quotations`
+              t('quote.uploadMany', { count: quoteFiles.length })
             ) : (
-              'Upload Quotation'
+              t('quote.uploadOne')
             )}
           </button>
         </div>

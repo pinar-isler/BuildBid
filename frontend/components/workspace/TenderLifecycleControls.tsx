@@ -5,6 +5,7 @@ import { Button, ConfirmDialog, Modal, type ToastVariant } from '@/components/ui
 import { apiRequest } from '@/lib/api';
 import { formatMoneyFromMinor } from '@/lib/format';
 import { formatAccessError, TENDER_MESSAGES } from '@/lib/messages';
+import { useI18n } from '@/lib/i18n';
 import type { ProjectDetail } from '@/lib/types';
 
 interface TenderLifecycleControlsProps {
@@ -24,6 +25,7 @@ export function TenderLifecycleControls({
   onUpdated,
   onNotify,
 }: TenderLifecycleControlsProps) {
+  const { t } = useI18n();
   const status = String(project.status || '').trim().toUpperCase();
   const isDraft = status === 'DRAFT';
   const isOpen = status === 'OPEN' || status === 'READY' || status === 'NEEDS_VERIFICATION';
@@ -134,7 +136,7 @@ export function TenderLifecycleControls({
             size="sm"
             onClick={() => openDeadlineModal('publish')}
           >
-            Publish Tender
+            {t('lifecycle.publish')}
           </Button>
         )}
         {isOpen && (
@@ -145,7 +147,7 @@ export function TenderLifecycleControls({
               size="sm"
               onClick={() => openDeadlineModal('extend')}
             >
-              Extend Deadline
+              {t('lifecycle.extend')}
             </Button>
             <Button
               type="button"
@@ -153,7 +155,7 @@ export function TenderLifecycleControls({
               size="sm"
               onClick={() => setCloseConfirmOpen(true)}
             >
-              Close Now
+              {t('lifecycle.closeNow')}
             </Button>
           </>
         )}
@@ -165,7 +167,7 @@ export function TenderLifecycleControls({
               size="sm"
               onClick={() => openDeadlineModal('reopen')}
             >
-              Reopen Tender
+              {t('lifecycle.reopen')}
             </Button>
             {project.vendor_quotations.length > 0 && (
               <Button
@@ -177,7 +179,7 @@ export function TenderLifecycleControls({
                   setAwardModalOpen(true);
                 }}
               >
-                Award Tender
+                {t('lifecycle.award')}
               </Button>
             )}
           </>
@@ -198,7 +200,7 @@ export function TenderLifecycleControls({
         <form onSubmit={handleDeadlineSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Submission Deadline (Local Time)
+              {t('lifecycle.deadlineLabel')}
             </label>
             <input
               type="datetime-local"
@@ -209,7 +211,7 @@ export function TenderLifecycleControls({
             />
             {project.submission_deadline && (
               <p className="text-[11px] text-slate-400 mt-1">
-                Current deadline: {new Date(project.submission_deadline).toLocaleString()}
+                {t('lifecycle.currentDeadline')} {new Date(project.submission_deadline).toLocaleString()}
               </p>
             )}
           </div>
@@ -221,10 +223,10 @@ export function TenderLifecycleControls({
               disabled={busy}
               onClick={() => setDeadlineModalMode(null)}
             >
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button type="submit" variant="primary" size="sm" loading={busy}>
-              Confirm
+              {t('lifecycle.confirm')}
             </Button>
           </div>
         </form>
@@ -234,7 +236,7 @@ export function TenderLifecycleControls({
         open={closeConfirmOpen}
         title={TENDER_MESSAGES.closeTitle}
         description={TENDER_MESSAGES.closeConfirm}
-        confirmLabel="Close Tender"
+        confirmLabel={t('lifecycle.closeTender')}
         busy={busy}
         onConfirm={handleCloseNow}
         onCancel={() => !busy && setCloseConfirmOpen(false)}
@@ -248,7 +250,7 @@ export function TenderLifecycleControls({
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Select Winning Quotation
+              {t('lifecycle.selectWinner')}
             </label>
             <select
               value={selectedQuotationId}
@@ -264,14 +266,14 @@ export function TenderLifecycleControls({
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Award Note (optional, max 500 chars)
+              {t('lifecycle.awardNote')}
             </label>
             <textarea
               rows={3}
               maxLength={500}
               value={awardNote}
               onChange={(e) => setAwardNote(e.target.value)}
-              placeholder="Reason for selection or contract notes..."
+              placeholder={t('lifecycle.awardNotePlaceholder')}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
             />
           </div>
@@ -282,7 +284,7 @@ export function TenderLifecycleControls({
               size="sm"
               onClick={() => setAwardModalOpen(false)}
             >
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               type="button"
@@ -291,7 +293,7 @@ export function TenderLifecycleControls({
               disabled={!selectedQuotationId}
               onClick={() => setAwardConfirmOpen(true)}
             >
-              Review & Award
+              {t('lifecycle.reviewAward')}
             </Button>
           </div>
         </div>
@@ -301,7 +303,7 @@ export function TenderLifecycleControls({
         open={awardConfirmOpen}
         title={TENDER_MESSAGES.awardTitle}
         description={TENDER_MESSAGES.awardConfirm}
-        confirmLabel="Award Tender"
+        confirmLabel={t('lifecycle.award')}
         busy={busy}
         onConfirm={handleAwardConfirm}
         onCancel={() => !busy && setAwardConfirmOpen(false)}

@@ -5,18 +5,20 @@ import { Card, EmptyState, StatusPill } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { apiRequest } from '@/lib/api';
 import { formatMoneyFromMinor } from '@/lib/format';
+import { useI18n, type TranslationKey } from '@/lib/i18n';
 import { TENDER_MESSAGES } from '@/lib/messages';
 import type { MyBidItem } from '@/lib/types';
 
-const STATE_FILTERS = [
-  { value: '', label: 'All' },
-  { value: 'SUBMITTED', label: 'Submitted' },
-  { value: 'UNDER_REVIEW', label: 'Under Review' },
-  { value: 'AWARDED', label: 'Awarded' },
-  { value: 'NOT_SELECTED', label: 'Not Selected' },
-] as const;
+const STATE_FILTERS: Array<{ value: string; labelKey: TranslationKey }> = [
+  { value: '', labelKey: 'bids.filterAll' },
+  { value: 'SUBMITTED', labelKey: 'bids.filterSubmitted' },
+  { value: 'UNDER_REVIEW', labelKey: 'bids.filterUnderReview' },
+  { value: 'AWARDED', labelKey: 'bids.filterAwarded' },
+  { value: 'NOT_SELECTED', labelKey: 'bids.filterNotSelected' },
+];
 
 export function MyBidsPanel() {
+  const { t } = useI18n();
   const [bids, setBids] = useState<MyBidItem[]>([]);
   const [stateFilter, setStateFilter] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -80,9 +82,9 @@ export function MyBidsPanel() {
     <Card className="p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
-          <h2 className="text-lg font-bold text-white">My Bids</h2>
+          <h2 className="text-lg font-bold text-white">{t('contractor.myBids')}</h2>
           <p className="text-xs text-slate-400">
-            Track the status and outcome of quotations you have submitted.
+            {t('bids.subtitle')}
           </p>
         </div>
 
@@ -98,7 +100,7 @@ export function MyBidsPanel() {
                   : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              {st.label}
+              {t(st.labelKey)}
             </button>
           ))}
         </div>
@@ -129,9 +131,9 @@ export function MyBidsPanel() {
       )}
 
       {loading ? (
-        <p className="text-xs text-slate-400">Loading your bids...</p>
+        <p className="text-xs text-slate-400">{t('bids.loading')}</p>
       ) : bids.length === 0 ? (
-        <EmptyState title="No bids found" description={TENDER_MESSAGES.myBidsEmpty} />
+        <EmptyState title={t('bids.empty')} description={TENDER_MESSAGES.myBidsEmpty} />
       ) : (
         <div className="space-y-3">
           {bids.map((b) => (
@@ -163,7 +165,7 @@ export function MyBidsPanel() {
                     onClick={() => void handleViewReceipt(b.quotation_id)}
                     className="text-[11px] text-amber-400 hover:text-amber-300 underline"
                   >
-                    Receipt
+                    {t('bids.receipt')}
                   </button>
                   {b.state === 'SUBMITTED' && b.tender_status === 'OPEN' && (
                     <button
@@ -172,7 +174,7 @@ export function MyBidsPanel() {
                       onClick={() => void handleWithdraw(b.quotation_id)}
                       className="text-[11px] text-red-400 hover:text-red-300 underline disabled:opacity-50"
                     >
-                      {withdrawingId === b.quotation_id ? 'Withdrawing...' : 'Withdraw'}
+                      {withdrawingId === b.quotation_id ? t('bids.withdrawing') : t('bids.withdraw')}
                     </button>
                   )}
                 </div>

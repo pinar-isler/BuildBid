@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ButtonSpinner } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { formatRelativeTime } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
 import type { TenderSummary } from '@/lib/types';
 
 interface LiveTenderFeedProps {
@@ -29,6 +30,7 @@ export function LiveTenderFeed({
   onRefresh,
   onSelectTender,
 }: LiveTenderFeedProps) {
+  const { t } = useI18n();
   const [autoScroll, setAutoScroll] = useState(true);
   const [isHovered, setIsHovered] = useState(false);
   const [isOverflowing, setIsOverflowing] = useState(false);
@@ -90,7 +92,7 @@ export function LiveTenderFeed({
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
             <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
           </span>
-          <h2 className="text-sm font-semibold text-white truncate">Live Landowner Tenders</h2>
+          <h2 className="text-sm font-semibold text-white truncate">{t('feed.title')}</h2>
           <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
             {feed.length}
           </span>
@@ -101,17 +103,17 @@ export function LiveTenderFeed({
             type="button"
             onClick={() => setAutoScroll((prev) => !prev)}
             className="rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-200 transition"
-            title={autoScroll ? 'Pause continuous scroll' : 'Resume continuous scroll'}
+            title={autoScroll ? t('feed.pause') : t('feed.scroll')}
           >
-            {autoScroll ? 'Pause' : 'Scroll'}
+            {autoScroll ? t('feed.pause') : t('feed.scroll')}
           </button>
           <button
             type="button"
             onClick={onRefresh}
             className="rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-200 transition"
-            title="Refresh tender feed"
+            title={t('common.refresh')}
           >
-            Refresh
+            {t('common.refresh')}
           </button>
         </div>
       </div>
@@ -119,12 +121,12 @@ export function LiveTenderFeed({
       <div className="px-4 py-1.5 border-b border-slate-800/80 bg-slate-950/60 flex items-center justify-between text-[11px] text-slate-400">
         <span>
           {isHovered && autoScroll
-            ? 'Paused on hover'
+            ? t('feed.pausedHover')
             : autoScroll && isOverflowing
-            ? 'Streaming continuously'
-            : 'Live 15s polling'}
+            ? t('feed.streaming')
+            : t('feed.polling')}
         </span>
-        <span>{lastUpdated ? `Updated ${lastUpdated}` : 'Syncing...'}</span>
+        <span>{lastUpdated ? `${t('feed.updated')} ${lastUpdated}` : t('feed.syncing')}</span>
       </div>
 
       <div
@@ -136,14 +138,14 @@ export function LiveTenderFeed({
         className="flex-1 overflow-y-auto scrollbar-hidden divide-y divide-slate-800/70"
       >
         {feedLoading ? (
-          <div className="p-6 text-center text-xs text-slate-400">Loading live tenders...</div>
+          <div className="p-6 text-center text-xs text-slate-400">{t('feed.loading')}</div>
         ) : feedError ? (
           <div className="p-4 m-3 rounded-xl border border-red-500/30 bg-red-950/40 text-xs text-red-200">
             {feedError}
           </div>
         ) : feed.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-400">
-            No open landowner tenders available right now. New tenders will appear here automatically.
+            {t('feed.empty')}
           </div>
         ) : (
           renderedFeedItems.map((item, idx) => {
@@ -167,11 +169,11 @@ export function LiveTenderFeed({
                     <span className="font-mono text-xs font-semibold text-amber-400 truncate">
                       {item.project_id}
                     </span>
-                    {isNew && (
-                      <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        NEW
-                      </span>
-                    )}
+                      {isNew && (
+                        <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          {t('feed.new')}
+                        </span>
+                      )}
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
@@ -187,9 +189,9 @@ export function LiveTenderFeed({
                       {isJoining ? (
                         <ButtonSpinner className="h-3 w-3" />
                       ) : item.joined ? (
-                        'Joined'
+                        t('contractor.joined')
                       ) : (
-                        'Join & Bid'
+                        t('feed.joinBid')
                       )}
                     </span>
                   </div>

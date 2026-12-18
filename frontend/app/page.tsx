@@ -216,7 +216,7 @@ export default function TendersOverviewPage() {
               required
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Tender Title"
+              placeholder={tr('home.projectTitle')}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             />
           </div>
@@ -227,7 +227,7 @@ export default function TendersOverviewPage() {
               required
               value={newClientName}
               onChange={(e) => setNewClientName(e.target.value)}
-              placeholder="Client Name"
+              placeholder={tr('home.clientName')}
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             />
           </div>

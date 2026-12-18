@@ -1,6 +1,7 @@
 'use client';
 
 import { Star } from 'lucide-react';
+import { useI18n } from '@/lib/i18n';
 import type { ComparisonRow, VendorSummary } from '@/lib/comparisonExport';
 
 export function VendorSummaryCards({
@@ -16,6 +17,7 @@ export function VendorSummaryCards({
   awardedQuotationId?: number | null;
   onAwardVendor?: (quotationId: number, vendorName: string) => void;
 }) {
+  const { t } = useI18n();
   if (summaries.length === 0) return null;
 
   return (
@@ -33,7 +35,7 @@ export function VendorSummaryCards({
               </div>
               {isAwarded && (
                 <span className="rounded bg-blue-500/20 border border-blue-500/40 px-2 py-0.5 text-[10px] font-semibold text-blue-300">
-                  AWARDED
+                  {t('matrix.awarded')}
                 </span>
               )}
             </div>
@@ -47,7 +49,7 @@ export function VendorSummaryCards({
             <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
               {typeof s.coverage_pct === 'number' && (
                 <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-slate-200 font-semibold">
-                  {s.coverage_pct.toFixed(0)}% coverage
+                  {t('matrix.coverage', { pct: s.coverage_pct.toFixed(0) })}
                 </span>
               )}
               {s.tax_mode && s.tax_mode !== 'none' && (
@@ -59,15 +61,15 @@ export function VendorSummaryCards({
                   }`}
                 >
                   {s.tax_mode === 'included'
-                    ? 'VAT incl.'
+                    ? t('matrix.vatIncl')
                     : s.tax_mode === 'excluded'
-                      ? 'VAT excl.'
-                      : 'Mixed VAT'}
+                      ? t('matrix.vatExcl')
+                      : t('matrix.mixedVat')}
                 </span>
               )}
               {s.currency_mismatch && (
                 <span className="rounded border border-red-500/40 bg-red-950/50 px-1.5 py-0.5 text-red-300 font-semibold">
-                  Currency mismatch ({s.currency})
+                  {t('matrix.currencyMismatch', { currency: s.currency || '' })}
                 </span>
               )}
             </div>
@@ -80,13 +82,13 @@ export function VendorSummaryCards({
                 }
               >
                 {s.variance_percent > 0
-                  ? `+${s.variance_percent.toFixed(2)}% vs Baseline`
-                  : `${s.variance_percent.toFixed(2)}% vs Baseline`}
+                  ? `+${s.variance_percent.toFixed(2)}% ${t('matrix.vsBaseline')}`
+                  : `${s.variance_percent.toFixed(2)}% ${t('matrix.vsBaseline')}`}
               </span>
               <span className="text-right">
                 {(s.pending_item_count ?? 0) > 0 && (
                   <span className="text-amber-400 font-semibold mr-2">
-                    {s.pending_item_count} pending
+                    {t('matrix.pending', { count: s.pending_item_count ?? 0 })}
                   </span>
                 )}
                 <span
@@ -94,7 +96,7 @@ export function VendorSummaryCards({
                     s.omitted_item_count > 0 ? 'text-red-400 font-semibold' : 'text-slate-400'
                   }
                 >
-                  {s.omitted_item_count} omitted
+                  {t('matrix.omitted', { count: s.omitted_item_count })}
                 </span>
               </span>
             </div>
@@ -105,7 +107,7 @@ export function VendorSummaryCards({
                   onClick={() => onAwardVendor(s.quotation_id, s.vendor_name)}
                   className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 transition"
                 >
-                  Award to {s.vendor_name}
+                  {t('matrix.awardTo', { vendor: s.vendor_name })}
                 </button>
               </div>
             )}
@@ -131,28 +133,29 @@ export function ComparisonTable({
   loading: boolean;
   error: string | null;
 }) {
+  const { t } = useI18n();
   return (
     <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-x-auto">
       <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
         <h3 className="font-semibold text-sm text-gray-800">
-          Deterministic Bid Comparison Matrix ({projectId})
+          {t('matrix.title')} ({projectId})
         </h3>
-        <span className="text-xs text-gray-500">Backend Deterministic Calculation</span>
+        <span className="text-xs text-gray-500">{t('matrix.badge')}</span>
       </div>
 
       {loading ? (
-        <div className="p-8 text-center text-gray-500 text-sm">Loading comparison matrix...</div>
+        <div className="p-8 text-center text-gray-500 text-sm">{t('matrix.loading')}</div>
       ) : rows.length === 0 ? (
         <div className="p-8 text-center text-gray-500 text-sm">
-          {error || 'No comparison rows available yet for this project.'}
+          {error || t('matrix.empty')}
         </div>
       ) : (
         <table className="w-full text-sm text-left text-gray-900">
           <thead className="bg-gray-100 text-gray-600 uppercase text-xs">
             <tr>
-              <th className="px-6 py-3">BOQ Item</th>
-              <th className="px-6 py-3">Qty / Unit</th>
-              <th className="px-6 py-3">Baseline Unit</th>
+              <th className="px-6 py-3">{t('matrix.colBoq')}</th>
+              <th className="px-6 py-3">{t('matrix.colQtyUnit')}</th>
+              <th className="px-6 py-3">{t('matrix.colBaseline')}</th>
               {vendorNames.map((vendor) => (
                 <th key={vendor} className="px-6 py-3">
                   {vendor}
@@ -182,14 +185,14 @@ export function ComparisonTable({
                   if (cell?.is_pending || cell?.status === 'pending') {
                     return (
                       <td key={vendor} className="px-6 py-4 font-mono font-semibold text-amber-600">
-                        PENDING
+                        {t('matrix.cellPending')}
                       </td>
                     );
                   }
                   if (!cell || cell.is_omitted) {
                     return (
                       <td key={vendor} className="px-6 py-4 font-mono font-semibold text-red-600">
-                        OMITTED
+                        {t('matrix.cellOmitted')}
                       </td>
                     );
                   }
@@ -211,7 +214,7 @@ export function ComparisonTable({
                       </span>
                       {cell.is_lowest && (
                         <span className="text-xs text-emerald-600 ml-2 font-bold inline-flex items-center">
-                          <Star size={12} className="fill-emerald-600 mr-0.5" /> Lowest
+                          <Star size={12} className="fill-emerald-600 mr-0.5" /> {t('matrix.cellLowest')}
                         </span>
                       )}
                     </td>

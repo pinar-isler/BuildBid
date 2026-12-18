@@ -110,7 +110,7 @@ export default function TitleDeedAnalysisPage() {
         </div>
 
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/40 px-4 py-2 text-xs text-emerald-300">
-          KVKK Law No. 6698 Active • National IDs Masked
+          {t('tapu.kvkkBadge')}
         </div>
       </div>
 
@@ -145,34 +145,34 @@ export default function TitleDeedAnalysisPage() {
           aria-busy={uploading || undefined}
           className="inline-flex items-center justify-center w-full sm:w-auto rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-950 transition"
         >
-          {uploading ? <ButtonSpinner /> : 'Upload Tapu Document'}
+          {uploading ? <ButtonSpinner /> : t('tapu.uploadBtn')}
         </button>
       </form>
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-[11px] uppercase text-slate-400">City / District</p>
+          <p className="text-[11px] uppercase text-slate-400">{t('tapu.cityDistrict')}</p>
           <p className="text-base font-bold text-white mt-1">
             {record ? `${record.province} / ${record.district}` : '-'}
           </p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-[11px] uppercase text-slate-400">Block (Ada)</p>
+          <p className="text-[11px] uppercase text-slate-400">{t('tapu.block')}</p>
           <p className="text-base font-bold text-white mt-1">{record?.block_no || '-'}</p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-[11px] uppercase text-slate-400">Parcel (Parsel)</p>
+          <p className="text-[11px] uppercase text-slate-400">{t('tapu.parcel')}</p>
           <p className="text-base font-bold text-white mt-1">{record?.parcel_no || '-'}</p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-[11px] uppercase text-slate-400">Total Surface Area</p>
+          <p className="text-[11px] uppercase text-slate-400">{t('tapu.totalArea')}</p>
           <p className="text-base font-bold text-emerald-400 mt-1">
             {record ? `${Number(record.total_area_m2).toLocaleString()} m²` : '-'}
           </p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-[11px] uppercase text-slate-400">Project Reference</p>
+          <p className="text-[11px] uppercase text-slate-400">{t('tapu.projectRef')}</p>
           <p className="text-base font-bold text-blue-400 mt-1">{projectId}</p>
         </div>
       </div>
@@ -180,24 +180,24 @@ export default function TitleDeedAnalysisPage() {
       {/* Shareholder Table */}
       <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
         <h2 className="text-base font-bold text-white">
-          Land Registry Shareholder Equity Distribution
+          {t('tapu.tableTitle')}
         </h2>
 
         {loading ? (
-          <p className="text-xs text-slate-400">Loading registry...</p>
+          <p className="text-xs text-slate-400">{t('tapu.loading')}</p>
         ) : !record || !record.shareholder_equities || record.shareholder_equities.length === 0 ? (
           <p className="py-6 text-center text-xs text-slate-500">
-            No Tapu uploaded for this project yet. Upload 04_Synthetic_Title_Deed_Tapu.pdf above.
+            {t('tapu.empty')}
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
                 <tr>
-                  <th className="py-2.5 pr-4">Shareholder</th>
-                  <th className="py-2.5 pr-4">KVKK Masked ID</th>
-                  <th className="py-2.5 pr-4">Share Fraction</th>
-                  <th className="py-2.5 text-right">Computed Area (m²)</th>
+                  <th className="py-2.5 pr-4">{t('tapu.colShareholder')}</th>
+                  <th className="py-2.5 pr-4">{t('tapu.colMaskedId')}</th>
+                  <th className="py-2.5 pr-4">{t('tapu.colFraction')}</th>
+                  <th className="py-2.5 text-right">{t('tapu.colArea')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70 text-slate-200">
@@ -206,7 +206,7 @@ export default function TitleDeedAnalysisPage() {
                     <td className="py-3 pr-4 font-medium text-white">{sh.full_name}</td>
                     <td className="py-3 pr-4 font-mono text-xs text-slate-400">
                       {sh.masked_national_id || (
-                        <span className="italic text-slate-500">Not provided</span>
+                        <span className="italic text-slate-500">{t('tapu.notProvided')}</span>
                       )}
                     </td>
                     <td className="py-3 pr-4 font-mono text-xs text-blue-400">

@@ -1,5 +1,7 @@
 'use client';
 
+import { useI18n } from '@/lib/i18n';
+
 export interface ReconciliationItem {
   id: string;
   reconciliationRecordId: number | null;
@@ -31,35 +33,36 @@ export function ReconcileItemsTable({
   hasReconciledRecords,
   onStatusUpdate,
 }: ReconcileItemsTableProps) {
+  const { t } = useI18n();
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-900 shadow-lg overflow-hidden">
       <div className="px-6 py-4 border-b border-slate-800 bg-slate-900/90 flex items-center justify-between">
-        <h3 className="font-semibold text-sm text-white">Item Reconciliation Matches</h3>
+        <h3 className="font-semibold text-sm text-white">{t('reconcile.tableTitle')}</h3>
         {!hasReconciledRecords && items.length > 0 && canMutateReconciliation && (
           <span className="text-xs text-amber-300">
-            Click &ldquo;Run Smart Match&rdquo; above to generate matches.
+            {t('reconcile.hint')}
           </span>
         )}
       </div>
 
       {loading ? (
         <div className="p-8 text-center text-slate-400 text-sm">
-          Loading reconciliation items...
+          {t('reconcile.loading')}
         </div>
       ) : items.length === 0 ? (
         <div className="p-8 text-center text-slate-400 text-sm">
-          No quotation items found for {quotationId}.
+          {t('reconcile.empty', { id: quotationId })}
         </div>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-950/60 text-slate-400 uppercase text-xs border-b border-slate-800">
               <tr>
-                <th className="px-6 py-3">Vendor Raw Description</th>
-                <th className="px-6 py-3">Matched Master BOQ Item</th>
-                <th className="px-6 py-3">Confidence</th>
-                <th className="px-6 py-3">Status</th>
-                <th className="px-6 py-3 text-right">Actions</th>
+                <th className="px-6 py-3">{t('reconcile.colVendorDesc')}</th>
+                <th className="px-6 py-3">{t('reconcile.colMatchedBoq')}</th>
+                <th className="px-6 py-3">{t('reconcile.colConfidence')}</th>
+                <th className="px-6 py-3">{t('common.status')}</th>
+                <th className="px-6 py-3 text-right">{t('common.actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
@@ -85,18 +88,18 @@ export function ReconcileItemsTable({
                     item.status === 'ManuallyOverridden' ? (
                       <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs px-2.5 py-1 font-semibold">
                         {item.status === 'ManuallyOverridden'
-                          ? 'Overridden'
+                          ? t('reconcile.overridden')
                           : item.isHumanVerified || item.status === 'HumanApproved'
-                          ? 'Approved'
-                          : 'Auto-Matched'}
+                          ? t('reconcile.approved')
+                          : t('reconcile.autoMatched')}
                       </span>
                     ) : item.status === 'DiscardedOrUncataloged' ? (
                       <span className="rounded-full bg-slate-800 text-slate-300 text-xs px-2.5 py-1 font-semibold">
-                        Discarded
+                        {t('reconcile.discarded')}
                       </span>
                     ) : (
                       <span className="rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs px-2.5 py-1 font-semibold">
-                        Pending Review
+                        {t('ws.pendingReview')}
                       </span>
                     )}
                   </td>
@@ -107,7 +110,7 @@ export function ReconcileItemsTable({
                       onClick={() => onStatusUpdate(item, 'HumanApproved')}
                       className="rounded-lg bg-emerald-600 disabled:opacity-40 text-white px-3 py-1.5 text-xs font-semibold hover:bg-emerald-500 transition"
                     >
-                      Approve
+                      {t('reconcile.approve')}
                     </button>
                     <button
                       type="button"
@@ -115,7 +118,7 @@ export function ReconcileItemsTable({
                       onClick={() => onStatusUpdate(item, 'DiscardedOrUncataloged')}
                       className="rounded-lg border border-slate-700 bg-slate-800 disabled:opacity-40 text-slate-200 px-3 py-1.5 text-xs font-semibold hover:bg-slate-700 transition"
                     >
-                      Discard
+                      {t('reconcile.discard')}
                     </button>
                   </td>
                 </tr>
