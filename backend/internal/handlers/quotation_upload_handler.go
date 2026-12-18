@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -52,7 +53,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 	}
 
 	res, appErr := processSingleQuotationUpload(
-		c,
+		c.UserContext(),
 		config.DB,
 		project,
 		userID,
@@ -80,7 +81,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 }
 
 func processSingleQuotationUpload(
-	c *fiber.Ctx,
+	ctx context.Context,
 	db *gorm.DB,
 	project *models.ProcurementProject,
 	userID uint,
@@ -136,14 +137,7 @@ func processSingleQuotationUpload(
 	vendorName := strings.TrimSpace(requestedVendorName)
 	submissionDate := strings.TrimSpace(submissionDateRaw)
 	if role == models.RoleContractor {
-		var actor models.User
-		if err := db.First(&actor, userID).Error; err == nil {
-			if strings.TrimSpace(actor.CompanyName) != "" {
-				vendorName = strings.TrimSpace(actor.CompanyName)
-			} else if strings.TrimSpace(actor.FullName) != "" {
-				vendorName = strings.TrimSpace(actor.FullName)
-			}
-		}
+		vendorName = resolveContractorVendorName(db, userID, vendorName)
 	}
 
 	ext := strings.ToLower(validated.Extension)
@@ -192,7 +186,7 @@ func processSingleQuotationUpload(
 			_ = os.Remove(storedPath)
 			return nil, apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction service is currently unavailable. Please upload a CSV or enter quotation details manually.")
 		}
-		extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), validated.Bytes, ext)
+		extracted, aiErr := services.ExtractQuotationDocument(ctx, validated.Bytes, ext)
 		if aiErr != nil {
 			_ = os.Remove(storedPath)
 			log.Printf("quotation extraction failed for project %d: %v", project.ID, aiErr)
@@ -262,7 +256,7 @@ func processSingleQuotationUpload(
 		}
 
 		if len(qItems) > 0 {
-			if err := tx.Create(&qItems).Error; err != nil {
+			if err := tx.CreateInBatches(&qItems, 100).Error; err != nil {
 				return err
 			}
 		}
@@ -281,6 +275,8 @@ func processSingleQuotationUpload(
 		return nil, apperrors.Internal("Failed to save uploaded vendor quotation", txErr)
 	}
 	services.InvalidateMatrixCache(project.ID)
+	RecordProjectActivity(db, project.ID, models.ActivityBidAdded, &createdQuotation.ID, createdQuotation.VendorName, userID, role,
+		fmt.Sprintf("Uploaded bid for %s (%d line items).", createdQuotation.VendorName, len(createdQuotation.QuotationItems)))
 
 	PublishQuotationNotifications(project, &createdQuotation)
 	return &BatchQuotationFileResult{

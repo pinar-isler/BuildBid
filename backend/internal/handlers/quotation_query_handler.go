@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,58 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
 )
+
+func applyQuotationSort(query *gorm.DB, sortParam string) *gorm.DB {
+	switch strings.ToLower(strings.TrimSpace(sortParam)) {
+	case "oldest":
+		return query.Order("created_at ASC, id ASC")
+	case "name_asc":
+		return query.Order("LOWER(vendor_name) ASC, id DESC")
+	case "total_asc":
+		return query.Order("total_quoted_amount ASC, id DESC")
+	case "total_desc":
+		return query.Order("total_quoted_amount DESC, id DESC")
+	default:
+		return query.Order("created_at DESC, id DESC")
+	}
+}
+
+func resolveContractorVendorName(db *gorm.DB, userID uint, requested string) string {
+	trimmedReq := strings.TrimSpace(requested)
+	if db == nil || userID == 0 {
+		return trimmedReq
+	}
+	var actor models.User
+	if err := db.Select("id, full_name, company_name, email").First(&actor, userID).Error; err != nil {
+		return trimmedReq
+	}
+
+	if db.Migrator().HasTable(&models.UserCompany{}) {
+		var companies []models.UserCompany
+		if err := db.Where("user_id = ?", userID).Order("is_default DESC, id ASC").Find(&companies).Error; err == nil && len(companies) > 0 {
+			if len(companies) == 1 {
+				return strings.TrimSpace(companies[0].Name)
+			}
+			for _, comp := range companies {
+				if strings.EqualFold(strings.TrimSpace(comp.Name), trimmedReq) {
+					return strings.TrimSpace(comp.Name)
+				}
+			}
+			return strings.TrimSpace(companies[0].Name)
+		}
+	}
+
+	if strings.TrimSpace(actor.CompanyName) != "" {
+		return strings.TrimSpace(actor.CompanyName)
+	}
+	if strings.TrimSpace(actor.FullName) != "" {
+		return strings.TrimSpace(actor.FullName)
+	}
+	if trimmedReq != "" {
+		return trimmedReq
+	}
+	return strings.TrimSpace(actor.Email)
+}
 
 func resolveSubmitterUsername(db *gorm.DB, userID uint) string {
 	if db == nil || userID == 0 {
@@ -35,9 +88,6 @@ func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuot
 	}
 	userIDSet := make(map[uint]struct{})
 	for i := range quotations {
-		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
-			continue
-		}
 		if quotations[i].SubmittedByUserID != nil && *quotations[i].SubmittedByUserID > 0 {
 			userIDSet[*quotations[i].SubmittedByUserID] = struct{}{}
 		} else if quotations[i].ContractorID != nil && *quotations[i].ContractorID > 0 {
@@ -53,11 +103,12 @@ func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuot
 		ids = append(ids, id)
 	}
 	var users []models.User
-	if err := db.Select("id, full_name, email").Where("id IN ?", ids).Find(&users).Error; err != nil {
+	if err := db.Select("id, full_name, email, company_logo_url").Where("id IN ?", ids).Find(&users).Error; err != nil {
 		return
 	}
 
 	nameByID := make(map[uint]string, len(users))
+	logoByID := make(map[uint]string, len(users))
 	for _, u := range users {
 		name := strings.TrimSpace(u.FullName)
 		if name == "" {
@@ -66,9 +117,22 @@ func populateQuotationSubmitterNames(db *gorm.DB, quotations []models.VendorQuot
 		if name != "" {
 			nameByID[u.ID] = name
 		}
+		if logo := strings.TrimSpace(u.CompanyLogoURL); logo != "" {
+			logoByID[u.ID] = logo
+		}
 	}
 
 	for i := range quotations {
+		if quotations[i].SubmittedByUserID != nil {
+			if logo, ok := logoByID[*quotations[i].SubmittedByUserID]; ok {
+				quotations[i].VendorLogoURL = logo
+			}
+		}
+		if quotations[i].VendorLogoURL == "" && quotations[i].ContractorID != nil {
+			if logo, ok := logoByID[*quotations[i].ContractorID]; ok {
+				quotations[i].VendorLogoURL = logo
+			}
+		}
 		if strings.TrimSpace(quotations[i].SubmittedByUsername) != "" {
 			continue
 		}
@@ -102,8 +166,8 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 
 	query := config.DB.WithContext(c.UserContext()).
 		Select("id, procurement_project_id, contractor_id, submitted_by_user_id, submitted_by_role, submitted_by_username, quotation_id, vendor_name, total_quoted_amount, extraction_status, submission_date, created_at").
-		Where("procurement_project_id = ?", project.ID).
-		Order("id ASC")
+		Where("procurement_project_id = ?", project.ID)
+	query = applyQuotationSort(query, c.Query("sort"))
 
 	if strings.EqualFold(strings.TrimSpace(c.Query("include_items")), "true") {
 		query = query.Preload("QuotationItems.ReconciliationRecord")
@@ -194,7 +258,7 @@ func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	var quotation models.VendorQuotation
-	if err := db.Select("id, procurement_project_id").First(&quotation, uint(id)).Error; err != nil {
+	if err := db.Select("id, procurement_project_id, vendor_name").First(&quotation, uint(id)).Error; err != nil {
 		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
 
@@ -223,6 +287,9 @@ func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal("Failed to delete vendor quotation.", err)
 	}
+	services.InvalidateMatrixCache(quotation.ProcurementProjectID)
+	RecordProjectActivity(db, quotation.ProcurementProjectID, models.ActivityBidDeleted, &quotation.ID, quotation.VendorName, userID, role,
+		fmt.Sprintf("Removed bid for %s.", quotation.VendorName))
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"id": quotation.ID}, "Vendor quotation deleted successfully.")
 }

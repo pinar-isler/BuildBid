@@ -107,6 +107,9 @@ export default function ProjectWorkspacePage() {
   const [deletingQuoteId, setDeletingQuoteId] = useState<number | null>(null);
   const [reviewCount, setReviewCount] = useState(0);
   const [smartMatchingAll, setSmartMatchingAll] = useState(false);
+  const [quotationSort, setQuotationSort] = useState<
+    'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc'
+  >('newest');
 
   const notify = (message: string, variant: ToastVariant = 'info') => {
     setToast({ message, variant });
@@ -120,7 +123,9 @@ export default function ProjectWorkspacePage() {
     setLoading(true);
     try {
       const [data, reviewSum] = await Promise.all([
-        apiRequest<Record<string, unknown>>(`/projects/${projectId}`),
+        apiRequest<Record<string, unknown>>(
+          `/projects/${projectId}?sort=${encodeURIComponent(quotationSort)}`
+        ),
         apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
       ]);
       setProject(normalizeProjectDetail(data));
@@ -136,7 +141,7 @@ export default function ProjectWorkspacePage() {
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, quotationSort]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -422,6 +427,30 @@ export default function ProjectWorkspacePage() {
         </div>
       </div>
 
+      {project.vendor_quotations.length > 0 && (
+        <div className="flex items-center justify-end gap-2">
+          <label htmlFor="quotation-sort" className="text-xs font-medium text-slate-400">
+            Sort quotations:
+          </label>
+          <select
+            id="quotation-sort"
+            value={quotationSort}
+            onChange={(e) =>
+              setQuotationSort(
+                e.target.value as 'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc'
+              )
+            }
+            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="name_asc">Vendor name (A–Z)</option>
+            <option value="total_asc">Total (lowest first)</option>
+            <option value="total_desc">Total (highest first)</option>
+          </select>
+        </div>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-2">
         <BoqUploadCard
           uploadingBoq={uploadingBoq}
@@ -434,6 +463,30 @@ export default function ProjectWorkspacePage() {
           onValidationError={(msg) => msg && notify(msg, 'error')}
         />
       </div>
+
+      {project.vendor_quotations.length > 0 && (
+        <div className="flex items-center justify-end gap-2">
+          <label htmlFor="quotation-sort" className="text-xs font-medium text-slate-400">
+            Sort quotations:
+          </label>
+          <select
+            id="quotation-sort"
+            value={quotationSort}
+            onChange={(e) =>
+              setQuotationSort(
+                e.target.value as 'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc'
+              )
+            }
+            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="name_asc">Vendor name (A–Z)</option>
+            <option value="total_asc">Total (lowest first)</option>
+            <option value="total_desc">Total (highest first)</option>
+          </select>
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <QuotationListSection

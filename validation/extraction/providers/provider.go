@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	DefaultTimeout     = 30 * time.Second
-	DefaultMaxRetries  = 2
+	DefaultTimeout     = 20 * time.Second
+	DefaultMaxRetries  = 1
 	DefaultBackoffBase = 250 * time.Millisecond
 )
 

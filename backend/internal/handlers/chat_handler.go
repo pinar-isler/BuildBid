@@ -28,16 +28,35 @@ const (
 )
 
 type ChatThreadSummary struct {
-	ProjectID    uint       `json:"project_id"`
-	ProjectCode  string     `json:"project_code"`
-	ProjectTitle string     `json:"project_title"`
-	ContractorID uint       `json:"contractor_id"`
-	PeerName     string     `json:"peer_name"`
-	PeerRole     string     `json:"peer_role"`
-	LastMessage  string     `json:"last_message,omitempty"`
-	LastAt       *time.Time `json:"last_at,omitempty"`
-	UnreadCount  int64      `json:"unread_count"`
-	IsArchived   bool       `json:"is_archived"`
+	ProjectID     uint       `json:"project_id"`
+	ProjectCode   string     `json:"project_code"`
+	ProjectTitle  string     `json:"project_title"`
+	ProjectStatus string     `json:"project_status,omitempty"`
+	ContractorID  uint       `json:"contractor_id"`
+	PeerName      string     `json:"peer_name"`
+	PeerRole      string     `json:"peer_role"`
+	LastMessage   string     `json:"last_message,omitempty"`
+	LastAt        *time.Time `json:"last_at,omitempty"`
+	UnreadCount   int64      `json:"unread_count"`
+	IsArchived    bool       `json:"is_archived"`
+}
+
+// IsProjectArchived returns true when a tender is closed, awarded, cancelled, or deleted,
+// making its conversations read-only and excluded from active chat counts.
+func IsProjectArchived(p models.ProcurementProject) bool {
+	if p.DeletedAt.Valid {
+		return true
+	}
+	return isArchivedProjectStatus(p.Status)
+}
+
+func isArchivedProjectStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case models.ProjectStatusClosed, models.ProjectStatusAwarded, "ARCHIVED", "COMPLETED", "CANCELLED", "CANCELED":
+		return true
+	default:
+		return false
+	}
 }
 
 type SendChatMessageRequest struct {
@@ -247,6 +266,18 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
 	}
 
+	scope := strings.ToLower(strings.TrimSpace(c.Query("scope")))
+	matchesScope := func(archived bool) bool {
+		switch scope {
+		case "active":
+			return !archived
+		case "archived":
+			return archived
+		default:
+			return true
+		}
+	}
+
 	threads := make([]ChatThreadSummary, 0)
 
 	if role == models.RoleContractor {
@@ -297,6 +328,14 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 			}
 
 			key := chatThreadKey{projectID: p.ID, contractorID: userID}
+			archived := IsProjectArchived(p) || archivedMap[key]
+			if !matchesScope(archived) {
+				continue
+			}
+			var unread int64
+			if !archived {
+				unread = unreadMap[key]
+			}
 			var lastBody string
 			var lastAt *time.Time
 			if lastMsg, ok := lastMsgs[key]; ok {
@@ -306,16 +345,17 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 			}
 
 			threads = append(threads, ChatThreadSummary{
-				ProjectID:    p.ID,
-				ProjectCode:  p.ProjectID,
-				ProjectTitle: p.Title,
-				ContractorID: userID,
-				PeerName:     peerName,
-				PeerRole:     models.RoleLandowner,
-				LastMessage:  lastBody,
-				LastAt:       lastAt,
-				UnreadCount:  unreadMap[key],
-				IsArchived:   archivedMap[key],
+				ProjectID:     p.ID,
+				ProjectCode:   p.ProjectID,
+				ProjectTitle:  p.Title,
+				ProjectStatus: p.Status,
+				ContractorID:  userID,
+				PeerName:      peerName,
+				PeerRole:      models.RoleLandowner,
+				LastMessage:   lastBody,
+				LastAt:        lastAt,
+				UnreadCount:   unread,
+				IsArchived:    archived,
 			})
 		}
 
@@ -328,17 +368,18 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 	// Landowner: list joined contractors across owned tenders in a single joined query.
 	type participantUserRow struct {
-		ProjectID    uint
-		ProjectCode  string
-		ProjectTitle string
-		UserID       uint
-		FullName     string
-		CompanyName  string
-		Email        string
+		ProjectID     uint
+		ProjectCode   string
+		ProjectTitle  string
+		ProjectStatus string
+		UserID        uint
+		FullName      string
+		CompanyName   string
+		Email         string
 	}
 	var partRows []participantUserRow
 	if err := db.Table("procurement_projects AS p").
-		Select("p.id AS project_id, p.project_id AS project_code, p.title AS project_title, pp.user_id, u.full_name, u.company_name, u.email").
+		Select("p.id AS project_id, p.project_id AS project_code, p.title AS project_title, p.status AS project_status, pp.user_id, u.full_name, u.company_name, u.email").
 		Joins("JOIN project_participants AS pp ON pp.project_id = p.id").
 		Joins("JOIN users AS u ON u.id = pp.user_id AND u.deleted_at IS NULL").
 		Where("p.owner_id = ? AND p.deleted_at IS NULL AND UPPER(u.role) <> ?", userID, models.RoleLandowner).
@@ -394,6 +435,14 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		}, "Contractor")
 
 		key := chatThreadKey{projectID: part.ProjectID, contractorID: part.UserID}
+		archived := isArchivedProjectStatus(part.ProjectStatus) || archivedMap[key]
+		if !matchesScope(archived) {
+			continue
+		}
+		var unread int64
+		if !archived {
+			unread = unreadMap[key]
+		}
 		var lastBody string
 		var lastAt *time.Time
 		if lastMsg, ok := lastMsgs[key]; ok {
@@ -403,16 +452,17 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		}
 
 		threads = append(threads, ChatThreadSummary{
-			ProjectID:    part.ProjectID,
-			ProjectCode:  part.ProjectCode,
-			ProjectTitle: part.ProjectTitle,
-			ContractorID: part.UserID,
-			PeerName:     peerName,
-			PeerRole:     models.RoleContractor,
-			LastMessage:  lastBody,
-			LastAt:       lastAt,
-			UnreadCount:  unreadMap[key],
-			IsArchived:   archivedMap[key],
+			ProjectID:     part.ProjectID,
+			ProjectCode:   part.ProjectCode,
+			ProjectTitle:  part.ProjectTitle,
+			ProjectStatus: part.ProjectStatus,
+			ContractorID:  part.UserID,
+			PeerName:      peerName,
+			PeerRole:      models.RoleContractor,
+			LastMessage:   lastBody,
+			LastAt:        lastAt,
+			UnreadCount:   unread,
+			IsArchived:    archived,
 		})
 	}
 
@@ -434,6 +484,9 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
 	if err != nil {
 		return err
+	}
+	if IsProjectArchived(*project) {
+		return apperrors.Conflict("This conversation is archived and read-only.")
 	}
 
 	var contractorID uint
@@ -509,6 +562,9 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
 	if err != nil {
 		return err
+	}
+	if IsProjectArchived(*project) {
+		return apperrors.Conflict("This conversation is archived and read-only.")
 	}
 
 	if !defaultChatLimiter.Allow(userID, time.Now().UTC()) {
@@ -642,6 +698,9 @@ func archiveChatThreadWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if IsProjectArchived(*project) {
+		return apperrors.Conflict("This conversation is archived and read-only.")
+	}
 
 	var req ArchiveChatThreadRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -700,6 +759,9 @@ func deleteChatThreadWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
 	if err != nil {
 		return err
+	}
+	if IsProjectArchived(*project) {
+		return apperrors.Conflict("This conversation is archived and read-only.")
 	}
 
 	var candidateCID uint

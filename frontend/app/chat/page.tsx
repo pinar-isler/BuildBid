@@ -443,6 +443,11 @@ export default function ChatPage() {
                     >
                       {selectedThread.peer_role}
                     </span>
+                    {selectedThread.is_archived && (
+                      <span className="rounded px-2 py-0.5 text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 uppercase">
+                        Read-only
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-400 truncate">
                     <span className="font-mono text-amber-400">{selectedThread.project_code}</span>{' '}
@@ -539,6 +544,12 @@ export default function ChatPage() {
                 <div ref={bottomRef} />
               </div>
 
+              {selectedThread.is_archived && (
+                <div className="mx-5 mt-3 rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 py-2 text-xs text-slate-300">
+                  This conversation is archived and read-only. You can still review history or delete it.
+                </div>
+              )}
+
               <form
                 onSubmit={handleSend}
                 className="p-4 border-t border-slate-800 bg-slate-900 flex items-end gap-3"
@@ -546,6 +557,7 @@ export default function ChatPage() {
                 <textarea
                   rows={1}
                   value={draft}
+                  disabled={selectedThread.is_archived}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
@@ -553,12 +565,16 @@ export default function ChatPage() {
                       void handleSend();
                     }
                   }}
-                  placeholder="Write a message... (Enter to send, Shift+Enter for newline)"
-                  className="flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                  placeholder={
+                    selectedThread.is_archived
+                      ? 'Archived conversation (read-only)'
+                      : 'Write a message... (Enter to send, Shift+Enter for newline)'
+                  }
+                  className="flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 disabled:opacity-50 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
                 />
                 <button
                   type="submit"
-                  disabled={!draft.trim() || sending}
+                  disabled={selectedThread.is_archived || !draft.trim() || sending}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-4 py-2.5 text-xs font-semibold text-slate-950 transition"
                 >
                   <Send size={13} />

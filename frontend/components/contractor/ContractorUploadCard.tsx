@@ -1,16 +1,44 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { UploadDropzone } from '@/components/UploadDropzone';
 import { ButtonSpinner, Card, StatusPill } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { useCountdown } from '@/hooks/useCountdown';
+import { apiRequest } from '@/lib/api';
 import { ALLOWED_QUOTATION_EXTENSIONS, TENDER_MESSAGES } from '@/lib/messages';
 import type { TenderSummary } from '@/lib/types';
+
+interface PrecheckResult {
+  filename: string;
+  extraction_source: string;
+  inventory_size: number;
+  total_items: number;
+  matched_count: number;
+  missing_count: number;
+  can_submit: boolean;
+  requires_inventory: boolean;
+  items: {
+    raw_description: string;
+    unit: string;
+    in_inventory: boolean;
+    match_type: string;
+    matched_item_name?: string;
+  }[];
+}
+
+interface ContractorCompanyOption {
+  id: number;
+  name: string;
+  is_default: boolean;
+}
 
 interface ContractorUploadCardProps {
   selectedTender: TenderSummary;
   vendorName: string;
+  companies?: ContractorCompanyOption[];
+  inventoryCount?: number;
   onVendorNameChange: (val: string) => void;
   submitting: boolean;
   onSubmit: (files: File[]) => Promise<boolean>;
@@ -20,23 +48,52 @@ interface ContractorUploadCardProps {
 export function ContractorUploadCard({
   selectedTender,
   vendorName,
+  companies = [],
+  inventoryCount = 0,
   onVendorNameChange,
   submitting,
   onSubmit,
   onValidationError,
 }: ContractorUploadCardProps) {
   const [quoteFiles, setQuoteFiles] = useState<File[]>([]);
+  const [prechecking, setPrechecking] = useState(false);
+  const [precheckResult, setPrecheckResult] = useState<PrecheckResult | null>(null);
   const { isExpired } = useCountdown(selectedTender.submission_deadline);
   const normStatus = String(selectedTender.status || '').trim().toUpperCase();
   const isOpenStatus =
     normStatus === 'OPEN' || normStatus === 'READY' || normStatus === 'NEEDS_VERIFICATION';
   const submissionsDisabled = !isOpenStatus || isExpired;
+  const blockedByPrecheck =
+    inventoryCount > 0 && precheckResult !== null && !precheckResult.can_submit;
+
+  const handlePrecheck = async () => {
+    if (quoteFiles.length === 0) return;
+    setPrechecking(true);
+    setPrecheckResult(null);
+    onValidationError(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', quoteFiles[0]);
+      const res = await apiRequest<PrecheckResult>('/contractor/inventory/precheck', {
+        method: 'POST',
+        body: fd,
+      });
+      setPrecheckResult(res);
+    } catch (err) {
+      onValidationError(err instanceof Error ? err.message : 'Inventory pre-check failed.');
+    } finally {
+      setPrechecking(false);
+    }
+  };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submissionsDisabled || quoteFiles.length === 0) return;
+    if (submissionsDisabled || blockedByPrecheck || quoteFiles.length === 0) return;
     const ok = await onSubmit(quoteFiles);
-    if (ok) setQuoteFiles([]);
+    if (ok) {
+      setQuoteFiles([]);
+      setPrecheckResult(null);
+    }
   };
 
   return (
@@ -67,22 +124,51 @@ export function ContractorUploadCard({
         )}
 
         <div>
-          <label className="block text-xs font-medium text-slate-400 mb-1">
-            Contractor / Company Name
-          </label>
-          <input
-            type="text"
-            required
-            value={vendorName}
-            onChange={(e) => onVendorNameChange(e.target.value)}
-            placeholder="e.g. Kaya Construction Ltd."
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
-          />
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-xs font-medium text-slate-400">
+              {companies.length > 1
+                ? 'Select Company for This Bid'
+                : 'Contractor / Company Name'}
+            </label>
+            <Link
+              href="/profile"
+              className="text-[11px] text-amber-400 hover:text-amber-300 transition"
+            >
+              Manage Companies &amp; Logo
+            </Link>
+          </div>
+          {companies.length > 1 ? (
+            <select
+              value={vendorName}
+              onChange={(e) => onVendorNameChange(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
+            >
+              {companies.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {c.name}
+                  {c.is_default ? ' (Default)' : ''}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              required
+              readOnly={companies.length === 1}
+              value={vendorName}
+              onChange={(e) => onVendorNameChange(e.target.value)}
+              placeholder="e.g. Kaya Construction Ltd."
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 read-only:opacity-80 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          )}
         </div>
 
         <UploadDropzone
           files={quoteFiles}
-          onFilesChange={(files) => setQuoteFiles(files.slice(0, 20))}
+          onFilesChange={(files) => {
+            setQuoteFiles(files.slice(0, 20));
+            setPrecheckResult(null);
+          }}
           multiple
           disabled={submissionsDisabled}
           allowedExtensions={ALLOWED_QUOTATION_EXTENSIONS}
@@ -92,21 +178,78 @@ export function ContractorUploadCard({
         />
 
         {quoteFiles.length > 0 && (
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => setQuoteFiles([])}
-              className="text-xs text-red-300 hover:underline"
-            >
-              Clear all
-            </button>
+          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-white">
+                  Warehouse Pre-Check ({inventoryCount} item{inventoryCount === 1 ? '' : 's'} in your inventory)
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  Optional check of your first selected file against your material inventory before submitting.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handlePrecheck()}
+                  disabled={prechecking || submissionsDisabled}
+                  className="inline-flex items-center justify-center rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3.5 py-1.5 text-xs font-semibold text-white transition"
+                >
+                  {prechecking ? <ButtonSpinner /> : 'Check Against My Inventory'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuoteFiles([]);
+                    setPrecheckResult(null);
+                  }}
+                  className="text-xs text-red-300 hover:underline px-2"
+                >
+                  Clear all
+                </button>
+              </div>
+            </div>
+
+            {precheckResult && (
+              <div className="space-y-2">
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs ${
+                    precheckResult.can_submit
+                      ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
+                      : 'border-amber-500/40 bg-amber-950/40 text-amber-200'
+                  }`}
+                >
+                  {precheckResult.can_submit
+                    ? `All ${precheckResult.total_items} item(s) found in your warehouse table. Ready to submit!`
+                    : `${precheckResult.matched_count} of ${precheckResult.total_items} item(s) matched; ${precheckResult.missing_count} missing from your inventory.`}
+                </div>
+                {precheckResult.items.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-800 text-[11px]">
+                    {precheckResult.items.map((item, idx) => (
+                      <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
+                        <span className="text-slate-200 truncate">{item.raw_description}</span>
+                        {item.in_inventory ? (
+                          <span className="shrink-0 rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-emerald-300">
+                            In stock{item.matched_item_name ? ` (${item.matched_item_name})` : ''}
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-amber-300">
+                            Missing
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={submissionsDisabled || submitting || quoteFiles.length === 0}
+            disabled={submissionsDisabled || blockedByPrecheck || submitting || quoteFiles.length === 0}
             aria-busy={submitting || undefined}
             className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-6 py-2.5 text-sm font-semibold text-white transition"
           >

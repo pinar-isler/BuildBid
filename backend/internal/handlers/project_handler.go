@@ -366,7 +366,8 @@ func GetProjectByID(c *fiber.Ctx) error {
 			return db.Select("id, procurement_project_id, item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price").Order("id ASC")
 		}).
 		Preload("VendorQuotations", func(db *gorm.DB) *gorm.DB {
-			return db.Select("id, procurement_project_id, contractor_id, submitted_by_user_id, submitted_by_role, submitted_by_username, quotation_id, vendor_name, total_quoted_amount, extraction_status, submission_date, created_at").Order("created_at DESC, id DESC")
+			q := db.Select("id, procurement_project_id, contractor_id, submitted_by_user_id, submitted_by_role, submitted_by_username, quotation_id, vendor_name, total_quoted_amount, extraction_status, submission_date, created_at")
+			return applyQuotationSort(q, c.Query("sort"))
 		}).
 		Preload("VendorQuotations.QuotationItems", func(db *gorm.DB) *gorm.DB {
 			return db.Select("id, vendor_quotation_id")

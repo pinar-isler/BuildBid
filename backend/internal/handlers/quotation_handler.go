@@ -63,14 +63,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 
 	vendorName := strings.TrimSpace(req.VendorName)
 	if role == models.RoleContractor {
-		var actor models.User
-		if err := config.DB.First(&actor, userID).Error; err == nil {
-			if strings.TrimSpace(actor.CompanyName) != "" {
-				vendorName = strings.TrimSpace(actor.CompanyName)
-			} else if strings.TrimSpace(actor.FullName) != "" {
-				vendorName = strings.TrimSpace(actor.FullName)
-			}
-		}
+		vendorName = resolveContractorVendorName(config.DB, userID, vendorName)
 	}
 
 	if vendorName == "" || len(req.Items) == 0 {
@@ -148,6 +141,9 @@ func CreateQuotation(c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal("Failed to create vendor quotation", err)
 	}
+	services.InvalidateMatrixCache(project.ID)
+	RecordProjectActivity(config.DB, project.ID, models.ActivityBidAdded, &createdQuotation.ID, createdQuotation.VendorName, userID, role,
+		fmt.Sprintf("Added bid for %s (%d line items).", createdQuotation.VendorName, len(createdQuotation.QuotationItems)))
 
 	PublishQuotationNotifications(project, &createdQuotation)
 	return c.Status(fiber.StatusCreated).JSON(createdQuotation)

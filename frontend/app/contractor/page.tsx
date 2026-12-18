@@ -1,6 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ContractorInventoryPanel,
+  type InventoryItem,
+} from '@/components/contractor/ContractorInventoryPanel';
 import { ContractorUploadCard } from '@/components/contractor/ContractorUploadCard';
 import { LiveTenderFeed } from '@/components/contractor/LiveTenderFeed';
 import { MyBidsPanel } from '@/components/contractor/MyBidsPanel';
@@ -28,7 +32,7 @@ function normalizeTender(raw: Record<string, unknown>, idx = 0): TenderSummary {
 }
 
 export default function ContractorPortalPage() {
-  const [activeTab, setActiveTab] = useState<'submit' | 'my-bids'>('submit');
+  const [activeTab, setActiveTab] = useState<'submit' | 'my-bids' | 'inventory'>('submit');
   const [searchCode, setSearchCode] = useState('');
   const [joinedTenders, setJoinedTenders] = useState<TenderSummary[]>([]);
   const [selectedTender, setSelectedTender] = useState<TenderSummary | null>(null);
@@ -42,6 +46,9 @@ export default function ContractorPortalPage() {
 
   const [joiningId, setJoiningId] = useState<number | null>(null);
   const [vendorName, setVendorName] = useState('');
+  const [companies, setCompanies] = useState<Array<{ id: number; name: string; is_default: boolean }>>([]);
+  const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [invLoading, setInvLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
@@ -65,6 +72,18 @@ export default function ContractorPortalPage() {
       }
     } catch {
       // ignore on initial load if unauthenticated
+    }
+  }, []);
+
+  const loadInventory = useCallback(async () => {
+    setInvLoading(true);
+    try {
+      const items = await apiRequest<InventoryItem[]>('/contractor/inventory');
+      setInventory(Array.isArray(items) ? items : []);
+    } catch {
+      // ignore if unauthenticated or empty
+    } finally {
+      setInvLoading(false);
     }
   }, []);
 
@@ -101,20 +120,32 @@ export default function ContractorPortalPage() {
     let active = true;
     (async () => {
       try {
-        const me = await apiRequest<SessionUser>('/auth/me');
+        const [me, companyRows] = await Promise.all([
+          apiRequest<SessionUser>('/auth/me'),
+          apiRequest<Array<{ id: number; name: string; is_default: boolean }>>('/auth/companies').catch(
+            () => []
+          ),
+        ]);
         if (!active) return;
-        const preferredName = (me.company_name || me.full_name || '').trim();
-        if (preferredName) setVendorName((prev) => prev || preferredName);
+        const list = Array.isArray(companyRows) ? companyRows : [];
+        setCompanies(list);
+        if (list.length > 0) {
+          const def = list.find((c) => c.is_default) ?? list[0];
+          setVendorName(def.name);
+        } else {
+          const preferredName = (me.company_name || me.full_name || '').trim();
+          if (preferredName) setVendorName((prev) => prev || preferredName);
+        }
       } catch {
         // ignore
       }
       if (!active) return;
-      await Promise.all([loadJoinedTenders(), loadFeed()]);
+      await Promise.all([loadJoinedTenders(), loadFeed(), loadInventory()]);
     })();
     return () => {
       active = false;
     };
-  }, [loadFeed, loadJoinedTenders]);
+  }, [loadFeed, loadInventory, loadJoinedTenders]);
 
   usePolling(loadFeed, FEED_POLL_MS);
 
@@ -280,11 +311,29 @@ export default function ContractorPortalPage() {
               >
                 My Bids
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('inventory')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                  activeTab === 'inventory'
+                    ? 'bg-amber-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Warehouse ({inventory.length})
+              </button>
             </div>
           </div>
 
           {activeTab === 'my-bids' ? (
             <MyBidsPanel />
+          ) : activeTab === 'inventory' ? (
+            <ContractorInventoryPanel
+              inventory={inventory}
+              loading={invLoading}
+              onRefresh={loadInventory}
+              onNotify={notify}
+            />
           ) : (
             <>
               <form
@@ -344,6 +393,8 @@ export default function ContractorPortalPage() {
             <ContractorUploadCard
               selectedTender={selectedTender}
               vendorName={vendorName}
+              companies={companies}
+              inventoryCount={inventory.length}
               onVendorNameChange={setVendorName}
               submitting={submitting}
               onSubmit={handleUploadQuotations}

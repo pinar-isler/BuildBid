@@ -67,7 +67,7 @@ func ComputeComparisonMatrix(db *gorm.DB, project *models.ProcurementProject) (f
 	if err := db.
 		Select("id, vendor_name").
 		Where("procurement_project_id = ?", project.ID).
-		Order("id ASC").
+		Order("created_at DESC, id DESC").
 		Find(&quotations).Error; err != nil {
 		return nil, err
 	}

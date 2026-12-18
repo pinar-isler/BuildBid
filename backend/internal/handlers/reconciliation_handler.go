@@ -86,6 +86,7 @@ func RunReconciliation(c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
+	services.InvalidateMatrixCache(project.ID)
 	services.InvalidateMatrixCache(quotation.ProcurementProjectID)
 
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
@@ -126,6 +127,7 @@ func RunReconciliation(c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
+	services.InvalidateMatrixCache(project.ID)
 	services.InvalidateMatrixCache(quotation.ProcurementProjectID)
 
 	qid := quotation.ID
@@ -234,6 +236,7 @@ func RunProjectSmartMatch(c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal(messages.ErrReconcileFailed, err)
 	}
+	services.InvalidateMatrixCache(project.ID)
 
 	RecordProjectActivity(config.DB, project.ID, models.ActivitySmartMatch, nil, "All Bids", userID, role,
 		"Smart Match completed for "+strconv.Itoa(processedQuotations)+" bid(s): "+

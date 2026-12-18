@@ -73,6 +73,7 @@ func EnsurePerfIndexes(db *gorm.DB) error {
 		`CREATE INDEX IF NOT EXISTS idx_reconciliation_status_item ON reconciliation_records (match_status, quotation_item_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_procurement_projects_owner_del ON procurement_projects (owner_id, deleted_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_procurement_projects_status_deadline ON procurement_projects (status, submission_deadline)`,
+		`CREATE INDEX IF NOT EXISTS idx_activity_logs_proj_created ON activity_logs (project_id, created_at DESC)`,
 	}
 	for _, stmt := range stmts {
 		if err := db.Exec(stmt).Error; err != nil {

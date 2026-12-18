@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"fmt"
+	"mime/multipart"
 	"strconv"
+	"sync"
 	"time"
 
 	"buildbid/backend/internal/config"
@@ -65,32 +67,53 @@ func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	requestedVendor := c.FormValue("vendor_name")
 	submissionDate := c.FormValue("submission_date")
 
-	results := make([]BatchQuotationFileResult, 0, len(files))
+	results := make([]BatchQuotationFileResult, len(files))
+	maxWorkers := 3
+	if db.Dialector != nil && db.Dialector.Name() == "sqlite" {
+		maxWorkers = 1
+	}
+	sem := make(chan struct{}, maxWorkers)
+	reqCtx := c.UserContext()
+	var wg sync.WaitGroup
+
+	for i, fileHeader := range files {
+		wg.Add(1)
+		go func(idx int, fh *multipart.FileHeader) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			itemRes, appErr := processSingleQuotationUpload(
+				reqCtx,
+				db,
+				project,
+				userID,
+				role,
+				fh,
+				requestedVendor,
+				submissionDate,
+			)
+			if appErr != nil {
+				results[idx] = BatchQuotationFileResult{
+					Filename: fh.Filename,
+					Error:    appErr.Message,
+					Code:     appErr.Code,
+				}
+				return
+			}
+			results[idx] = *itemRes
+		}(i, fileHeader)
+	}
+	wg.Wait()
+
 	succeeded := 0
 	failed := 0
-
-	for _, fileHeader := range files {
-		itemRes, appErr := processSingleQuotationUpload(
-			c,
-			db,
-			project,
-			userID,
-			role,
-			fileHeader,
-			requestedVendor,
-			submissionDate,
-		)
-		if appErr != nil {
+	for _, r := range results {
+		if r.Error != "" {
 			failed++
-			results = append(results, BatchQuotationFileResult{
-				Filename: fileHeader.Filename,
-				Error:    appErr.Message,
-				Code:     appErr.Code,
-			})
-			continue
+		} else {
+			succeeded++
 		}
-		succeeded++
-		results = append(results, *itemRes)
 	}
 
 	if succeeded == 0 {

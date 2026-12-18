@@ -6,6 +6,24 @@ import { apiRequest } from '@/lib/api';
 import { TENDER_MESSAGES } from '@/lib/messages';
 import type { ProjectEventItem } from '@/lib/types';
 
+interface UnifiedActivityItem {
+  key: string;
+  label: string;
+  detail: string;
+  actor?: string;
+  created_at: string;
+}
+
+interface ActivityLogRow {
+  id: number;
+  action: string;
+  vendor_name?: string;
+  actor_name?: string;
+  actor_role?: string;
+  summary?: string;
+  created_at: string;
+}
+
 export function TenderActivityLog({
   projectId,
   refreshKey,
@@ -13,17 +31,49 @@ export function TenderActivityLog({
   projectId: string | number;
   refreshKey?: string | number;
 }) {
-  const [events, setEvents] = useState<ProjectEventItem[]>([]);
+  const [items, setItems] = useState<UnifiedActivityItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const list = await apiRequest<ProjectEventItem[]>(`/projects/${projectId}/events`);
-        if (active) setEvents(Array.isArray(list) ? list : []);
+        const [activityRows, eventRows] = await Promise.all([
+          apiRequest<ActivityLogRow[]>(`/projects/${projectId}/activity`).catch(() => []),
+          apiRequest<ProjectEventItem[]>(`/projects/${projectId}/events`).catch(() => []),
+        ]);
+        if (!active) return;
+
+        const merged: UnifiedActivityItem[] = [];
+        if (Array.isArray(activityRows)) {
+          for (const row of activityRows) {
+            merged.push({
+              key: `act-${row.id}`,
+              label: row.action,
+              detail: row.summary || row.vendor_name || '',
+              actor: row.actor_name
+                ? `${row.actor_name}${row.actor_role ? ` (${row.actor_role})` : ''}`
+                : undefined,
+              created_at: row.created_at,
+            });
+          }
+        }
+        if (Array.isArray(eventRows)) {
+          for (const ev of eventRows) {
+            merged.push({
+              key: `evt-${ev.id}`,
+              label: ev.type,
+              detail: ev.payload && ev.payload !== '{}' ? ev.payload : '',
+              created_at: ev.created_at,
+            });
+          }
+        }
+        merged.sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        );
+        setItems(merged);
       } catch {
-        if (active) setEvents([]);
+        if (active) setItems([]);
       } finally {
         if (active) setLoading(false);
       }
@@ -38,23 +88,24 @@ export function TenderActivityLog({
       <h2 className="text-sm font-semibold text-white">Tender Activity Log</h2>
       {loading ? (
         <p className="text-xs text-slate-400">Loading activity...</p>
-      ) : events.length === 0 ? (
+      ) : items.length === 0 ? (
         <p className="text-xs text-slate-400">{TENDER_MESSAGES.activityEmpty}</p>
       ) : (
         <ul className="space-y-2 max-h-60 overflow-y-auto pr-1">
-          {events.map((ev) => (
+          {items.map((item) => (
             <li
-              key={ev.id}
+              key={item.key}
               className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs"
             >
               <div className="min-w-0">
-                <span className="font-mono font-semibold text-amber-300">{ev.type}</span>
-                {ev.payload && ev.payload !== '{}' && (
-                  <p className="text-[11px] text-slate-400 truncate">{ev.payload}</p>
-                )}
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-semibold text-amber-300">{item.label}</span>
+                  {item.actor && <span className="text-[11px] text-slate-400">{item.actor}</span>}
+                </div>
+                {item.detail && <p className="text-[11px] text-slate-300 truncate">{item.detail}</p>}
               </div>
               <span className="text-[11px] text-slate-500 shrink-0">
-                {new Date(ev.created_at).toLocaleString()}
+                {new Date(item.created_at).toLocaleString()}
               </span>
             </li>
           ))}

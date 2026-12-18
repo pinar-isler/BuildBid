@@ -366,7 +366,7 @@ func TestBothAdaptersRunWithoutNetworkOrCredentials(t *testing.T) {
 			if got.Status != extraction.Complete || !reflect.DeepEqual(got.Payload, gold) {
 				t.Fatal("provider did not return the complete gold-shaped fixture")
 			}
-			call := oneRequest(t, fake, 30*time.Second)
+			call := oneRequest(t, fake, DefaultTimeout)
 			if call.headers.Get("Authorization") != "" || call.headers.Get("x-goog-api-key") != "" {
 				t.Fatal("an offline request unexpectedly contains credentials")
 			}
