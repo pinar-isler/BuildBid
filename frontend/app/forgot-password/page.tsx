@@ -43,9 +43,7 @@ export default function ForgotPasswordPage() {
     setMaskedEmail(data.masked_email || trimmedEmail);
     setDeliveryMode(data.delivery === 'console_log' ? 'console_log' : 'email');
     setResendIn(typeof data.resend_after_seconds === 'number' ? data.resend_after_seconds : 60);
-    if (data.dev_code) {
-      setInfo(`Dev mode reset code: ${data.dev_code}`);
-    } else if (data.delivery === 'console_log') {
+    if (data.delivery === 'console_log') {
       setInfo('SMTP is not configured in dev mode. Check the backend server console for your 6-digit reset code.');
     } else {
       setInfo(`If an account exists for ${data.masked_email || trimmedEmail}, a 6-digit reset code has been sent.`);
