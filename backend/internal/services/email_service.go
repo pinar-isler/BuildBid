@@ -61,6 +61,9 @@ func SendVerificationCodeEmail(toEmail, purpose, code string) (deliveredViaSMTP 
 	} else if strings.EqualFold(purpose, "LOGIN") {
 		subject = "Your BuildBid Sign-In Code"
 		actionLabel = "sign in to your BuildBid workspace"
+	} else if strings.EqualFold(purpose, "PASSWORD_RESET") {
+		subject = "Reset your BuildBid password"
+		actionLabel = "reset the password for your BuildBid account"
 	}
 
 	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))

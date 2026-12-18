@@ -368,3 +368,83 @@ func LoginVerifyCode(c *fiber.Ctx) error {
 	setAuthCookie(c, token)
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Signed in successfully.")
 }
+
+type ForgotPasswordRequest struct {
+	Email string `json:"email"`
+}
+
+type ResetPasswordRequest struct {
+	Email       string `json:"email"`
+	Code        string `json:"code"`
+	NewPassword string `json:"new_password"`
+}
+
+// ForgotPasswordRequestCode sends a 6-digit password reset code to the email if an active account exists.
+// Always returns a generic success message to prevent account enumeration.
+func ForgotPasswordRequestCode(c *fiber.Ctx) error {
+	var req ForgotPasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+
+	email := services.NormalizeEmail(req.Email)
+	if !services.ValidateEmail(email) {
+		return apperrors.BadRequest("Please enter a valid email address.")
+	}
+
+	var user models.User
+	err := config.DB.Where("email = ?", email).First(&user).Error
+	if err != nil || !user.IsActive {
+		return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+			"masked_email":         maskEmail(email),
+			"expires_in_seconds":   int(otpTTL.Seconds()),
+			"resend_after_seconds": int(otpResendCooldown.Seconds()),
+			"delivery":             "email",
+		}, "If an account exists for that email, a 6-digit reset code has been sent.")
+	}
+
+	meta, otpErr := issueEmailOTP(email, models.OTPPurposePasswordReset)
+	if otpErr != nil {
+		return otpErr
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusOK, meta, "If an account exists for that email, a 6-digit reset code has been sent.")
+}
+
+// ForgotPasswordReset verifies the 6-digit reset code and updates the user's password.
+func ForgotPasswordReset(c *fiber.Ctx) error {
+	var req ResetPasswordRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+
+	email := services.NormalizeEmail(req.Email)
+	var details []apperrors.FieldDetail
+	if !services.ValidateEmail(email) {
+		details = append(details, apperrors.FieldDetail{Field: "email", Message: "Please enter a valid email address."})
+	}
+	if err := services.ValidatePassword(req.NewPassword); err != nil {
+		details = append(details, apperrors.FieldDetail{Field: "new_password", Message: err.Error()})
+	}
+	if len(details) > 0 {
+		return apperrors.BadRequest(messages.ErrValidationFailed, details...)
+	}
+
+	var user models.User
+	if err := config.DB.Where("email = ?", email).First(&user).Error; err != nil || !user.IsActive {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthInvalidCreds, "Verification code is invalid or expired. Please request a new code.")
+	}
+
+	if err := verifyAndConsumeEmailOTP(email, models.OTPPurposePasswordReset, req.Code); err != nil {
+		return err
+	}
+
+	hash, err := services.HashPassword(req.NewPassword)
+	if err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+	if err := config.DB.Model(&user).Update("password_hash", hash).Error; err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"status": "ok"}, "Password has been reset successfully. You can now sign in.")
+}

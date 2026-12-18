@@ -165,17 +165,25 @@ export default function LoginPage() {
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-xs font-medium text-slate-300">Password</label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setSuccessMsg(null);
-                    setMode('change-password');
-                  }}
-                  className="text-xs font-medium text-amber-400 hover:underline"
-                >
-                  Change password
-                </button>
+                <div className="flex items-center gap-3">
+                  <Link
+                    href="/forgot-password"
+                    className="text-xs font-medium text-amber-400 hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setSuccessMsg(null);
+                      setMode('change-password');
+                    }}
+                    className="text-xs font-medium text-slate-400 hover:text-amber-300 hover:underline"
+                  >
+                    Change password
+                  </button>
+                </div>
               </div>
               <div className="relative">
                 <input
