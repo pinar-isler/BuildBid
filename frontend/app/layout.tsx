@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Script from 'next/script';
 import './globals.css';
 import { Suspense } from "react";
 import TopNav from "@/components/TopNav";
@@ -29,10 +30,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
-      </head>
       <body className="min-h-screen bg-slate-950 text-slate-100 antialiased transition-colors duration-150">
+        <Script id="buildbid-theme-init" strategy="beforeInteractive">
+          {THEME_INIT_SCRIPT}
+        </Script>
         <Suspense fallback={<div className="h-16 border-b border-slate-800" />}>
           <TopNav />
         </Suspense>
