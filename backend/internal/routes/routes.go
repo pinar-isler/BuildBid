@@ -89,6 +89,12 @@ func SetupRoutes(app *fiber.App) {
 	projects.Get("/unread-summary", nh.GetProjectsUnreadSummary)
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Post("/:id/join", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.JoinProject)
+	projects.Post("/:id/watch", middleware.RequireRole(models.RoleContractor), handlers.WatchTender)
+	projects.Delete("/:id/watch", middleware.RequireRole(models.RoleContractor), handlers.UnwatchTender)
+	projects.Get("/:id/bid-template.csv", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.DownloadBidTemplateCSV)
+	projects.Get("/:id/bid-draft", middleware.RequireRole(models.RoleContractor), handlers.GetBidDraft)
+	projects.Put("/:id/bid-draft", middleware.RequireRole(models.RoleContractor), handlers.SaveBidDraft)
+	projects.Post("/:id/bid-draft/submit", middleware.RequireRole(models.RoleContractor), handlers.SubmitBidDraft)
 	projects.Post("/:id/notifications/read", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), nh.MarkProjectNotificationsRead)
 	projects.Post("/:id/publish", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.PublishProject)
 	projects.Patch("/:id/deadline", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.ExtendProjectDeadline)
@@ -100,6 +106,9 @@ func SetupRoutes(app *fiber.App) {
 	projects.Delete("/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteProject)
 
 	protected.Get("/my-bids", middleware.RequireRole(models.RoleContractor), handlers.GetMyBids)
+	protected.Get("/contractor/watchlist", middleware.RequireRole(models.RoleContractor), handlers.ListWatchedTenders)
+	protected.Post("/quotations/:id/withdraw", middleware.RequireRole(models.RoleContractor), handlers.WithdrawQuotation)
+	protected.Get("/quotations/:id/receipt", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationReceipt)
 
 	review := protected.Group("/review-queue", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin))
 	review.Get("/", handlers.GetReviewQueue)

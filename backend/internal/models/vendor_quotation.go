@@ -25,6 +25,11 @@ type VendorQuotation struct {
 	SubmissionDate       time.Time `json:"submission_date"`
 	TotalQuotedAmount    int64     `gorm:"not null;default:0" json:"total_quoted_amount"`
 	ExtractionStatus     string    `gorm:"type:varchar(50);default:'Pending'" json:"extraction_status"`
+	Version              int       `gorm:"not null;default:1" json:"version"`
+	BidStatus            string    `gorm:"type:varchar(30);not null;default:'SUBMITTED'" json:"bid_status"`
+	ValidityDays         int       `gorm:"not null;default:30" json:"validity_days"`
+	DeliveryDays         int       `gorm:"not null;default:0" json:"delivery_days"`
+	ReceiptSHA256        string    `gorm:"type:varchar(64);default:''" json:"receipt_sha256,omitempty"`
 
 	// Associations
 	ProcurementProject ProcurementProject `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`

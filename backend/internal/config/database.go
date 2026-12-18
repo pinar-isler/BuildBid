@@ -147,6 +147,8 @@ func ConnectDatabase() {
 		&models.NotificationPreference{},
 		&models.ActivityLog{},
 		&models.ContractorInventoryItem{},
+		&models.TenderWatch{},
+		&models.BidDraft{},
 		&models.ChatReadState{},
 		&models.ProjectEvent{},
 	); err != nil {
