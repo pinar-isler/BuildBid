@@ -64,6 +64,7 @@ func TestChatThreadsAndMessages_IsolatedPerContractor(t *testing.T) {
 		&models.ProcurementProject{},
 		&models.ProjectParticipant{},
 		&models.ChatMessage{},
+		&models.ChatAttachment{},
 		&models.ChatReadState{},
 		&models.Notification{},
 	); err != nil {
@@ -168,7 +169,7 @@ func TestChatPagination_NewestAndBeforeID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatAttachment{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -228,7 +229,7 @@ func TestChatUnreadCountsSSEAndRuneLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatAttachment{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -301,7 +302,7 @@ func TestChatSendRateLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatAttachment{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 
@@ -335,7 +336,7 @@ func TestChatArchiveAndDeleteThread(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.ProjectParticipant{}, &models.ChatMessage{}, &models.ChatAttachment{}, &models.ChatReadState{}, &models.Notification{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 

@@ -39,6 +39,7 @@ type ChatThreadSummary struct {
 	LastAt        *time.Time `json:"last_at,omitempty"`
 	UnreadCount   int64      `json:"unread_count"`
 	IsArchived    bool       `json:"is_archived"`
+	IsMuted       bool       `json:"is_muted"`
 }
 
 // IsProjectArchived returns true when a tender is closed, awarded, cancelled, or deleted,
@@ -62,6 +63,11 @@ func isArchivedProjectStatus(status string) bool {
 type SendChatMessageRequest struct {
 	ContractorID uint   `json:"contractor_id"`
 	Body         string `json:"body"`
+	ClientID     string `json:"client_id"`
+	ReplyToID    *uint  `json:"reply_to_id"`
+	RefType      string `json:"ref_type"`
+	RefID        *uint  `json:"ref_id"`
+	RefLabel     string `json:"ref_label"`
 }
 
 type ArchiveChatThreadRequest struct {
@@ -536,7 +542,7 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		beforeID = parsed
 	}
 
-	q := db.Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID)
+	q := db.Preload("Attachments").Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID)
 	if beforeID > 0 {
 		q = q.Where("id < ?", beforeID)
 	}
@@ -584,7 +590,7 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
 
-	body := strings.TrimSpace(req.Body)
+	body := sanitizeChatBody(req.Body)
 	if body == "" {
 		return apperrors.BadRequest("Message body cannot be empty.")
 	}
@@ -609,6 +615,29 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 			return apperrors.BadRequest("Selected contractor has not joined this tender.")
 		}
 		contractorID = req.ContractorID
+	}
+
+	clientID := strings.TrimSpace(req.ClientID)
+	if len(clientID) > 80 {
+		clientID = clientID[:80]
+	}
+	if clientID != "" {
+		var existing models.ChatMessage
+		if err := db.Preload("Attachments").
+			Where("procurement_project_id = ? AND contractor_id = ? AND sender_id = ? AND client_id = ?", project.ID, contractorID, userID, clientID).
+			First(&existing).Error; err == nil {
+			return apperrors.WriteSuccess(c, fiber.StatusOK, existing, "Message already sent.")
+		}
+	}
+
+	if req.ReplyToID != nil && *req.ReplyToID > 0 {
+		var parentCount int64
+		db.Model(&models.ChatMessage{}).
+			Where("id = ? AND procurement_project_id = ? AND contractor_id = ?", *req.ReplyToID, project.ID, contractorID).
+			Count(&parentCount)
+		if parentCount == 0 {
+			req.ReplyToID = nil
+		}
 	}
 
 	senderName := resolveSubmitterUsername(db, userID)
@@ -636,6 +665,11 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 			SenderName:           senderName,
 			SenderRole:           role,
 			Body:                 body,
+			ClientID:             clientID,
+			ReplyToID:            req.ReplyToID,
+			RefType:              strings.TrimSpace(req.RefType),
+			RefID:                req.RefID,
+			RefLabel:             truncateRunes(strings.TrimSpace(req.RefLabel), 200),
 		}
 		if err := tx.Create(&msg).Error; err != nil {
 			return err
@@ -643,7 +677,7 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 		markThreadRead(tx, project.ID, contractorID, userID, msg.CreatedAt)
 
-		if recipientID != 0 {
+		if recipientID != 0 && !isThreadMutedOrDisabled(tx, project.ID, contractorID, recipientID) {
 			n := models.Notification{
 				UserID:    recipientID,
 				ProjectID: &project.ID,
@@ -666,6 +700,10 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 	if createdNotif != nil {
 		services.DefaultNotificationBroker.Publish(*createdNotif)
+	}
+	services.DefaultNotificationBroker.PublishEvent(userID, "chat.message", msg)
+	if recipientID != 0 {
+		services.DefaultNotificationBroker.PublishEvent(recipientID, "chat.message", msg)
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, msg, "Message sent.")

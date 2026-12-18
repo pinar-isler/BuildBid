@@ -304,9 +304,11 @@ func (h *NotificationHandler) Stream(c *fiber.Ctx) error {
 	c.Set("X-Accel-Buffering", "no")
 
 	ch, cleanup := services.DefaultNotificationBroker.Subscribe(userID)
+	evCh, evCleanup := services.DefaultNotificationBroker.SubscribeEvents(userID)
 
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
 		defer cleanup()
+		defer evCleanup()
 
 		_, _ = w.WriteString(": connected\n\n")
 		if err := w.Flush(); err != nil {
@@ -327,6 +329,20 @@ func (h *NotificationHandler) Stream(c *fiber.Ctx) error {
 					continue
 				}
 				if _, err := fmt.Fprintf(w, "event: notification\ndata: %s\n\n", payload); err != nil {
+					return
+				}
+				if err := w.Flush(); err != nil {
+					return
+				}
+			case ev, ok := <-evCh:
+				if !ok {
+					return
+				}
+				payload, err := json.Marshal(ev.Data)
+				if err != nil {
+					continue
+				}
+				if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.Event, payload); err != nil {
 					return
 				}
 				if err := w.Flush(); err != nil {
