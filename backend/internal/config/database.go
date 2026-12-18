@@ -124,6 +124,8 @@ func ConnectDatabase() {
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
 
+	hadEmailVerifiedCol := db.Migrator().HasColumn(&models.User{}, "email_verified_at")
+
 	if err := db.AutoMigrate(
 		&models.User{},
 		&models.UserCompany{},
@@ -144,6 +146,13 @@ func ConnectDatabase() {
 		&models.ProjectEvent{},
 	); err != nil {
 		log.Fatalf("Failed to migrate database schema: %v", err)
+	}
+
+	if !hadEmailVerifiedCol {
+		// Mark pre-existing accounts as verified once when the column is introduced.
+		if err := db.Exec(`UPDATE users SET email_verified_at = created_at WHERE email_verified_at IS NULL`).Error; err != nil {
+			log.Printf("Warning: email_verified_at backfill failed: %v", err)
+		}
 	}
 
 	if db.Dialector.Name() == "postgres" {

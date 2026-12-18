@@ -120,13 +120,15 @@ func findOrCreateSeedLandowner(db *gorm.DB) (*uint, error) {
 		return nil, err
 	}
 
+	verifiedAt := time.Now().UTC()
 	seedUser := models.User{
-		FullName:     "BuildBid Seed Landowner",
-		Email:        "landowner.seed@buildbid.local",
-		PasswordHash: hash,
-		Role:         models.RoleLandowner,
-		CompanyName:  "BuildBid Landowners",
-		IsActive:     true,
+		FullName:        "BuildBid Seed Landowner",
+		Email:           "landowner.seed@buildbid.local",
+		PasswordHash:    hash,
+		Role:            models.RoleLandowner,
+		CompanyName:     "BuildBid Landowners",
+		IsActive:        true,
+		EmailVerifiedAt: &verifiedAt,
 	}
 	if err := db.Create(&seedUser).Error; err != nil {
 		return nil, err

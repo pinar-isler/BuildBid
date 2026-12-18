@@ -42,8 +42,16 @@ func IsSMTPConfigured() bool {
 		strings.TrimSpace(os.Getenv("SMTP_FROM")) != ""
 }
 
+// ValidateSMTPConfig enforces SMTP configuration in production.
+func ValidateSMTPConfig() error {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") && !IsSMTPConfigured() {
+		return fmt.Errorf("SMTP_HOST and SMTP_FROM must be configured when APP_ENV=production")
+	}
+	return nil
+}
+
 // SendVerificationCodeEmail sends a branded 6-digit verification code email via SMTP.
-// In local development without SMTP configured, it logs the code to stdout/stderr cleanly so flows remain testable.
+// Outside production without SMTP, the code is logged to the server console ONLY when OTP_DEV_LOG=true.
 func SendVerificationCodeEmail(toEmail, purpose, code string) (deliveredViaSMTP bool, err error) {
 	subject := "BuildBid Verification Code"
 	actionLabel := "complete your request"
@@ -68,7 +76,11 @@ func SendVerificationCodeEmail(toEmail, purpose, code string) (deliveredViaSMTP 
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
 			return false, fmt.Errorf("email service is not configured (missing SMTP_HOST/SMTP_FROM)")
 		}
-		log.Printf("[DEV OTP] to=%s purpose=%s code=%s (configure SMTP_HOST/SMTP_FROM to send real emails)", toEmail, purpose, code)
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("OTP_DEV_LOG")), "true") {
+			log.Printf("[DEV OTP] to=%s purpose=%s code=%s (OTP_DEV_LOG=true)", toEmail, purpose, code)
+		} else {
+			log.Printf("Warning: SMTP is not configured; verification code for purpose=%s was not sent or logged (set OTP_DEV_LOG=true in dev)", purpose)
+		}
 		return false, nil
 	}
 

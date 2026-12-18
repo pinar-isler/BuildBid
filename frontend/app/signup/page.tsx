@@ -66,9 +66,7 @@ export default function SignupPage() {
     setMaskedEmail(data.masked_email || trimmedEmail);
     setDeliveryMode(data.delivery === 'console_log' ? 'console_log' : 'email');
     setResendIn(typeof data.resend_after_seconds === 'number' ? data.resend_after_seconds : 60);
-    if (data.dev_code) {
-      setInfo(`Dev mode code: ${data.dev_code}`);
-    } else if (data.delivery === 'console_log') {
+    if (data.delivery === 'console_log') {
       setInfo('SMTP is not configured in dev mode. Check the backend server console for your 6-digit code.');
     } else {
       setInfo(`We sent a 6-digit verification code to ${data.masked_email || trimmedEmail}.`);

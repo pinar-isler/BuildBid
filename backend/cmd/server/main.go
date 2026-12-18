@@ -131,6 +131,9 @@ func main() {
 	if _, err := services.GetJWTSecret(); err != nil {
 		log.Fatalf("Startup failed: %v", err)
 	}
+	if err := services.ValidateSMTPConfig(); err != nil {
+		log.Fatalf("Startup failed: %v", err)
+	}
 
 	config.ConnectDatabase()
 	services.MigrateExtractionCache(config.DB)

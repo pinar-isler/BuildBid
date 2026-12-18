@@ -199,13 +199,15 @@ func SeedInitialAdmin(db *gorm.DB) {
 		return
 	}
 
+	verifiedAt := time.Now().UTC()
 	admin := models.User{
-		FullName:     "System Administrator",
-		Email:        adminEmail,
-		PasswordHash: hash,
-		Role:         models.RoleAdmin,
-		CompanyName:  "BuildBid",
-		IsActive:     true,
+		FullName:        "System Administrator",
+		Email:           adminEmail,
+		PasswordHash:    hash,
+		Role:            models.RoleAdmin,
+		CompanyName:     "BuildBid",
+		IsActive:        true,
+		EmailVerifiedAt: &verifiedAt,
 	}
 	if err := db.Create(&admin).Error; err != nil {
 		log.Printf("Warning: failed to seed initial admin user: %v", err)

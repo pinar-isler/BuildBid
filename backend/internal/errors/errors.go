@@ -13,6 +13,7 @@ const (
 	CodeAuthInvalidCreds      = "AUTH_INVALID_CREDENTIALS"
 	CodeAuthUnauthorized      = "AUTH_UNAUTHORIZED"
 	CodeAuthForbidden         = "AUTH_FORBIDDEN"
+	CodeEmailNotVerified      = "EMAIL_NOT_VERIFIED"
 	CodeNotFound              = "NOT_FOUND"
 	CodeConflict              = "CONFLICT"
 	CodeFileTooLarge          = "FILE_TOO_LARGE"

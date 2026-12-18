@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"fmt"
+	"log"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -95,7 +95,8 @@ func issueEmailOTP(email, purpose string) (fiber.Map, error) {
 
 	sentViaSMTP, mailErr := services.SendVerificationCodeEmail(email, purpose, code)
 	if mailErr != nil {
-		return nil, apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeInternalError, mailErr.Error())
+		log.Printf("verification email delivery failed for purpose=%s: %v", purpose, mailErr)
+		return nil, apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeInternalError, "Verification email service is currently unavailable. Please try again later.")
 	}
 
 	delivery := "email"
@@ -103,19 +104,12 @@ func issueEmailOTP(email, purpose string) (fiber.Map, error) {
 		delivery = "console_log"
 	}
 
-	resp := fiber.Map{
+	return fiber.Map{
 		"masked_email":         maskEmail(email),
 		"expires_in_seconds":   int(otpTTL.Seconds()),
 		"resend_after_seconds": int(otpResendCooldown.Seconds()),
 		"delivery":             delivery,
-	}
-	// Only include raw code when a developer explicitly opts in outside production.
-	if !sentViaSMTP &&
-		!strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") &&
-		strings.EqualFold(strings.TrimSpace(os.Getenv("EXPOSE_DEV_OTP")), "true") {
-		resp["dev_code"] = code
-	}
-	return resp, nil
+	}, nil
 }
 
 func verifyAndConsumeEmailOTP(email, purpose, rawCode string) error {
@@ -257,13 +251,15 @@ func SignupVerifyCode(c *fiber.Ctx) error {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
 
+	verifiedAt := time.Now().UTC()
 	user := models.User{
-		FullName:     fullName,
-		Email:        email,
-		PasswordHash: hash,
-		Role:         role,
-		CompanyName:  companyName,
-		IsActive:     true,
+		FullName:        fullName,
+		Email:           email,
+		PasswordHash:    hash,
+		Role:            role,
+		CompanyName:     companyName,
+		IsActive:        true,
+		EmailVerifiedAt: &verifiedAt,
 	}
 	if err := config.DB.Create(&user).Error; err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
@@ -317,6 +313,9 @@ func LoginRequestCode(c *fiber.Ctx) error {
 	}
 	if !user.IsActive {
 		return apperrors.New(http.StatusForbidden, apperrors.CodeAuthForbidden, "This account is inactive. Please contact an administrator.")
+	}
+	if user.EmailVerifiedAt == nil {
+		return apperrors.New(http.StatusForbidden, apperrors.CodeEmailNotVerified, "Please verify your email address before signing in.")
 	}
 
 	meta, err := issueEmailOTP(email, models.OTPPurposeLogin)

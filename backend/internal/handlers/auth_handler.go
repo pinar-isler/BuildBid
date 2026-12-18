@@ -104,84 +104,14 @@ func countOtherActiveAdmins(excludeUserID uint) (int64, error) {
 	return count, err
 }
 
+// Signup is permanently disabled in favor of verified email OTP signup
+// (/auth/signup/request-code followed by /auth/signup/verify).
 func Signup(c *fiber.Ctx) error {
-	var req SignupRequest
-	if err := c.BodyParser(&req); err != nil {
-		return apperrors.BadRequest(messages.ErrInvalidJSON)
-	}
-
-	fullName := strings.TrimSpace(req.FullName)
-	email := services.NormalizeEmail(req.Email)
-	companyName := strings.TrimSpace(req.CompanyName)
-	role := strings.ToUpper(strings.TrimSpace(req.Role))
-
-	var details []apperrors.FieldDetail
-	if len(fullName) < 2 {
-		details = append(details, apperrors.FieldDetail{Field: "full_name", Message: "Full name must be at least 2 characters."})
-	}
-	if !services.ValidateEmail(email) {
-		details = append(details, apperrors.FieldDetail{Field: "email", Message: "Please enter a valid email address."})
-	}
-	if err := services.ValidatePassword(req.Password); err != nil {
-		details = append(details, apperrors.FieldDetail{Field: "password", Message: err.Error()})
-	}
-	if role == "" {
-		role = models.RoleLandowner
-	}
-	if role != models.RoleLandowner && role != models.RoleContractor {
-		details = append(details, apperrors.FieldDetail{Field: "role", Message: "Role must be LANDOWNER or CONTRACTOR."})
-	}
-	if len(details) > 0 {
-		return apperrors.BadRequest(messages.ErrValidationFailed, details...)
-	}
-
-	var existing models.User
-	if err := config.DB.Where("email = ?", email).First(&existing).Error; err == nil {
-		return apperrors.Conflict("An account with this email already exists.")
-	}
-
-	hash, err := services.HashPassword(req.Password)
-	if err != nil {
-		return apperrors.Internal(messages.ErrInternal, err)
-	}
-
-	user := models.User{
-		FullName:     fullName,
-		Email:        email,
-		PasswordHash: hash,
-		Role:         role,
-		CompanyName:  companyName,
-		IsActive:     true,
-	}
-	if err := config.DB.Create(&user).Error; err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
-			return apperrors.Conflict("An account with this email already exists.")
-		}
-		return apperrors.Internal(messages.ErrInternal, err)
-	}
-	if companyName != "" {
-		company := models.UserCompany{
-			UserID:    user.ID,
-			Name:      companyName,
-			IsDefault: true,
-		}
-		if err := config.DB.Create(&company).Error; err == nil {
-			user.Companies = []models.UserCompany{company}
-		}
-	}
-
-	secret, err := services.GetJWTSecret()
-	if err != nil {
-		return apperrors.Internal(messages.ErrInternal, err)
-	}
-	now := time.Now().UTC()
-	token, err := services.SignSessionToken(&user, secret, now)
-	if err != nil {
-		return apperrors.Internal(messages.ErrInternal, err)
-	}
-
-	setAuthCookie(c, token)
-	return apperrors.WriteSuccess(c, fiber.StatusCreated, user, "Account created successfully.")
+	return apperrors.New(
+		fiber.StatusGone,
+		apperrors.CodeValidationFailed,
+		"Direct signup is disabled. Please verify your email using /auth/signup/request-code and /auth/signup/verify.",
+	)
 }
 
 func Login(c *fiber.Ctx) error {
@@ -206,6 +136,9 @@ func Login(c *fiber.Ctx) error {
 
 	if !user.IsActive {
 		return apperrors.New(http.StatusForbidden, apperrors.CodeAuthForbidden, "This account is inactive. Please contact an administrator.")
+	}
+	if user.EmailVerifiedAt == nil {
+		return apperrors.New(http.StatusForbidden, apperrors.CodeEmailNotVerified, "Please verify your email address before signing in.")
 	}
 
 	now := time.Now().UTC()
