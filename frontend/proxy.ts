@@ -13,7 +13,10 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const isAuthPage = pathname === '/login' || pathname === '/signup';
+  const isAuthPage =
+    pathname === '/login' ||
+    pathname === '/signup' ||
+    pathname === '/forgot-password';
   const cookieHeader = request.headers.get('cookie') || '';
 
   if (!cookieHeader) {

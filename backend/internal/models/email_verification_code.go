@@ -3,8 +3,9 @@ package models
 import "time"
 
 const (
-	OTPPurposeSignup = "SIGNUP"
-	OTPPurposeLogin  = "LOGIN"
+	OTPPurposeSignup        = "SIGNUP"
+	OTPPurposeLogin         = "LOGIN"
+	OTPPurposePasswordReset = "PASSWORD_RESET"
 )
 
 // EmailVerificationCode stores a hashed 6-digit one-time verification code for signup or login.

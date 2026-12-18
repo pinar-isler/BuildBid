@@ -128,7 +128,12 @@ export default function TopNav() {
   const projectParam = params?.projectId ? String(params.projectId) : null;
 
   useEffect(() => {
-    if (pathname?.startsWith('/login') || pathname?.startsWith('/signup')) return;
+    if (
+      pathname?.startsWith('/login') ||
+      pathname?.startsWith('/signup') ||
+      pathname?.startsWith('/forgot-password')
+    )
+      return;
     if (lastFetchedPathRef.current !== pathname) {
       lastFetchedPathRef.current = pathname || '';
       void fetchSessionAndNotifications();
@@ -217,7 +222,11 @@ export default function TopNav() {
     };
   }, []);
 
-  if (pathname?.startsWith('/login') || pathname?.startsWith('/signup')) {
+  if (
+    pathname?.startsWith('/login') ||
+    pathname?.startsWith('/signup') ||
+    pathname?.startsWith('/forgot-password')
+  ) {
     return null;
   }
 
