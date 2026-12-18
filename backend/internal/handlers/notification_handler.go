@@ -126,7 +126,7 @@ func CreateQuotationNotificationsInTx(
 			Type:        models.NotificationQuotationNeedsReview,
 			Title:       "Quotation needs review",
 			Body:        fmt.Sprintf("Extraction for %s in %s requires manual review.", quotation.VendorName, label),
-			Link:        link,
+			Link:        fmt.Sprintf("/review?quotation_id=%d", quotationID),
 			IsRead:      false,
 		}
 		if err := tx.Create(&needsReview).Error; err != nil {
@@ -135,6 +135,19 @@ func CreateQuotationNotificationsInTx(
 	}
 
 	return nil
+}
+
+// isProjectArchivedForNotifications reports whether a project is closed/awarded/soft-deleted.
+func isProjectArchivedForNotifications(p models.ProcurementProject) bool {
+	if p.DeletedAt.Valid {
+		return true
+	}
+	switch strings.ToUpper(strings.TrimSpace(p.Status)) {
+	case models.ProjectStatusClosed, models.ProjectStatusAwarded, "ARCHIVED", "COMPLETED", "CANCELLED":
+		return true
+	default:
+		return false
+	}
 }
 
 // archivedProjectIDs returns the set of project IDs that are closed, archived, completed, cancelled, or soft-deleted.
@@ -148,7 +161,7 @@ func archivedProjectIDs(db *gorm.DB) []uint {
 	}
 	var ids []uint
 	for _, p := range projects {
-		if IsProjectArchived(p) {
+		if isProjectArchivedForNotifications(p) {
 			ids = append(ids, p.ID)
 		}
 	}

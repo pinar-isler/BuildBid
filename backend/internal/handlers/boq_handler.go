@@ -1,7 +1,11 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/csv"
+	"fmt"
+	"io"
+	"math"
 	"strconv"
 	"strings"
 
@@ -89,42 +93,82 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 	}
 	defer file.Close()
 
-	reader := csv.NewReader(file)
-	reader.FieldsPerRecord = -1
-	rows, err := reader.ReadAll()
-	if err != nil || len(rows) == 0 {
-		return apperrors.New(422, apperrors.CodeFileCorrupt, messages.ErrFileCorrupt)
+	rawBytes, err := io.ReadAll(io.LimitReader(file, services.MaxUploadBytes+1))
+	if err != nil {
+		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
+	}
+
+	validated, appErr := services.ValidateUpload(fileHeader.Filename, rawBytes, services.PurposeBOQ)
+	if appErr != nil {
+		return appErr
+	}
+
+	text := string(bytes.TrimPrefix(validated.Bytes, []byte{0xEF, 0xBB, 0xBF}))
+	comma := ','
+	if first := strings.SplitN(text, "\n", 2)[0]; strings.Count(first, ";") > strings.Count(first, ",") {
+		comma = ';'
+	}
+
+	var rows [][]string
+	if comma == ',' && len(validated.ParsedCSVRows) > 0 {
+		rows = validated.ParsedCSVRows
+	} else {
+		reader := csv.NewReader(strings.NewReader(text))
+		reader.Comma = comma
+		reader.FieldsPerRecord = -1
+		rows, err = reader.ReadAll()
+		if err != nil || len(rows) == 0 {
+			return apperrors.New(422, apperrors.CodeFileCorrupt, messages.ErrFileCorrupt)
+		}
 	}
 
 	items := make([]models.MasterBOQItem, 0, len(rows))
+	var details []apperrors.FieldDetail
 	for i, row := range rows {
+		rowNum := i + 1
 		if len(row) < 4 {
+			details = append(details, apperrors.FieldDetail{
+				Field:   fmt.Sprintf("row_%d", rowNum),
+				Message: fmt.Sprintf("Row %d must have at least 4 columns (item_code, description, unit, estimated_quantity).", rowNum),
+			})
 			continue
 		}
 		code := strings.TrimSpace(row[0])
 		desc := strings.TrimSpace(row[1])
 		unit := strings.TrimSpace(row[2])
 		qty, qErr := strconv.ParseFloat(strings.TrimSpace(row[3]), 64)
-		price := 0.0
-		if len(row) >= 5 {
-			price, _ = strconv.ParseFloat(strings.TrimSpace(row[4]), 64)
-		}
 
 		if i == 0 && qErr != nil {
 			continue
 		}
-		if code == "" || desc == "" || unit == "" || qty <= 0 {
+
+		price := 0.0
+		var pErr error
+		if len(row) >= 5 && strings.TrimSpace(row[4]) != "" {
+			price, pErr = strconv.ParseFloat(strings.TrimSpace(row[4]), 64)
+		}
+
+		if code == "" || desc == "" || unit == "" || qErr != nil || math.IsNaN(qty) || math.IsInf(qty, 0) || qty <= 0 ||
+			pErr != nil || math.IsNaN(price) || math.IsInf(price, 0) || price < 0 {
+			details = append(details, apperrors.FieldDetail{
+				Field:   fmt.Sprintf("row_%d", rowNum),
+				Message: fmt.Sprintf("Row %d has invalid or missing BOQ fields.", rowNum),
+			})
 			continue
 		}
 
 		items = append(items, models.MasterBOQItem{
 			ProcurementProjectID: project.ID,
-			ItemCode:             code,
-			Description:          desc,
-			UnitOfMeasure:        unit,
+			ItemCode:             services.NeutralizeSpreadsheetCell(code),
+			Description:          services.NeutralizeSpreadsheetCell(desc),
+			UnitOfMeasure:        services.NeutralizeSpreadsheetCell(unit),
 			EstimatedQuantity:    qty,
 			EstimatedUnitPrice:   price,
 		})
+	}
+
+	if len(details) > 0 {
+		return apperrors.BadRequest("Invalid BOQ CSV rows.", details...)
 	}
 
 	if len(items) == 0 {
@@ -138,6 +182,8 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, fiber.Map{
 		"uploaded": len(items),
 		"items":    items,
+		"filename": validated.SanitizedName,
+		"sha256":   validated.SHA256,
 	}, messages.MsgBOQUploaded)
 }
 

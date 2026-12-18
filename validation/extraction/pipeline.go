@@ -176,6 +176,9 @@ func (n *schemaNode) reviewPayload(payload any, path string, fields *[]Unavailab
 				}
 				continue
 			}
+		} else if exists && value == nil {
+			delete(available, field.name)
+			continue
 		}
 		if exists {
 			available[field.name] = field.node.reviewPayload(value, pointer, fields)

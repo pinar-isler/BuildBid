@@ -1,5 +1,22 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
+const GET_STALE_TIME_MS = 15_000;
+const getResponseCache = new Map<string, { data: unknown; expiresAt: number }>();
+const inFlightGets = new Map<string, Promise<unknown>>();
+
+export function invalidateApiCache(prefix?: string) {
+  if (!prefix) {
+    getResponseCache.clear();
+    inFlightGets.clear();
+    return;
+  }
+  for (const key of getResponseCache.keys()) {
+    if (key.includes(prefix)) {
+      getResponseCache.delete(key);
+    }
+  }
+}
+
 function extractErrorMessage(raw: string, status: number): string {
   const fallback = `Request failed (${status})`;
   if (!raw) return fallback;
@@ -27,72 +44,73 @@ function extractErrorMessage(raw: string, status: number): string {
 }
 
 export type ApiError = Error & { status?: number };
-export type ApiRequestOptions = RequestInit & { timeoutMs?: number };
 
-export async function apiRequest<T>(path: string, options?: ApiRequestOptions): Promise<T> {
-  const { timeoutMs, signal: externalSignal, ...fetchOptions } = options ?? {};
-  const isFormData = fetchOptions.body instanceof FormData;
-  const normalizedPath = path.startsWith('/api/v1') ? path.slice('/api/v1'.length) : path;
-  const url = `${API_BASE}${normalizedPath.startsWith('/') ? '' : '/'}${normalizedPath}`;
+export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const method = (options?.method || 'GET').toUpperCase();
+  const isGet = method === 'GET' && !options?.signal && typeof window !== 'undefined';
+  const url = `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
 
-  const effectiveTimeout = timeoutMs ?? (isFormData ? 90_000 : 30_000);
-  const controller = new AbortController();
-  let timedOut = false;
-  const timer = globalThis.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, effectiveTimeout);
-
-  const onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort();
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  if (isGet) {
+    const cached = getResponseCache.get(url);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as T;
     }
+    const existing = inFlightGets.get(url);
+    if (existing) {
+      return existing as Promise<T>;
+    }
+  } else if (method !== 'GET') {
+    // Invalidate cached GET reads after any mutation
+    invalidateApiCache();
   }
 
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      ...fetchOptions,
-      signal: controller.signal,
-      credentials: fetchOptions.credentials ?? 'include',
+  const exec = async (): Promise<T> => {
+    const isFormData = options?.body instanceof FormData;
+    const res = await fetch(url, {
+      ...options,
+      cache: options?.cache ?? 'no-store',
+      credentials: options?.credentials ?? 'include',
       headers: {
         ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-        ...fetchOptions.headers,
+        ...options?.headers,
       },
     });
-  } catch (err) {
-    if (timedOut) {
-      const timeoutErr = new Error(
-        `Request timed out after ${Math.round(effectiveTimeout / 1000)}s. Please try again.`
-      ) as ApiError;
-      timeoutErr.status = 408;
-      throw timeoutErr;
+
+    if (!res.ok) {
+      const raw = await res.text();
+      const err = new Error(extractErrorMessage(raw, res.status)) as ApiError;
+      err.status = res.status;
+      throw err;
     }
-    throw err;
-  } finally {
-    globalThis.clearTimeout(timer);
-    if (externalSignal) {
-      externalSignal.removeEventListener('abort', onExternalAbort);
+
+    if (res.status === 204) {
+      return {} as T;
     }
+
+    const json = await res.json();
+    const unwrapped =
+      json && typeof json === 'object' && 'data' in json
+        ? (json as { data: T }).data
+        : (json as T);
+
+    if (isGet) {
+      if (getResponseCache.size > 200) getResponseCache.clear();
+      getResponseCache.set(url, {
+        data: unwrapped,
+        expiresAt: Date.now() + GET_STALE_TIME_MS,
+      });
+    }
+
+    return unwrapped;
+  };
+
+  if (isGet) {
+    const promise = exec().finally(() => {
+      inFlightGets.delete(url);
+    });
+    inFlightGets.set(url, promise);
+    return promise;
   }
 
-  if (!res.ok) {
-    const raw = await res.text();
-    const err = new Error(extractErrorMessage(raw, res.status)) as ApiError;
-    err.status = res.status;
-    throw err;
-  }
-
-  if (res.status === 204) {
-    return {} as T;
-  }
-
-  const json = await res.json();
-  if (json && typeof json === 'object' && 'data' in json) {
-    return (json as { data: T }).data;
-  }
-  return json as T;
+  return exec();
 }

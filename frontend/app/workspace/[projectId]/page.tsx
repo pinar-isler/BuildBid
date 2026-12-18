@@ -3,63 +3,23 @@
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
-import { apiRequest, type ApiError } from '@/lib/api';
-
-interface MasterBOQItem {
-  id: number;
-  item_code: string;
-  description: string;
-  unit_of_measure: string;
-  estimated_quantity: number;
-  estimated_unit_price: number;
-}
-
-interface ActivityLogEntry {
-  id: number;
-  project_id: number;
-  action: string;
-  quotation_id?: number;
-  vendor_name: string;
-  actor_name: string;
-  actor_role: string;
-  summary: string;
-  created_at: string;
-}
-
-interface VendorQuotation {
-  id: number;
-  quotation_id: string;
-  vendor_name: string;
-  vendor_logo_url?: string;
-  created_at?: string;
-  total_quoted_amount: number;
-  extraction_status: string;
-  submitted_by_user_id: number | null;
-  contractor_id: number | null;
-  submitted_by_role: string;
-  submitted_by_username: string;
-  quotation_items: { id: number; match_status: string | null }[];
-}
-
-interface ProjectDetail {
-  id: number;
-  owner_id: number | null;
-  project_id: string;
-  title: string;
-  client_name: string;
-  location: string;
-  currency: string;
-  status: string;
-  master_boq_items: MasterBOQItem[];
-  vendor_quotations: VendorQuotation[];
-}
+import { ButtonSpinner, ConfirmDialog, StatusPill, Toast, type ToastVariant } from '@/components/ui';
+import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
+import { BoqItemsTable, BoqUploadCard } from '@/components/workspace/BoqSection';
+import { QuotationListSection } from '@/components/workspace/QuotationListSection';
+import { QuotationUploadCard } from '@/components/workspace/QuotationUploadCard';
+import { TenderActivityLog } from '@/components/workspace/TenderActivityLog';
+import { TenderLifecycleControls } from '@/components/workspace/TenderLifecycleControls';
+import { apiRequest } from '@/lib/api';
+import { formatAccessError } from '@/lib/messages';
+import type { MasterBOQItem, ProjectDetail, VendorQuotation } from '@/lib/types';
 
 function normalizeBOQItem(raw: Record<string, unknown>, idx: number): MasterBOQItem {
   return {
     id: Number(raw.id ?? raw.ID ?? idx + 1),
     item_code: String(raw.item_code ?? raw.ItemCode ?? ''),
     description: String(raw.description ?? raw.Description ?? ''),
-    unit_of_measure: String(raw.unit_of_measure ?? raw.UnitOfMeasure ?? 'adet'),
+    unit_of_measure: String(raw.unit_of_measure ?? raw.UnitOfMeasure ?? ''),
     estimated_quantity: Number(raw.estimated_quantity ?? raw.EstimatedQuantity ?? 0),
     estimated_unit_price: Number(raw.estimated_unit_price ?? raw.EstimatedUnitPrice ?? 0),
   };
@@ -79,9 +39,7 @@ function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQu
   return {
     id: Number(raw.id ?? raw.ID ?? idx + 1),
     quotation_id: String(raw.quotation_id ?? raw.QuotationID ?? ''),
-    vendor_name: String(raw.vendor_name ?? raw.VendorName ?? 'Unknown Vendor'),
-    vendor_logo_url: raw.vendor_logo_url ? String(raw.vendor_logo_url) : undefined,
-    created_at: raw.created_at ? String(raw.created_at) : raw.CreatedAt ? String(raw.CreatedAt) : undefined,
+    vendor_name: String(raw.vendor_name ?? raw.VendorName ?? ''),
     total_quoted_amount: Number(raw.total_quoted_amount ?? raw.TotalQuotedAmount ?? 0),
     extraction_status: String(raw.extraction_status ?? raw.ExtractionStatus ?? 'Completed'),
     submitted_by_user_id: subUserRaw != null ? Number(subUserRaw) : null,
@@ -120,28 +78,17 @@ function normalizeProjectDetail(raw: Record<string, unknown>): ProjectDetail {
     client_name: String(raw.client_name ?? raw.ClientName ?? ''),
     location: String(raw.location ?? raw.Location ?? ''),
     currency: String(raw.currency ?? raw.Currency ?? 'TRY'),
-    status: String(raw.status ?? raw.Status ?? 'Open'),
+    status: String(raw.status ?? raw.Status ?? 'DRAFT'),
+    submission_deadline: raw.submission_deadline ? String(raw.submission_deadline) : null,
+    published_at: raw.published_at ? String(raw.published_at) : null,
+    closed_at: raw.closed_at ? String(raw.closed_at) : null,
+    awarded_quotation_id:
+      raw.awarded_quotation_id != null ? Number(raw.awarded_quotation_id) : null,
+    awarded_at: raw.awarded_at ? String(raw.awarded_at) : null,
+    award_note: raw.award_note ? String(raw.award_note) : undefined,
     master_boq_items: Array.isArray(boqRaw) ? boqRaw.map(normalizeBOQItem) : [],
     vendor_quotations: Array.isArray(quotesRaw) ? quotesRaw.map(normalizeQuotation) : [],
   };
-}
-
-function formatAccessError(err: unknown, fallback: string): string {
-  const status = (err as ApiError | undefined)?.status;
-  if (status === 401) return 'Session expired or unauthenticated. Please sign in again.';
-  if (status === 403) return 'You do not have permission to perform this action on this project.';
-  return err instanceof Error ? err.message : fallback;
-}
-
-function getCurrencySymbol(currency: string): string {
-  switch (currency.toUpperCase()) {
-    case 'USD':
-      return '$';
-    case 'EUR':
-      return '\u20AC';
-    default:
-      return '\u20BA';
-  }
 }
 
 export default function ProjectWorkspacePage() {
@@ -151,22 +98,18 @@ export default function ProjectWorkspacePage() {
 
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [infoBanner, setInfoBanner] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
   const [reconcilingId, setReconcilingId] = useState<number | null>(null);
-  const [smartMatchingAll, setSmartMatchingAll] = useState(false);
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc'>('newest');
-  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
-
-  const [boqFile, setBoqFile] = useState<File | null>(null);
   const [uploadingBoq, setUploadingBoq] = useState(false);
-
-  const [vendorName, setVendorName] = useState('');
-  const [quoteFiles, setQuoteFiles] = useState<File[]>([]);
   const [uploadingQuote, setUploadingQuote] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [confirmDeleteQuoteId, setConfirmDeleteQuoteId] = useState<number | null>(null);
   const [deletingQuoteId, setDeletingQuoteId] = useState<number | null>(null);
+  const [reviewCount, setReviewCount] = useState(0);
+
+  const notify = (message: string, variant: ToastVariant = 'info') => {
+    setToast({ message, variant });
+  };
 
   const loadProject = useCallback(async () => {
     if (!projectId) {
@@ -174,14 +117,13 @@ export default function ProjectWorkspacePage() {
       return;
     }
     setLoading(true);
-    setError(null);
     try {
-      const [data, actData] = await Promise.all([
-        apiRequest<Record<string, unknown>>(`/api/v1/projects/${projectId}`),
-        apiRequest<ActivityLogEntry[]>(`/api/v1/projects/${projectId}/activity`).catch(() => []),
+      const [data, reviewSum] = await Promise.all([
+        apiRequest<Record<string, unknown>>(`/projects/${projectId}`),
+        apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
       ]);
       setProject(normalizeProjectDetail(data));
-      setActivityLogs(Array.isArray(actData) ? actData : []);
+      setReviewCount(Number(reviewSum?.by_project?.[String(projectId)] ?? 0));
       try {
         localStorage.setItem('buildbid_active_project', projectId);
         localStorage.setItem('buildbid_active_project_id', projectId);
@@ -189,7 +131,7 @@ export default function ProjectWorkspacePage() {
         // ignore storage errors
       }
     } catch (err) {
-      setError(formatAccessError(err, 'Failed to load workspace'));
+      notify(formatAccessError(err, 'Failed to load workspace'), 'error');
     } finally {
       setLoading(false);
     }
@@ -207,7 +149,7 @@ export default function ProjectWorkspacePage() {
     let active = true;
     (async () => {
       try {
-        await apiRequest(`/api/v1/projects/${projectId}/notifications/read`, { method: 'POST' });
+        await apiRequest(`/projects/${projectId}/notifications/read`, { method: 'POST' });
         if (active) {
           window.dispatchEvent(new Event('notifications:refresh'));
         }
@@ -222,17 +164,9 @@ export default function ProjectWorkspacePage() {
 
   const handleDeleteProject = async () => {
     if (!project) return;
-    const confirmed = window.confirm(
-      `Delete tender "${project.title}" (${project.project_id}) and all its BOQ items, quotations, and Tapu records?`
-    );
-    if (!confirmed) return;
-
     setDeleting(true);
-    setError(null);
     try {
-      await apiRequest(`/api/v1/projects/${project.id}`, {
-        method: 'DELETE',
-      });
+      await apiRequest(`/projects/${project.id}`, { method: 'DELETE' });
       try {
         if (localStorage.getItem('buildbid_active_project') === String(project.id)) {
           localStorage.removeItem('buildbid_active_project');
@@ -245,218 +179,123 @@ export default function ProjectWorkspacePage() {
       }
       router.push('/');
     } catch (err) {
-      setError(formatAccessError(err, 'Failed to delete tender'));
+      notify(formatAccessError(err, 'Failed to delete tender'), 'error');
       setDeleting(false);
+      setConfirmDeleteOpen(false);
     }
   };
 
-  const handleUploadBoq = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!boqFile || !projectId) return;
-
+  const handleUploadBoq = async (file: File): Promise<boolean> => {
+    if (!projectId) return false;
     setUploadingBoq(true);
-    setError(null);
-    setInfoBanner(null);
     try {
       const formData = new FormData();
-      formData.append('file', boqFile);
-
-      const res = await apiRequest<Record<string, unknown>>(
-        `/api/v1/projects/${projectId}/boq-items/upload`,
-        {
-          method: 'POST',
-          body: formData,
-        }
-      );
+      formData.append('file', file);
+      const res = await apiRequest<Record<string, unknown>>(`/projects/${projectId}/boq-items/upload`, {
+        method: 'POST',
+        body: formData,
+      });
       const uploadedCount = Number(res?.uploaded ?? res?.count ?? 0);
-      setInfoBanner(
+      notify(
         uploadedCount > 0
-          ? `Imported ${uploadedCount} Master BOQ items from "${boqFile.name}".`
-          : `Uploaded Master BOQ from "${boqFile.name}".`
+          ? `Imported ${uploadedCount} Master BOQ items from "${file.name}".`
+          : `Uploaded Master BOQ from "${file.name}".`,
+        'success'
       );
-      setBoqFile(null);
-      const input = document.getElementById('workspace-boq-file') as HTMLInputElement | null;
-      if (input) input.value = '';
       await loadProject();
+      return true;
     } catch (err) {
-      setError(formatAccessError(err, 'Failed to upload Master BOQ'));
+      notify(formatAccessError(err, 'Failed to upload Master BOQ'), 'error');
+      return false;
     } finally {
       setUploadingBoq(false);
     }
   };
 
-  const handleSelectQuoteFiles = (fileList: FileList | null) => {
-    setError(null);
-    if (!fileList || fileList.length === 0) return;
-
-    const allowed = ['.pdf', '.png', '.jpg', '.jpeg', '.csv'];
-    const valid: File[] = [];
-    const rejected: string[] = [];
-
-    for (const file of Array.from(fileList)) {
-      const lower = file.name.toLowerCase();
-      if (!allowed.some((ext) => lower.endsWith(ext))) {
-        rejected.push(`${file.name} (unsupported type)`);
-        continue;
-      }
-      if (file.size <= 0 || file.size > 25 * 1024 * 1024) {
-        rejected.push(`${file.name} (invalid or > 25 MB)`);
-        continue;
-      }
-      valid.push(file);
-    }
-
-    if (rejected.length > 0) {
-      setError(`Skipped invalid file(s): ${rejected.join(', ')}.`);
-    }
-    if (valid.length > 0) {
-      setQuoteFiles((prev) => {
-        const seen = new Set(prev.map((f) => `${f.name}:${f.size}`));
-        const next = [...prev];
-        for (const f of valid) {
-          const key = `${f.name}:${f.size}`;
-          if (!seen.has(key)) {
-            next.push(f);
-            seen.add(key);
-          }
-        }
-        return next.slice(0, 20);
-      });
-    }
-  };
-
-  const handleUploadQuotation = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (quoteFiles.length === 0 || !projectId) return;
-
+  const handleUploadQuotations = async (files: File[], vendorName: string): Promise<boolean> => {
+    if (!projectId || files.length === 0) return false;
     setUploadingQuote(true);
-    setError(null);
-    setInfoBanner(null);
     try {
-      if (quoteFiles.length === 1) {
-        const single = quoteFiles[0];
+      if (files.length === 1) {
         const formData = new FormData();
-        if (vendorName.trim()) {
-          formData.append('vendor_name', vendorName.trim());
-        }
-        formData.append('file', single);
+        if (vendorName.trim()) formData.append('vendor_name', vendorName.trim());
+        formData.append('file', files[0]);
 
-        const res = await apiRequest<Record<string, unknown>>(
-          `/api/v1/projects/${projectId}/quotations/upload`,
-          {
-            method: 'POST',
-            body: formData,
-          }
-        );
-        const nestedQuotation = (res?.quotation as Record<string, unknown> | undefined) ?? res;
-        const qCode = String(
-          nestedQuotation?.quotation_id ?? nestedQuotation?.QuotationID ?? ''
-        );
+        const res = await apiRequest<Record<string, unknown>>(`/projects/${projectId}/quotations/upload`, {
+          method: 'POST',
+          body: formData,
+        });
+        const nested = (res?.quotation as Record<string, unknown> | undefined) ?? res;
+        const qCode = String(nested?.quotation_id ?? nested?.QuotationID ?? '');
         const isCached = Boolean(res?.cached);
         const isAutoReconciled = Boolean(res?.auto_reconciled);
 
-        setInfoBanner(
+        notify(
           isCached
             ? `Identical document already exists in this project${qCode ? ` (${qCode})` : ''}.`
             : isAutoReconciled
-            ? `Uploaded and automatically fuzzy-matched quotation "${single.name}"${qCode ? ` (${qCode})` : ''}.`
-            : `Uploaded quotation "${single.name}"${qCode ? ` (${qCode})` : ''}.`
+            ? `Uploaded and automatically fuzzy-matched quotation "${files[0].name}"${qCode ? ` (${qCode})` : ''}.`
+            : `Uploaded quotation "${files[0].name}"${qCode ? ` (${qCode})` : ''}.`,
+          'success'
         );
       } else {
         const formData = new FormData();
-        if (vendorName.trim()) {
-          formData.append('vendor_name', vendorName.trim());
-        }
-        for (const file of quoteFiles) {
-          formData.append('files', file);
-        }
+        if (vendorName.trim()) formData.append('vendor_name', vendorName.trim());
+        for (const file of files) formData.append('files', file);
 
         const res = await apiRequest<{
           total: number;
           succeeded: number;
-          failed: number;
           results: { filename: string; auto_reconciled?: boolean; error?: string }[];
-        }>(`/api/v1/projects/${projectId}/quotations/upload-batch`, {
+        }>(`/projects/${projectId}/quotations/upload-batch`, {
           method: 'POST',
           body: formData,
         });
-
-        const failedItems = (res.results || []).filter((r) => Boolean(r.error));
-        if (failedItems.length > 0) {
-          setError(
-            `Some files failed: ${failedItems.map((f) => `${f.filename}: ${f.error}`).join('; ')}`
+        const failed = (res.results || []).filter((r) => Boolean(r.error));
+        const autoMatched = (res.results || []).filter((r) => r.auto_reconciled).length;
+        if (failed.length > 0) {
+          notify(
+            `Uploaded ${res.succeeded}/${res.total}. Failed: ${failed.map((f) => `${f.filename}: ${f.error}`).join('; ')}`,
+            'error'
+          );
+        } else {
+          notify(
+            `Batch upload complete: ${res.succeeded} of ${res.total} quotation(s) uploaded${
+              autoMatched > 0 ? ` (${autoMatched} auto-fuzzy-matched)` : ''
+            }.`,
+            'success'
           );
         }
-        const autoMatched = (res.results || []).filter((r) => r.auto_reconciled).length;
-        setInfoBanner(
-          `Batch upload complete: ${res.succeeded} of ${res.total} quotation(s) uploaded${
-            autoMatched > 0 ? ` (${autoMatched} auto-fuzzy-matched)` : ''
-          }.`
-        );
       }
-
-      setVendorName('');
-      setQuoteFiles([]);
-      const input = document.getElementById('workspace-quote-file') as HTMLInputElement | null;
-      if (input) input.value = '';
       await loadProject();
+      return true;
     } catch (err) {
-      setError(formatAccessError(err, 'Failed to upload vendor quotation'));
+      notify(formatAccessError(err, 'Failed to upload vendor quotation'), 'error');
+      return false;
     } finally {
       setUploadingQuote(false);
     }
   };
 
-  const handleSmartMatchAll = async () => {
-    if (!projectId) return;
-    setSmartMatchingAll(true);
-    setError(null);
-    setInfoBanner(null);
-    try {
-      const res = await apiRequest<{
-        quotations_processed: number;
-        items_matched: number;
-        items_pending_review: number;
-        items_unmatched: number;
-      }>(`/api/v1/projects/${projectId}/smart-match`, { method: 'POST' });
-      setInfoBanner(
-        `Smart Match complete across ${res.quotations_processed} bid(s): ${res.items_matched} matched, ${res.items_pending_review} pending review, ${res.items_unmatched} unmatched.`
-      );
-      await loadProject();
-    } catch (err) {
-      setError(formatAccessError(err, 'Smart Match failed'));
-    } finally {
-      setSmartMatchingAll(false);
-    }
-  };
-
   const handleRunReconcile = async (quotationId: number) => {
     setReconcilingId(quotationId);
-    setError(null);
     try {
-      await apiRequest(`/api/v1/quotations/${quotationId}/reconcile`, {
-        method: 'POST',
-      });
+      await apiRequest(`/quotations/${quotationId}/reconcile`, { method: 'POST' });
       router.push(`/reconcile/${quotationId}`);
     } catch (err) {
-      setError(formatAccessError(err, 'Smart Match failed'));
+      notify(formatAccessError(err, 'Reconciliation failed'), 'error');
       setReconcilingId(null);
     }
   };
 
   const handleDeleteQuotation = async (quotationId: number) => {
     setDeletingQuoteId(quotationId);
-    setError(null);
-    setInfoBanner(null);
     try {
-      await apiRequest(`/api/v1/quotations/${quotationId}`, {
-        method: 'DELETE',
-      });
-      setConfirmDeleteQuoteId(null);
-      setInfoBanner('Quotation removed.');
+      await apiRequest(`/quotations/${quotationId}`, { method: 'DELETE' });
+      notify('Quotation removed.', 'success');
       await loadProject();
     } catch (err) {
-      setError(formatAccessError(err, 'Failed to remove quotation'));
+      notify(formatAccessError(err, 'Failed to remove quotation'), 'error');
     } finally {
       setDeletingQuoteId(null);
     }
@@ -474,7 +313,7 @@ export default function ProjectWorkspacePage() {
     return (
       <main className="max-w-7xl mx-auto px-6 py-12 space-y-4">
         <div className="rounded-xl border border-red-500/40 bg-red-950/50 p-4 text-sm text-red-200">
-          {error || 'Project not found'}
+          {toast?.message || 'Project not found'}
         </div>
         <Link href="/" className="text-sm text-amber-400 hover:underline">
           &larr; Back to Tenders
@@ -483,175 +322,15 @@ export default function ProjectWorkspacePage() {
     );
   }
 
-  const boqItems = project.master_boq_items;
-  const quotations = project.vendor_quotations;
-  const currencySymbol = getCurrencySymbol(project.currency);
-
   const isContractorQuotation = (q: VendorQuotation): boolean => {
     if (q.submitted_by_role === 'CONTRACTOR') return true;
     if (q.submitted_by_role === 'LANDOWNER' || q.submitted_by_role === 'ADMIN') return false;
     if (q.contractor_id != null && q.contractor_id > 0) return true;
-    if (
-      project.owner_id != null &&
-      q.submitted_by_user_id != null &&
-      q.submitted_by_user_id !== project.owner_id
-    ) {
-      return true;
-    }
-    return false;
+    return project.owner_id != null && q.submitted_by_user_id != null && q.submitted_by_user_id !== project.owner_id;
   };
 
-  const sortQuotations = (list: VendorQuotation[]): VendorQuotation[] => {
-    const copy = [...list];
-    copy.sort((a, b) => {
-      switch (sortBy) {
-        case 'oldest': {
-          const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
-          const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
-          return ta !== tb ? ta - tb : a.id - b.id;
-        }
-        case 'name_asc':
-          return a.vendor_name.localeCompare(b.vendor_name) || b.id - a.id;
-        case 'total_asc':
-          return a.total_quoted_amount - b.total_quoted_amount || b.id - a.id;
-        case 'total_desc':
-          return b.total_quoted_amount - a.total_quoted_amount || b.id - a.id;
-        case 'newest':
-        default: {
-          const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
-          const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
-          return tb !== ta ? tb - ta : b.id - a.id;
-        }
-      }
-    });
-    return copy;
-  };
-
-  const ownerQuotations = sortQuotations(quotations.filter((q) => !isContractorQuotation(q)));
-  const contractorQuotations = sortQuotations(quotations.filter((q) => isContractorQuotation(q)));
-
-  const renderQuotationRow = (q: VendorQuotation, source: 'owner' | 'contractor') => {
-    const hasAnyRecord = q.quotation_items.some((item) => item.match_status !== null);
-    const isMatched =
-      q.quotation_items.length > 0 &&
-      q.quotation_items.every(
-        (item) => item.match_status !== null && item.match_status !== 'PendingReview'
-      );
-    const hasPendingReview =
-      hasAnyRecord &&
-      q.quotation_items.some((item) => item.match_status === 'PendingReview');
-    return (
-      <div
-        key={q.id}
-        className="py-3.5 flex flex-wrap items-center justify-between gap-4"
-      >
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            {q.vendor_logo_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={q.vendor_logo_url}
-                alt={q.vendor_name}
-                className="h-6 w-6 rounded-full object-cover border border-slate-700"
-              />
-            ) : null}
-            <span className="font-semibold text-sm text-white">{q.vendor_name}</span>
-            <span className="font-mono text-xs text-slate-400">{q.quotation_id}</span>
-            <span
-              className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                source === 'owner'
-                  ? 'bg-amber-500/15 border border-amber-500/30 text-amber-300'
-                  : 'bg-blue-500/15 border border-blue-500/30 text-blue-300'
-              }`}
-            >
-              {source === 'owner' ? 'Uploaded by Owner' : 'Submitted by Contractor'}
-            </span>
-            {source === 'contractor' && q.submitted_by_username && (
-              <span className="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] text-blue-200">
-                @{q.submitted_by_username}
-              </span>
-            )}
-            <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-              {q.extraction_status}
-            </span>
-            {isMatched && (
-              <span className="rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                Smart Matched
-              </span>
-            )}
-            {hasPendingReview && (
-              <span className="rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-[11px] font-medium text-amber-300">
-                Pending Review
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-slate-400 mt-0.5">
-            {q.quotation_items.length} line items · Total:{' '}
-            <span className="font-mono text-slate-200">
-              {currencySymbol}
-              {(q.total_quoted_amount / 100).toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </span>
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => handleRunReconcile(q.id)}
-            disabled={reconcilingId === q.id}
-            className={`rounded-xl disabled:opacity-50 px-4 py-2 text-xs font-semibold transition ${
-              isMatched
-                ? 'border border-emerald-500/40 bg-emerald-950/40 hover:bg-emerald-900/50 text-emerald-200'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-            }`}
-          >
-            {reconcilingId === q.id
-              ? 'Matching...'
-              : isMatched
-              ? 'Re-run Smart Match'
-              : 'Smart Match'}
-          </button>
-          <Link
-            href={`/reconcile/${q.id}`}
-            className="rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition"
-          >
-            Inspect
-          </Link>
-          {confirmDeleteQuoteId === q.id ? (
-            <div className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-950/60 px-2.5 py-1.5">
-              <button
-                type="button"
-                onClick={() => handleDeleteQuotation(q.id)}
-                disabled={deletingQuoteId === q.id}
-                className="rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-2.5 py-1 text-[11px] font-semibold text-white"
-              >
-                {deletingQuoteId === q.id ? 'Removing...' : 'Confirm'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteQuoteId(null)}
-                disabled={deletingQuoteId === q.id}
-                className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteQuoteId(q.id)}
-              className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 px-3 py-2 text-xs font-semibold text-red-200 transition"
-            >
-              Remove
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  };
+  const ownerQuotations = project.vendor_quotations.filter((q) => !isContractorQuotation(q));
+  const contractorQuotations = project.vendor_quotations.filter((q) => isContractorQuotation(q));
 
   return (
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">
@@ -667,13 +346,20 @@ export default function ProjectWorkspacePage() {
 
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 font-mono text-xs font-semibold text-amber-300">
                 {project.project_id}
               </span>
-              <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 text-xs font-medium text-emerald-300">
-                {project.status}
-              </span>
+              <StatusPill status={project.status} />
+              <DeadlineBadge deadline={project.submission_deadline} status={project.status} />
+              {reviewCount > 0 && (
+                <Link
+                  href={`/review?project_id=${project.id}`}
+                  className="rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25"
+                >
+                  {reviewCount} to review
+                </Link>
+              )}
             </div>
             <h1 className="text-2xl font-bold text-white">{project.title}</h1>
             <p className="text-xs text-slate-400">
@@ -684,6 +370,11 @@ export default function ProjectWorkspacePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <TenderLifecycleControls
+              project={project}
+              onUpdated={loadProject}
+              onNotify={notify}
+            />
             <Link
               href={`/title-deed-analysis/${project.id}`}
               className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition"
@@ -698,297 +389,85 @@ export default function ProjectWorkspacePage() {
             </Link>
             <button
               type="button"
-              onClick={handleDeleteProject}
+              onClick={() => setConfirmDeleteOpen(true)}
               disabled={deleting}
-              className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
+              aria-busy={deleting || undefined}
+              className="inline-flex items-center justify-center rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-red-200 transition"
             >
-              {deleting ? 'Deleting...' : 'Delete Tender'}
+              {deleting ? <ButtonSpinner /> : 'Delete Tender'}
             </button>
           </div>
         </div>
-      </div>
-
-      {error && (
-        <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-200">
-          {error}
-        </div>
-      )}
-
-      {infoBanner && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-3 text-sm text-emerald-200">
-          {infoBanner}
-        </div>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <form
-          onSubmit={handleUploadBoq}
-          className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4"
-        >
-          <div>
-            <h2 className="text-base font-bold text-white">1. Master BOQ Upload</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Upload a CSV file containing baseline bill of quantities items.
-            </p>
-          </div>
-          <input
-            id="workspace-boq-file"
-            type="file"
-            accept=".csv"
-            onChange={(e) => setBoqFile(e.target.files?.[0] || null)}
-            className="w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-3 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-500 file:px-3 py-1.5 file:text-xs file:font-semibold file:text-slate-950"
-          />
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={!boqFile || uploadingBoq}
-              className="rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-slate-950 transition"
-            >
-              {uploadingBoq ? 'Uploading BOQ...' : 'Upload Master BOQ'}
-            </button>
-          </div>
-        </form>
-
-        <form
-          onSubmit={handleUploadQuotation}
-          className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4"
-        >
-          <div>
-            <h2 className="text-base font-bold text-white">2. Vendor Quotation Upload</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Upload one or multiple contractor quotations (.pdf, .png, .jpg, or .csv) for extraction &amp; auto-matching.
-            </p>
-          </div>
-          <input
-            type="text"
-            value={vendorName}
-            onChange={(e) => setVendorName(e.target.value)}
-            placeholder="Vendor / Contractor Name (optional for AI PDF/image extraction)"
-            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-          />
-          <input
-            id="workspace-quote-file"
-            type="file"
-            multiple
-            accept=".pdf,.png,.jpg,.jpeg,.csv"
-            onChange={(e) => {
-              handleSelectQuoteFiles(e.target.files);
-              e.target.value = '';
-            }}
-            className="w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-3 text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 py-1.5 file:text-xs file:font-semibold file:text-white"
-          />
-          {quoteFiles.length > 0 && (
-            <div className="space-y-1 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>{quoteFiles.length} file(s) selected</span>
-                <button
-                  type="button"
-                  onClick={() => setQuoteFiles([])}
-                  className="text-red-300 hover:underline"
-                >
-                  Clear all
-                </button>
-              </div>
-              {quoteFiles.map((file, idx) => (
-                <div
-                  key={`${file.name}-${file.size}-${idx}`}
-                  className="flex items-center justify-between gap-2 text-xs text-slate-200"
-                >
-                  <span className="truncate">{file.name}</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setQuoteFiles((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="text-slate-400 hover:text-red-300 px-1"
-                    aria-label={`Remove ${file.name}`}
-                  >
-                    &times;
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={quoteFiles.length === 0 || uploadingQuote}
-              className="rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
-            >
-              {uploadingQuote
-                ? 'Uploading Quotations...'
-                : quoteFiles.length > 1
-                ? `Upload ${quoteFiles.length} Quotations`
-                : 'Upload Quotation'}
-            </button>
-          </div>
-        </form>
-      </div>
-
-      {/* Single consistent toolbar: Smart Match All Bids + Bid List Sorting */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/80 px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => void handleSmartMatchAll()}
-            disabled={smartMatchingAll || quotations.length === 0 || boqItems.length === 0}
-            className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-4 py-2 text-xs font-semibold text-white transition"
-          >
-            {smartMatchingAll
-              ? 'Running Smart Match...'
-              : `Smart Match All Bids (${quotations.length})`}
-          </button>
-          <span className="text-xs text-slate-400">
-            Matches every bid against the {boqItems.length} Master BOQ items in one click.
-          </span>
-        </div>
-
-        <label className="flex items-center gap-2 text-xs text-slate-300">
-          <span className="text-slate-400">Sort bids:</span>
-          <select
-            value={sortBy}
-            onChange={(e) =>
-              setSortBy(e.target.value as 'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc')
-            }
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-amber-500 focus:outline-none"
-          >
-            <option value="newest">Newest First</option>
-            <option value="oldest">Oldest First</option>
-            <option value="name_asc">Company Name (A–Z)</option>
-            <option value="total_asc">Total Price (Low → High)</option>
-            <option value="total_desc">Total Price (High → Low)</option>
-          </select>
-        </label>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
-          <div>
-            <h2 className="text-base font-bold text-white">
-              Owner-Uploaded Quotations ({ownerQuotations.length})
-            </h2>
-            <p className="text-xs text-slate-400">
-              Uploaded by you in this workspace. Automatically matched against the{' '}
-              {boqItems.length} Master BOQ items on upload.
-            </p>
-          </div>
+        <BoqUploadCard
+          uploadingBoq={uploadingBoq}
+          onUploadBoq={handleUploadBoq}
+          onValidationError={(msg) => msg && notify(msg, 'error')}
+        />
+        <QuotationUploadCard
+          uploadingQuote={uploadingQuote}
+          onUploadQuotations={handleUploadQuotations}
+          onValidationError={(msg) => msg && notify(msg, 'error')}
+        />
+      </div>
 
-          {ownerQuotations.length === 0 ? (
-            <p className="text-sm text-slate-400 py-4">No owner-uploaded quotations yet.</p>
-          ) : (
-            <div className="divide-y divide-slate-800">
-              {ownerQuotations.map((q) => renderQuotationRow(q, 'owner'))}
-            </div>
-          )}
-        </section>
-
-        <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
-          <div>
-            <h2 className="text-base font-bold text-white">
-              Contractor-Submitted Quotations ({contractorQuotations.length})
-            </h2>
-            <p className="text-xs text-slate-400">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <QuotationListSection
+          title="Owner-Uploaded Quotations"
+          subtitle={`Uploaded by you in this workspace. Automatically fuzzy-matched against the ${project.master_boq_items.length} Master BOQ items on upload.`}
+          emptyText="No owner-uploaded quotations yet."
+          source="owner"
+          quotations={ownerQuotations}
+          currency={project.currency}
+          reconcilingId={reconcilingId}
+          deletingQuoteId={deletingQuoteId}
+          onRunReconcile={handleRunReconcile}
+          onDeleteQuotation={handleDeleteQuotation}
+        />
+        <QuotationListSection
+          title="Contractor-Submitted Quotations"
+          subtitle={
+            <>
               Submitted by contractors via the Contractor Portal. Click{' '}
-              <span className="text-emerald-400 font-medium">Smart Match</span> above to match all
-              bids at once.
-            </p>
-          </div>
-
-          {contractorQuotations.length === 0 ? (
-            <p className="text-sm text-slate-400 py-4">No contractor quotations submitted yet.</p>
-          ) : (
-            <div className="divide-y divide-slate-800">
-              {contractorQuotations.map((q) => renderQuotationRow(q, 'contractor'))}
-            </div>
-          )}
-        </section>
+              <span className="text-emerald-400 font-medium">Run Fuzzy Match</span> to reconcile
+              against the {project.master_boq_items.length} Master BOQ items.
+            </>
+          }
+          emptyText="No contractor quotations submitted yet."
+          source="contractor"
+          quotations={contractorQuotations}
+          currency={project.currency}
+          reconcilingId={reconcilingId}
+          deletingQuoteId={deletingQuoteId}
+          onRunReconcile={handleRunReconcile}
+          onDeleteQuotation={handleDeleteQuotation}
+        />
       </div>
 
-      {/* Activity Log */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-white">Activity Log ({activityLogs.length})</h2>
-            <p className="text-xs text-slate-400">
-              Tracks which bids were added, deleted, or matched for this tender and when.
-            </p>
-          </div>
-        </div>
-        {activityLogs.length === 0 ? (
-          <p className="text-sm text-slate-400 py-2">No bid activity recorded yet.</p>
-        ) : (
-          <div className="divide-y divide-slate-800 max-h-80 overflow-y-auto">
-            {activityLogs.map((entry) => {
-              const badgeClass =
-                entry.action === 'BID_ADDED'
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                  : entry.action === 'BID_DELETED'
-                  ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
-              const label =
-                entry.action === 'BID_ADDED'
-                  ? 'Bid Added'
-                  : entry.action === 'BID_DELETED'
-                  ? 'Bid Deleted'
-                  : 'Smart Match';
-              return (
-                <div key={entry.id} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <span className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${badgeClass}`}>
-                      {label}
-                    </span>
-                    <span className="text-slate-200 font-medium">{entry.summary}</span>
-                    {entry.actor_name && (
-                      <span className="text-slate-500">by {entry.actor_name}</span>
-                    )}
-                  </div>
-                  <span className="text-[11px] text-slate-500 font-mono shrink-0">
-                    {new Date(entry.created_at).toLocaleString()}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      <BoqItemsTable boqItems={project.master_boq_items} currency={project.currency} />
 
-      <section className="rounded-2xl border border-slate-800 bg-slate-900 p-6 space-y-4">
-        <h2 className="text-base font-bold text-white">Master BOQ Items ({boqItems.length})</h2>
-        {boqItems.length === 0 ? (
-          <p className="text-sm text-slate-400 py-4">No Master BOQ items imported yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="border-b border-slate-800 text-slate-400 uppercase">
-                <tr>
-                  <th className="py-2.5 pr-4">Code</th>
-                  <th className="py-2.5 pr-4">Description</th>
-                  <th className="py-2.5 pr-4">Qty</th>
-                  <th className="py-2.5 pr-4">Unit</th>
-                  <th className="py-2.5 text-right">Est. Unit Price</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {boqItems.map((item) => (
-                  <tr key={item.id}>
-                    <td className="py-2.5 pr-4 font-mono text-amber-300">{item.item_code}</td>
-                    <td className="py-2.5 pr-4 text-white">{item.description}</td>
-                    <td className="py-2.5 pr-4 font-mono">{item.estimated_quantity}</td>
-                    <td className="py-2.5 pr-4">{item.unit_of_measure}</td>
-                    <td className="py-2.5 text-right font-mono">
-                      {currencySymbol}
-                      {item.estimated_unit_price.toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <TenderActivityLog
+        projectId={project.id}
+        refreshKey={`${project.status}-${project.submission_deadline ?? ''}-${project.awarded_quotation_id ?? ''}`}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title="Delete Tender"
+        description={`Delete tender "${project.title}" (${project.project_id}) and all its BOQ items, quotations, and Tapu records?`}
+        confirmLabel="Delete Tender"
+        busy={deleting}
+        onConfirm={handleDeleteProject}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
+
+      <Toast
+        message={toast?.message ?? null}
+        variant={toast?.variant ?? 'info'}
+        onDismiss={() => setToast(null)}
+      />
     </main>
   );
 }

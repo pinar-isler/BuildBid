@@ -1,21 +1,27 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/messages"
+	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/routes"
 	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/compress"
+	"github.com/gofiber/fiber/v2/middleware/etag"
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 	"github.com/google/uuid"
@@ -140,6 +146,18 @@ func main() {
 		ErrorHandler: errorHandler,
 	})
 
+	app.Use(compress.New(compress.Config{
+		Level: compress.LevelBestSpeed,
+		Next: func(c *fiber.Ctx) bool {
+			return strings.HasPrefix(c.Path(), "/api/v1/notifications/stream")
+		},
+	}))
+	app.Use(etag.New(etag.Config{
+		Next: func(c *fiber.Ctx) bool {
+			return strings.HasPrefix(c.Path(), "/api/v1/notifications/stream")
+		},
+	}))
+
 	app.Use(func(c *fiber.Ctx) error {
 		reqID := strings.TrimSpace(c.Get("X-Request-ID"))
 		if reqID == "" {
@@ -150,9 +168,38 @@ func main() {
 		return c.Next()
 	})
 	app.Use(recover.New())
+	app.Use(middleware.PerfLogger())
 	app.Use(logger.New())
 
 	routes.SetupRoutes(app)
+
+	jobCtx, stopJob := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopJob()
+
+	go func() {
+		ticker := time.NewTicker(60 * time.Second)
+		defer ticker.Stop()
+
+		if _, err := services.ProcessTenderDeadlines(config.DB, time.Now().UTC()); err != nil {
+			log.Printf("Tender deadline job error: %v", err)
+		}
+
+		for {
+			select {
+			case <-jobCtx.Done():
+				return
+			case <-ticker.C:
+				if _, err := services.ProcessTenderDeadlines(config.DB, time.Now().UTC()); err != nil {
+					log.Printf("Tender deadline job error: %v", err)
+				}
+			}
+		}
+	}()
+
+	go func() {
+		<-jobCtx.Done()
+		_ = app.Shutdown()
+	}()
 
 	port := strings.TrimSpace(os.Getenv("PORT"))
 	if port == "" {

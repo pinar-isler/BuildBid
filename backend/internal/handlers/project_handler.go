@@ -27,26 +27,31 @@ type CreateProjectRequest struct {
 }
 
 type ContractorProjectSummary struct {
-	ID         uint   `json:"id"`
-	ProjectID  string `json:"project_id"`
-	Title      string `json:"title"`
-	ClientName string `json:"client_name"`
-	Location   string `json:"location"`
-	Currency   string `json:"currency"`
-	Status     string `json:"status"`
+	ID                 uint       `json:"id"`
+	ProjectID          string     `json:"project_id"`
+	Title              string     `json:"title"`
+	ClientName         string     `json:"client_name"`
+	Location           string     `json:"location"`
+	Currency           string     `json:"currency"`
+	Status             string     `json:"status"`
+	SubmissionDeadline *time.Time `json:"submission_deadline,omitempty"`
+	PublishedAt        *time.Time `json:"published_at,omitempty"`
+	ClosedAt           *time.Time `json:"closed_at,omitempty"`
+	AwardedAt          *time.Time `json:"awarded_at,omitempty"`
 }
 
 // FeedTenderSummary exposes non-sensitive summary fields for the contractor live tender feed.
 type FeedTenderSummary struct {
-	ID         uint      `json:"id"`
-	ProjectID  string    `json:"project_id"`
-	Title      string    `json:"title"`
-	ClientName string    `json:"client_name"`
-	Location   string    `json:"location"`
-	Currency   string    `json:"currency"`
-	Status     string    `json:"status"`
-	CreatedAt  time.Time `json:"created_at"`
-	Joined     bool      `json:"joined"`
+	ID                 uint       `json:"id"`
+	ProjectID          string     `json:"project_id"`
+	Title              string     `json:"title"`
+	ClientName         string     `json:"client_name"`
+	Location           string     `json:"location"`
+	Currency           string     `json:"currency"`
+	Status             string     `json:"status"`
+	SubmissionDeadline *time.Time `json:"submission_deadline,omitempty"`
+	CreatedAt          time.Time  `json:"created_at"`
+	Joined             bool       `json:"joined"`
 }
 
 func currentActor(c *fiber.Ctx) (uint, string) {
@@ -75,6 +80,14 @@ func CreateProject(c *fiber.Ctx) error {
 	userID, _ := currentActor(c)
 	ownerID := userID
 
+	status := models.ProjectStatusDraft
+	if strings.TrimSpace(req.Status) != "" {
+		status = models.NormalizeProjectStatus(req.Status)
+		if !models.IsValidProjectStatus(status) {
+			return apperrors.BadRequest("Invalid project status. Allowed values: DRAFT, OPEN, NEEDS_VERIFICATION, READY, CLOSED, AWARDED.")
+		}
+	}
+
 	project := models.ProcurementProject{
 		OwnerID:    &ownerID,
 		ProjectID:  req.ProjectID,
@@ -82,9 +95,7 @@ func CreateProject(c *fiber.Ctx) error {
 		ClientName: req.ClientName,
 		Location:   req.Location,
 		Currency:   req.Currency,
-	}
-	if strings.TrimSpace(req.Status) != "" {
-		project.Status = strings.ToUpper(strings.TrimSpace(req.Status))
+		Status:     status,
 	}
 
 	if err := config.DB.Create(&project).Error; err != nil {
@@ -109,7 +120,9 @@ func CreateProject(c *fiber.Ctx) error {
 // GetProjects lists tender projects scoped to the caller's role and ownership.
 func GetProjects(c *fiber.Ctx) error {
 	userID, role := currentActor(c)
-	query := config.DB.Order("created_at desc")
+	query := config.DB.WithContext(c.UserContext()).
+		Select("id, owner_id, project_id, title, client_name, location, currency, status, submission_deadline, published_at, closed_at, awarded_quotation_id, awarded_at, created_at").
+		Order("created_at desc")
 
 	switch role {
 	case models.RoleAdmin:
@@ -125,8 +138,29 @@ func GetProjects(c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 	}
 
+	page := 1
+	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
+		if p, pErr := strconv.Atoi(raw); pErr == nil && p > 0 {
+			page = p
+		}
+	}
+	pageSize := 50
+	if raw := strings.TrimSpace(c.Query("page_size")); raw != "" {
+		if ps, pErr := strconv.Atoi(raw); pErr == nil && ps > 0 {
+			if ps > 100 {
+				ps = 100
+			}
+			pageSize = ps
+		}
+	}
+
+	var total int64
+	if err := query.Model(&models.ProcurementProject{}).Count(&total).Error; err != nil {
+		return apperrors.Internal(messages.ErrProjectListFailed, err)
+	}
+
 	var projects []models.ProcurementProject
-	if err := query.Find(&projects).Error; err != nil {
+	if err := query.Offset((page - 1) * pageSize).Limit(pageSize).Find(&projects).Error; err != nil {
 		return apperrors.Internal(messages.ErrProjectListFailed, err)
 	}
 
@@ -134,20 +168,24 @@ func GetProjects(c *fiber.Ctx) error {
 		summaries := make([]ContractorProjectSummary, 0, len(projects))
 		for _, p := range projects {
 			summaries = append(summaries, ContractorProjectSummary{
-				ID:         p.ID,
-				ProjectID:  p.ProjectID,
-				Title:      p.Title,
-				ClientName: p.ClientName,
-				Location:   p.Location,
-				Currency:   p.Currency,
-				Status:     p.Status,
+				ID:                 p.ID,
+				ProjectID:          p.ProjectID,
+				Title:              p.Title,
+				ClientName:         p.ClientName,
+				Location:           p.Location,
+				Currency:           p.Currency,
+				Status:             p.Status,
+				SubmissionDeadline: p.SubmissionDeadline,
+				PublishedAt:        p.PublishedAt,
+				ClosedAt:           p.ClosedAt,
+				AwardedAt:          p.AwardedAt,
 			})
 		}
 		return apperrors.WriteList(
 			c,
 			fiber.StatusOK,
 			summaries,
-			fiber.Map{"total": len(summaries)},
+			fiber.Map{"total": total, "page": page, "page_size": pageSize},
 			messages.MsgProjectsListed,
 		)
 	}
@@ -184,7 +222,7 @@ func getAvailableTendersFeedWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 	var projects []models.ProcurementProject
 	if err := db.
-		Where("UPPER(COALESCE(status, '')) NOT IN ?", []string{"CLOSED", "AWARDED"}).
+		Where("UPPER(COALESCE(status, '')) NOT IN ?", []string{models.ProjectStatusClosed, models.ProjectStatusAwarded}).
 		Order("created_at DESC, id DESC").
 		Limit(limit).
 		Find(&projects).Error; err != nil {
@@ -204,15 +242,16 @@ func getAvailableTendersFeedWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	feed := make([]FeedTenderSummary, 0, len(projects))
 	for _, p := range projects {
 		feed = append(feed, FeedTenderSummary{
-			ID:         p.ID,
-			ProjectID:  p.ProjectID,
-			Title:      p.Title,
-			ClientName: p.ClientName,
-			Location:   p.Location,
-			Currency:   p.Currency,
-			Status:     p.Status,
-			CreatedAt:  p.CreatedAt,
-			Joined:     joinedSet[p.ID],
+			ID:                 p.ID,
+			ProjectID:          p.ProjectID,
+			Title:              p.Title,
+			ClientName:         p.ClientName,
+			Location:           p.Location,
+			Currency:           p.Currency,
+			Status:             p.Status,
+			SubmissionDeadline: p.SubmissionDeadline,
+			CreatedAt:          p.CreatedAt,
+			Joined:             joinedSet[p.ID],
 		})
 	}
 
@@ -238,32 +277,44 @@ func LookupProjectByCode(c *fiber.Ctx) error {
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, ContractorProjectSummary{
-		ID:         project.ID,
-		ProjectID:  project.ProjectID,
-		Title:      project.Title,
-		ClientName: project.ClientName,
-		Location:   project.Location,
-		Currency:   project.Currency,
-		Status:     project.Status,
+		ID:                 project.ID,
+		ProjectID:          project.ProjectID,
+		Title:              project.Title,
+		ClientName:         project.ClientName,
+		Location:           project.Location,
+		Currency:           project.Currency,
+		Status:             project.Status,
+		SubmissionDeadline: project.SubmissionDeadline,
+		PublishedAt:        project.PublishedAt,
+		ClosedAt:           project.ClosedAt,
+		AwardedAt:          project.AwardedAt,
 	}, messages.MsgProjectLookupFound)
 }
 
 // JoinProject records the authenticated user as a participant in the specified tender.
 func JoinProject(c *fiber.Ctx) error {
+	return joinProjectWithDB(config.DB, c, time.Now().UTC())
+}
+
+func joinProjectWithDB(db *gorm.DB, c *fiber.Ctx, now time.Time) error {
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
 	var project models.ProcurementProject
-	if err := config.DB.First(&project, uint(id)).Error; err != nil {
+	if err := db.First(&project, uint(id)).Error; err != nil {
 		return apperrors.NotFound(messages.ErrProjectNotFound)
+	}
+
+	if appErr := enforceTenderAcceptsSubmissions(&project, now); appErr != nil {
+		return appErr
 	}
 
 	userID, _ := currentActor(c)
 
 	var participant models.ProjectParticipant
-	err = config.DB.
+	err = db.
 		Where("project_id = ? AND user_id = ?", project.ID, userID).
 		FirstOrCreate(&participant, models.ProjectParticipant{
 			ProjectID: project.ID,
@@ -295,26 +346,34 @@ func GetProjectByID(c *fiber.Ctx) error {
 
 	if role == models.RoleContractor {
 		return apperrors.WriteSuccess(c, fiber.StatusOK, ContractorProjectSummary{
-			ID:         project.ID,
-			ProjectID:  project.ProjectID,
-			Title:      project.Title,
-			ClientName: project.ClientName,
-			Location:   project.Location,
-			Currency:   project.Currency,
-			Status:     project.Status,
+			ID:                 project.ID,
+			ProjectID:          project.ProjectID,
+			Title:              project.Title,
+			ClientName:         project.ClientName,
+			Location:           project.Location,
+			Currency:           project.Currency,
+			Status:             project.Status,
+			SubmissionDeadline: project.SubmissionDeadline,
+			PublishedAt:        project.PublishedAt,
+			ClosedAt:           project.ClosedAt,
+			AwardedAt:          project.AwardedAt,
 		}, messages.MsgProjectRetrieved)
 	}
 
 	var full models.ProcurementProject
-	err = config.DB.
+	err = config.DB.WithContext(c.UserContext()).
 		Preload("MasterBOQItems", func(db *gorm.DB) *gorm.DB {
-			return db.Order("id ASC")
+			return db.Select("id, procurement_project_id, item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price").Order("id ASC")
 		}).
 		Preload("VendorQuotations", func(db *gorm.DB) *gorm.DB {
-			return db.Order("created_at DESC, id DESC")
+			return db.Select("id, procurement_project_id, contractor_id, submitted_by_user_id, submitted_by_role, submitted_by_username, quotation_id, vendor_name, total_quoted_amount, extraction_status, submission_date, created_at").Order("created_at DESC, id DESC")
 		}).
-		Preload("VendorQuotations.QuotationItems.ReconciliationRecord").
-		Preload("TitleDeedRecord.ShareholderEquities").
+		Preload("VendorQuotations.QuotationItems", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id, vendor_quotation_id")
+		}).
+		Preload("VendorQuotations.QuotationItems.ReconciliationRecord", func(db *gorm.DB) *gorm.DB {
+			return db.Select("id, quotation_item_id, match_status")
+		}).
 		First(&full, project.ID).Error
 	if err != nil {
 		return apperrors.NotFound(messages.ErrProjectNotFound)

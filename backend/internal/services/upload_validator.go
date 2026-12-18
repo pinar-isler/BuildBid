@@ -2,12 +2,15 @@ package services
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/csv"
+	"encoding/hex"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -80,12 +83,12 @@ func SanitizeFilename(rawName string) string {
 
 // NeutralizeSpreadsheetCell prevents CSV/spreadsheet formula injection on export or display.
 func NeutralizeSpreadsheetCell(cell string) string {
-	trimmed := strings.TrimLeft(cell, " \t\r\n")
+	trimmed := strings.TrimLeft(cell, " ")
 	if trimmed == "" {
 		return cell
 	}
 	switch trimmed[0] {
-	case '=', '+', '-', '@':
+	case '=', '+', '-', '@', '\t', '\r':
 		return "'" + cell
 	default:
 		return cell
@@ -198,4 +201,25 @@ func ValidateUpload(filename string, data []byte, purpose UploadPurpose) (*Valid
 		Bytes:         data,
 		ParsedCSVRows: parsedRows,
 	}, nil
+}
+
+// SavePrivateUpload writes uploaded bytes to a private directory with owner-only permissions.
+func SavePrivateUpload(ext string, data []byte) (string, error) {
+	uploadDir := strings.TrimSpace(os.Getenv("UPLOAD_DIR"))
+	if uploadDir == "" {
+		uploadDir = filepath.Join(os.TempDir(), "buildbid-uploads")
+	}
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		return "", err
+	}
+
+	randBytes := make([]byte, 16)
+	if _, err := rand.Read(randBytes); err != nil {
+		return "", err
+	}
+	storedPath := filepath.Join(uploadDir, hex.EncodeToString(randBytes)+ext)
+	if err := os.WriteFile(storedPath, data, 0o600); err != nil {
+		return "", err
+	}
+	return storedPath, nil
 }

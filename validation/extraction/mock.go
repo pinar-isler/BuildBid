@@ -133,7 +133,6 @@ var partialPayloads = map[string]string{
 		"parcelParsel":"0030",
 		"totalAreaM2":2640.75,
 		"shareholders":[{
-			"nationalId":null,
 			"fullName":"Kurgu Paydaş K",
 			"shareFraction":"1/1"
 		}]

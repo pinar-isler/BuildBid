@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// QuotationItem, tedarikçi teklifinden (VendorQuotation) çıkarılan ham satır kalemlerini temsil eder.
+// QuotationItem represents a raw line item extracted from a vendor quotation (VendorQuotation).
 type QuotationItem struct {
 	ID        uint           `gorm:"primarykey" json:"id"`
 	CreatedAt time.Time      `json:"created_at"`
@@ -21,7 +21,7 @@ type QuotationItem struct {
 	QuotedUnitPrice   int64   `gorm:"not null;default:0" json:"quoted_unit_price"`
 	IsTaxIncluded     bool    `gorm:"default:false" json:"is_tax_included"`
 
-	// İlişkiler
+	// Relationships
 	VendorQuotation      VendorQuotation       `gorm:"foreignKey:VendorQuotationID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
 	ReconciliationRecord *ReconciliationRecord `gorm:"foreignKey:QuotationItemID" json:"reconciliation_record,omitempty"`
 }

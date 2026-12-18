@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	SchemaVersion = "v1"
+	SchemaVersion = "v2"
 	MaxUploadSize = 25 * 1024 * 1024 // 25 MB
 )
 
@@ -223,15 +223,28 @@ func buildConfiguredPipeline() (*extraction.Pipeline, string, error) {
 	return pipeline, modelName, nil
 }
 
-// MaskNationalIDKVKK masks any 11-digit Turkish ID number (e.g., 12345678901 -> 12*******01).
+// MaskNationalIDKVKK validates an 11-digit Turkish ID number with the TCKN checksum
+// and returns its masked form (e.g., 100******46). Synthetic identifiers are also masked.
 func MaskNationalIDKVKK(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "***********"
+	return MaskNationalID(raw)
+}
+
+func sanitizeExtractionResult(kind extraction.Kind, res *extraction.Result) {
+	if kind != extraction.TitleDeed || res == nil || res.Payload == nil {
+		return
 	}
-	return tcknDigitsRe.ReplaceAllStringFunc(s, func(digits string) string {
-		return digits[:2] + "*******" + digits[9:]
-	})
+	rawBytes, err := json.Marshal(res.Payload)
+	if err != nil {
+		return
+	}
+	sanitizedBytes, err := SanitizeTitleDeedPayloadJSON(rawBytes)
+	if err != nil {
+		return
+	}
+	var cleaned map[string]any
+	if err := json.Unmarshal(sanitizedBytes, &cleaned); err == nil {
+		res.Payload = cleaned
+	}
 }
 
 func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind extraction.Kind) (extraction.Result, error) {
@@ -254,12 +267,14 @@ func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind 
 				if cached.UnavailableJSON != "" {
 					_ = json.Unmarshal([]byte(cached.UnavailableJSON), &unavail)
 				}
-				return extraction.Result{
+				res := extraction.Result{
 					Status:            extraction.Status(cached.Status),
 					Kind:              kind,
 					Payload:           payload,
 					UnavailableFields: unavail,
-				}, nil
+				}
+				sanitizeExtractionResult(kind, &res)
+				return res, nil
 			}
 		}
 	}
@@ -289,6 +304,8 @@ func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind 
 		}
 		return res, errors.New("document extraction failed")
 	}
+
+	sanitizeExtractionResult(kind, &res)
 
 	if config.DB != nil && res.Payload != nil {
 		payloadBytes, _ := json.Marshal(res.Payload)
@@ -364,9 +381,6 @@ func ExtractQuotationDocument(ctx context.Context, rawBytes []byte, ext string) 
 		unitMinor := int64(math.Round(it.QuotedUnitPrice * 100.0))
 		out.TotalMinor += int64(math.Round(it.Quantity * float64(unitMinor)))
 		uom := strings.TrimSpace(it.UnitOfMeasure)
-		if uom == "" {
-			uom = "adet"
-		}
 		out.Items = append(out.Items, ExtractedQuotationLine{
 			RawDescription:       strings.TrimSpace(it.RawDescription),
 			Quantity:             it.Quantity,

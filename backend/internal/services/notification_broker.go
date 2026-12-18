@@ -6,7 +6,8 @@ import (
 	"buildbid/backend/internal/models"
 )
 
-// NotificationBroker fans out newly committed notifications to connected SSE clients per user ID.
+// NotificationBroker is an in-memory, single-instance fan-out broker that delivers
+// newly committed notifications to connected SSE clients per user ID.
 type NotificationBroker struct {
 	mu          sync.RWMutex
 	subscribers map[uint]map[chan models.Notification]struct{}

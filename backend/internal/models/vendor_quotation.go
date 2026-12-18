@@ -22,7 +22,7 @@ type VendorQuotation struct {
 	VendorName           string    `gorm:"type:varchar(255);not null" json:"vendor_name"`
 	VendorLogoURL        string    `gorm:"-" json:"vendor_logo_url,omitempty"`
 	DocumentHashSHA256   string    `gorm:"type:varchar(64);uniqueIndex:idx_project_doc_hash;not null" json:"document_hash_sha256"`
-	SubmissionDate       time.Time `gorm:"type:timestamptz" json:"submission_date"`
+	SubmissionDate       time.Time `json:"submission_date"`
 	TotalQuotedAmount    int64     `gorm:"not null;default:0" json:"total_quoted_amount"`
 	ExtractionStatus     string    `gorm:"type:varchar(50);default:'Pending'" json:"extraction_status"`
 

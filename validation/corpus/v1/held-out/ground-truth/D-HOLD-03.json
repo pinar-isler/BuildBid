@@ -1,0 +1,13 @@
+{
+  "city": "Bursa",
+  "district": "Nilüfer",
+  "blockAda": "0084",
+  "parcelParsel": "0030",
+  "totalAreaM2": 2640.75,
+  "shareholders": [
+    {
+      "fullName": "Kurgu Paydaş K",
+      "shareFraction": "1/1"
+    }
+  ]
+}

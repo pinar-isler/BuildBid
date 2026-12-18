@@ -63,22 +63,45 @@ func ScrubTCKNFromText(input string) string {
 	return ScrubTCKNText(input)
 }
 
+var maskedTCKNRe = regexp.MustCompile(`^[1-9][0-9]{1,2}\*{6,7}[0-9]{2}$`)
+
+func isAlreadyMaskedTCKN(s string) bool {
+	trimmed := strings.TrimSpace(s)
+	return maskedTCKNRe.MatchString(trimmed) || strings.Contains(trimmed, "***")
+}
+
+// MaskNationalID masks an 11-digit TCKN (validated via IsValidTCKN) or synthetic identifier,
+// returning an empty string only when the input is empty.
+func MaskNationalID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if isAlreadyMaskedTCKN(s) {
+		return s
+	}
+	if IsValidTCKN(s) || len(s) == 11 {
+		if masked := MaskTCKN(s); masked != "" {
+			return masked
+		}
+	}
+	if len(s) >= 5 {
+		return s[:3] + strings.Repeat("*", len(s)-5) + s[len(s)-2:]
+	}
+	return strings.Repeat("*", len(s))
+}
+
 func scrubJSONStrings(v any) any {
 	switch val := v.(type) {
 	case map[string]any:
 		for k, child := range val {
 			if k == "nationalId" {
-				if s, ok := child.(string); ok {
-					trimmed := strings.TrimSpace(s)
-					if trimmed == "" {
-						delete(val, k)
-					} else if len(trimmed) == 11 {
-						val[k] = MaskTCKN(trimmed)
-					} else {
-						delete(val, k)
-					}
+				if s, ok := child.(string); ok && strings.TrimSpace(s) != "" {
+					val[k] = MaskNationalID(s)
 					continue
 				}
+				delete(val, k)
+				continue
 			}
 			val[k] = scrubJSONStrings(child)
 		}

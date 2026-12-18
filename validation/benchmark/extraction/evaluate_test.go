@@ -61,7 +61,7 @@ func TestMockRunsNeverScoreReplayOrSavedMockQuality(t *testing.T) {
 			}
 		}
 	}
-	if replay.Operations.Statuses != (StatusCounts{8, 2, 0}) ||
+	if replay.Operations.Statuses != (StatusCounts{9, 1, 0}) ||
 		replay.Operations.LatencyMs.ObservedDocuments != 10 || replay.Operations.APICostUSD.Total != nil {
 		t.Fatal("unexpected mock replay results")
 	}

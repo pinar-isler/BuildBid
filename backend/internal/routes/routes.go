@@ -18,8 +18,8 @@ import (
 )
 
 func SetupRoutes(app *fiber.App) {
-	corsOrigin := os.Getenv("CORS_ORIGIN")
-	if strings.TrimSpace(corsOrigin) == "" {
+	corsOrigin := strings.TrimRight(strings.TrimSpace(os.Getenv("CORS_ORIGIN")), "/")
+	if corsOrigin == "" || corsOrigin == "*" {
 		corsOrigin = "http://localhost:3000"
 	}
 
@@ -69,6 +69,7 @@ func SetupRoutes(app *fiber.App) {
 	auth.Patch("/companies/:id/default", middleware.RequireAuth, handlers.SetDefaultUserCompany)
 	auth.Delete("/companies/:id", middleware.RequireAuth, handlers.DeleteUserCompany)
 	auth.Post("/change-password", middleware.RequireAuth, handlers.ChangePassword)
+	auth.Post("/change-password-credentials", authRateLimit, handlers.ChangePasswordWithCredentials)
 
 	protected := api.Group("/", middleware.RequireAuth)
 	nh := handlers.NewNotificationHandler(config.DB)
@@ -88,8 +89,21 @@ func SetupRoutes(app *fiber.App) {
 	projects.Get("/lookup/:code", handlers.LookupProjectByCode)
 	projects.Post("/:id/join", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.JoinProject)
 	projects.Post("/:id/notifications/read", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), nh.MarkProjectNotificationsRead)
+	projects.Post("/:id/publish", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.PublishProject)
+	projects.Patch("/:id/deadline", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.ExtendProjectDeadline)
+	projects.Post("/:id/close", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CloseProject)
+	projects.Post("/:id/reopen", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.ReopenProject)
+	projects.Post("/:id/award", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.AwardProject)
+	projects.Get("/:id/events", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetProjectEvents)
 	projects.Get("/:id", handlers.GetProjectByID)
 	projects.Delete("/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteProject)
+
+	protected.Get("/my-bids", middleware.RequireRole(models.RoleContractor), handlers.GetMyBids)
+
+	review := protected.Group("/review-queue", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin))
+	review.Get("/", handlers.GetReviewQueue)
+	review.Get("/summary", handlers.GetReviewQueueSummary)
+	review.Post("/actions", handlers.PostReviewQueueActions)
 
 	projects.Post("/:projectId/boq-items", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.CreateBOQItem)
 	projects.Post("/:projectId/boq-items/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadBOQCSV)
@@ -123,9 +137,11 @@ func SetupRoutes(app *fiber.App) {
 	protected.Patch("/reconciliations/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.VerifyReconciliation)
 
 	protected.Get("/chat/threads", handlers.ListChatThreads)
-	projects.Get("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.ListChatMessages)
-	projects.Post("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.SendChatMessage)
-	projects.Post("/:projectId/chat/read", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.MarkChatThreadRead)
+	projects.Get("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.ListChatMessages)
+	projects.Post("/:projectId/chat/messages", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.SendChatMessage)
+	projects.Post("/:projectId/chat/read", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.MarkChatThreadRead)
+	projects.Patch("/:projectId/chat/archive", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.ArchiveChatThread)
+	projects.Delete("/:projectId/chat", middleware.RequireRole(models.RoleContractor, models.RoleLandowner), handlers.DeleteChatThread)
 
 	admin := protected.Group("/admin", middleware.RequireRole(models.RoleAdmin))
 	admin.Get("/users", handlers.AdminListUsers)

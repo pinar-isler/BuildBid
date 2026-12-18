@@ -38,6 +38,12 @@ type ChangePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+type ChangePasswordCredentialsRequest struct {
+	Email           string `json:"email"`
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
 type UpdateRoleRequest struct {
 	Role string `json:"role"`
 }
@@ -56,19 +62,28 @@ func isSecureCookie(c *fiber.Ctx) bool {
 	return c.Protocol() == "https"
 }
 
+func authCookieSameSite(secure bool) string {
+	if secure {
+		return fiber.CookieSameSiteNoneMode
+	}
+	return fiber.CookieSameSiteLaxMode
+}
+
 func setAuthCookie(c *fiber.Ctx, token string) {
+	secure := isSecureCookie(c)
 	c.Cookie(&fiber.Cookie{
 		Name:     services.AuthCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(services.TokenTTL.Seconds()),
 		HTTPOnly: true,
-		Secure:   isSecureCookie(c),
-		SameSite: fiber.CookieSameSiteLaxMode,
+		Secure:   secure,
+		SameSite: authCookieSameSite(secure),
 	})
 }
 
 func clearAuthCookie(c *fiber.Ctx) {
+	secure := isSecureCookie(c)
 	c.Cookie(&fiber.Cookie{
 		Name:     services.AuthCookieName,
 		Value:    "",
@@ -76,8 +91,8 @@ func clearAuthCookie(c *fiber.Ctx) {
 		MaxAge:   -1,
 		Expires:  time.Unix(0, 0).UTC(),
 		HTTPOnly: true,
-		Secure:   isSecureCookie(c),
-		SameSite: fiber.CookieSameSiteLaxMode,
+		Secure:   secure,
+		SameSite: authCookieSameSite(secure),
 	})
 }
 
@@ -536,8 +551,60 @@ func ChangePassword(c *fiber.Ctx) error {
 	if err := config.DB.Model(&user).Update("password_hash", hash).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "Password updated successfully.")
+}
+
+// ChangePasswordWithCredentials allows a user on the login page to update their password
+// by verifying their email and current password.
+func ChangePasswordWithCredentials(c *fiber.Ctx) error {
+	return changePasswordWithCredentialsWithDB(config.DB, c)
+}
+
+func changePasswordWithCredentialsWithDB(db *gorm.DB, c *fiber.Ctx) error {
+	var req ChangePasswordCredentialsRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	var details []apperrors.FieldDetail
+	if email == "" || !strings.Contains(email, "@") {
+		details = append(details, apperrors.FieldDetail{Field: "email", Message: "Valid email is required."})
+	}
+	if req.CurrentPassword == "" {
+		details = append(details, apperrors.FieldDetail{Field: "current_password", Message: "Current password is required."})
+	}
+	if err := services.ValidatePassword(req.NewPassword); err != nil {
+		details = append(details, apperrors.FieldDetail{Field: "new_password", Message: err.Error()})
+	}
+	if len(details) > 0 {
+		return apperrors.BadRequest(messages.ErrValidationFailed, details...)
+	}
+
+	var user models.User
+	if err := db.Where("LOWER(email) = ?", email).First(&user).Error; err != nil {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthInvalidCreds, "Invalid email or current password.")
+	}
+	if !user.IsActive {
+		return apperrors.New(http.StatusForbidden, apperrors.CodeAuthForbidden, "This account is inactive. Please contact an administrator.")
+	}
+	if !services.VerifyPassword(user.PasswordHash, req.CurrentPassword) {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthInvalidCreds, "Invalid email or current password.")
+	}
+
+	hash, err := services.HashPassword(req.NewPassword)
+	if err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+	if err := db.Model(&user).Update("password_hash", hash).Error; err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+	services.InvalidateUserCache(user.ID)
+
+	clearAuthCookie(c)
+	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "Password updated successfully. You can now sign in with your new password.")
 }
 
 func AdminListUsers(c *fiber.Ctx) error {
@@ -596,6 +663,7 @@ func AdminUpdateUserRole(c *fiber.Ctx) error {
 	if err := config.DB.Model(&user).Update("role", newRole).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 	user.Role = newRole
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "User role updated.")
 }
@@ -634,6 +702,7 @@ func AdminUpdateUserStatus(c *fiber.Ctx) error {
 	if err := config.DB.Model(&user).Update("is_active", req.IsActive).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 	user.IsActive = req.IsActive
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "User status updated.")
 }
@@ -665,6 +734,7 @@ func AdminDeleteUser(c *fiber.Ctx) error {
 	if err := config.DB.Delete(&user).Error; err != nil {
 		return apperrors.Internal(messages.ErrInternal, err)
 	}
+	services.InvalidateUserCache(user.ID)
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"id": user.ID}, "User deleted.")
 }
 

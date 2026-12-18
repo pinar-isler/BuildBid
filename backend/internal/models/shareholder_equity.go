@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// ShareholderEquity, bir tapu parselindeki (TitleDeedRecord) bireysel paydaş mülkiyet oranlarını temsil eder.
+// ShareholderEquity represents an individual shareholder's ownership fraction on a title deed (TitleDeedRecord).
 type ShareholderEquity struct {
 	ID        uint           `gorm:"primarykey" json:"id"`
 	CreatedAt time.Time      `json:"created_at"`
@@ -20,6 +20,6 @@ type ShareholderEquity struct {
 	ShareFraction     string  `gorm:"type:varchar(50);not null" json:"share_fraction"`
 	ComputedAreaM2    float64 `gorm:"type:decimal(15,2);not null" json:"computed_area_m2"`
 
-	// İlişki (Belongs To)
+	// Relationship (Belongs To)
 	TitleDeedRecord TitleDeedRecord `gorm:"foreignKey:TitleDeedRecordID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
 }

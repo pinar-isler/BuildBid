@@ -9,19 +9,24 @@ import (
 
 // Fixed API error codes.
 const (
-	CodeValidationFailed   = "VALIDATION_FAILED"
-	CodeAuthInvalidCreds   = "AUTH_INVALID_CREDENTIALS"
-	CodeAuthUnauthorized   = "AUTH_UNAUTHORIZED"
-	CodeAuthForbidden      = "AUTH_FORBIDDEN"
-	CodeNotFound           = "NOT_FOUND"
-	CodeConflict           = "CONFLICT"
-	CodeFileTooLarge       = "FILE_TOO_LARGE"
-	CodeFileTypeNotAllowed = "FILE_TYPE_NOT_ALLOWED"
-	CodeFileCorrupt        = "FILE_CORRUPT"
-	CodeExtractionFailed   = "EXTRACTION_FAILED"
-	CodeExtractionNeedsRev = "EXTRACTION_NEEDS_REVIEW"
-	CodeRateLimited        = "RATE_LIMITED"
-	CodeInternalError      = "INTERNAL_ERROR"
+	CodeValidationFailed      = "VALIDATION_FAILED"
+	CodeAuthInvalidCreds      = "AUTH_INVALID_CREDENTIALS"
+	CodeAuthUnauthorized      = "AUTH_UNAUTHORIZED"
+	CodeAuthForbidden         = "AUTH_FORBIDDEN"
+	CodeNotFound              = "NOT_FOUND"
+	CodeConflict              = "CONFLICT"
+	CodeFileTooLarge          = "FILE_TOO_LARGE"
+	CodeFileTypeNotAllowed    = "FILE_TYPE_NOT_ALLOWED"
+	CodeFileCorrupt           = "FILE_CORRUPT"
+	CodeExtractionFailed      = "EXTRACTION_FAILED"
+	CodeExtractionNeedsRev    = "EXTRACTION_NEEDS_REVIEW"
+	CodeExtractionUnavailable = "EXTRACTION_UNAVAILABLE"
+	CodeTenderNotOpen         = "TENDER_NOT_OPEN"
+	CodeDeadlinePassed        = "DEADLINE_PASSED"
+	CodeInvalidTransition     = "INVALID_STATE_TRANSITION"
+	CodeReviewIncomplete      = "REVIEW_INCOMPLETE"
+	CodeRateLimited           = "RATE_LIMITED"
+	CodeInternalError         = "INTERNAL_ERROR"
 )
 
 // FieldDetail describes a field-level validation or domain issue.

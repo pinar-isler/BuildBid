@@ -77,7 +77,7 @@ func checkInventory(t *testing.T, got, want []string) {
 func TestOriginalCanonicalSchemaBytes(t *testing.T) {
 	for name, digest := range map[string]string{
 		"Vendor_Quotation_Schema": "056f0545f3c52ec130295b4c9a3bcf5a985ca73deaaf6c949d2e3af99bc554c9",
-		"Title_deed_Schema":       "74bc43a743da44961ef48e8e4341799599cadc1e18c49c69738f8b980cb44345",
+		"Title_deed_Schema":       "ebd72adc9462020ca1cf4bbed6190db1a5e2ff5ac6e04d4f92592f4196996960",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := verifySHA256(readFile(t, filepath.Join(schemaDir, name)), digest); err != nil {
@@ -98,8 +98,8 @@ func TestReviewedCorpusArtifactIntegrity(t *testing.T) {
 		}
 	}
 	checkInventory(t, slices.Collect(maps.Keys(hashes)), want)
-	if len(hashes) != 22 {
-		t.Fatalf("verified artifact inventory has %d entries, want 22", len(hashes))
+	if len(hashes) != 23 {
+		t.Fatalf("verified artifact inventory has %d entries, want 23", len(hashes))
 	}
 	for _, name := range want {
 		t.Run(name, func(t *testing.T) {
@@ -271,12 +271,16 @@ func TestCorpusGroundTruthAndIncompleteExpectations(t *testing.T) {
 				sum := new(big.Rat)
 				for _, value := range gold["shareholders"].([]any) {
 					row := value.(map[string]any)
-					id, share := row["nationalId"].(string), row["shareFraction"].(string)
-					if !patternID.MatchString(id) || shareholderIDs[id] ||
-						blank(row["fullName"].(string)) || !patternShare.MatchString(share) {
+					share := row["shareFraction"].(string)
+					if id, hasID := row["nationalId"].(string); hasID {
+						if !patternID.MatchString(id) || shareholderIDs[id] {
+							t.Fatalf("invalid synthetic shareholder evidence: %v", row)
+						}
+						shareholderIDs[id] = true
+					}
+					if blank(row["fullName"].(string)) || !patternShare.MatchString(share) {
 						t.Fatalf("invalid synthetic shareholder evidence: %v", row)
 					}
-					shareholderIDs[id] = true
 					fraction, _ := new(big.Rat).SetString(share)
 					sum.Add(sum, fraction)
 				}
@@ -287,7 +291,7 @@ func TestCorpusGroundTruthAndIncompleteExpectations(t *testing.T) {
 		}
 		checkInventory(t, folderEntries(t, dir), expectedFiles)
 	}
-	if len(incompleteKinds) != 2 || !incompleteKinds[Quotation] || !incompleteKinds[TitleDeed] {
+	if len(incompleteKinds) != 1 || !incompleteKinds[Quotation] {
 		t.Fatalf("unexpected kinds of incomplete fixture: %v", incompleteKinds)
 	}
 }
@@ -418,7 +422,7 @@ func TestIncompleteAnnotationsRejectInvalidPointersReasonsAndCounts(t *testing.T
 	for _, test := range []struct {
 		kind       Kind
 		array, key string
-	}{{Quotation, "extractedItems", "quotedUnitPrice"}, {TitleDeed, "shareholders", "nationalId"}} {
+	}{{Quotation, "extractedItems", "quotedUnitPrice"}, {TitleDeed, "shareholders", "shareFraction"}} {
 		for _, variant := range []struct {
 			suffix string
 			reason any

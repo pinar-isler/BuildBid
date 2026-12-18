@@ -1,12 +1,14 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
 	"buildbid/backend/internal/middleware"
 	"buildbid/backend/internal/models"
@@ -67,7 +69,7 @@ func TestGetAvailableTendersFeed_NewestFirstAndIsolated(t *testing.T) {
 		ClientName: "Alpha Dev",
 		Location:   "Istanbul",
 		Currency:   "TRY",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	}
 	p2 := models.ProcurementProject{
 		OwnerID:    &ownerID,
@@ -76,7 +78,7 @@ func TestGetAvailableTendersFeed_NewestFirstAndIsolated(t *testing.T) {
 		ClientName: "Beta Dev",
 		Location:   "Ankara",
 		Currency:   "USD",
-		Status:     "CLOSED",
+		Status:     models.ProjectStatusClosed,
 	}
 	p3 := models.ProcurementProject{
 		OwnerID:    &ownerID,
@@ -85,7 +87,7 @@ func TestGetAvailableTendersFeed_NewestFirstAndIsolated(t *testing.T) {
 		ClientName: "Gamma Dev",
 		Location:   "Izmir",
 		Currency:   "EUR",
-		Status:     "Open",
+		Status:     models.ProjectStatusOpen,
 	}
 	for _, p := range []*models.ProcurementProject{&p1, &p2, &p3} {
 		if err := db.Create(p).Error; err != nil {
@@ -172,5 +174,61 @@ func TestGetAvailableTendersFeed_UnauthenticatedReturns401(t *testing.T) {
 	}
 	if resp.StatusCode != fiber.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestProjectStatusValidationAndNormalization(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.Notification{}); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	prevDB := config.DB
+	config.DB = db
+	t.Cleanup(func() { config.DB = prevDB })
+
+	owner := models.User{Email: "owner-status@test.local", FullName: "Owner Status", Role: models.RoleLandowner, IsActive: true}
+	db.Create(&owner)
+
+	// Legacy lowercase/unknown statuses get normalized by migration helper.
+	db.Create(&models.ProcurementProject{OwnerID: &owner.ID, ProjectID: "TND-LEG-1", Title: "Legacy Open", ClientName: "C", Currency: "TRY", Status: "Open"})
+	db.Create(&models.ProcurementProject{OwnerID: &owner.ID, ProjectID: "TND-LEG-2", Title: "Legacy Bad", ClientName: "C", Currency: "TRY", Status: "BogusStatus"})
+	if err := config.NormalizeProjectStatuses(db); err != nil {
+		t.Fatalf("NormalizeProjectStatuses failed: %v", err)
+	}
+
+	var leg1, leg2 models.ProcurementProject
+	db.Where("project_id = ?", "TND-LEG-1").First(&leg1)
+	db.Where("project_id = ?", "TND-LEG-2").First(&leg2)
+	if leg1.Status != models.ProjectStatusOpen || leg2.Status != models.ProjectStatusDraft {
+		t.Fatalf("unexpected normalized statuses: leg1=%q leg2=%q", leg1.Status, leg2.Status)
+	}
+
+	app := setupFeedTestApp(db, owner.ID, models.RoleLandowner)
+	app.Post("/projects", CreateProject)
+
+	// Empty status defaults to DRAFT.
+	reqDefault := httptest.NewRequest("POST", "/projects", bytes.NewBufferString(`{"project_id":"TND-DEF-1","title":"Default Draft","client_name":"C","currency":"TRY"}`))
+	reqDefault.Header.Set("Content-Type", "application/json")
+	respDefault, _ := app.Test(reqDefault)
+	if respDefault.StatusCode != fiber.StatusCreated {
+		t.Fatalf("create default status = %d, want 201", respDefault.StatusCode)
+	}
+	var created struct {
+		Data models.ProcurementProject `json:"data"`
+	}
+	_ = json.NewDecoder(respDefault.Body).Decode(&created)
+	if created.Data.Status != models.ProjectStatusDraft {
+		t.Fatalf("expected default status DRAFT, got %q", created.Data.Status)
+	}
+
+	// Invalid status is rejected with 400.
+	reqInvalid := httptest.NewRequest("POST", "/projects", bytes.NewBufferString(`{"project_id":"TND-BAD-1","title":"Bad Status","client_name":"C","currency":"TRY","status":"UNKNOWN"}`))
+	reqInvalid.Header.Set("Content-Type", "application/json")
+	respInvalid, _ := app.Test(reqInvalid)
+	if respInvalid.StatusCode != fiber.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid status, got %d", respInvalid.StatusCode)
 	}
 }

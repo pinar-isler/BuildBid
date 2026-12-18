@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { ButtonSpinner } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
 
 interface ShareholderEquity {
@@ -44,7 +45,7 @@ export default function TitleDeedAnalysisPage() {
     setLoading(true);
     try {
       const res = await apiRequest<TitleDeedRecord>(
-        `/api/v1/projects/${projectId}/title-deed`
+        `/projects/${projectId}/title-deed`
       );
       setRecord(res);
     } catch {
@@ -73,7 +74,7 @@ export default function TitleDeedAnalysisPage() {
       formData.append('file', tapuFile);
 
       const saved = await apiRequest<TitleDeedRecord>(
-        `/api/v1/projects/${projectId}/title-deed/upload`,
+        `/projects/${projectId}/title-deed/upload`,
         {
           method: 'POST',
           body: formData,
@@ -139,9 +140,10 @@ export default function TitleDeedAnalysisPage() {
         <button
           type="submit"
           disabled={uploading || !tapuFile}
-          className="w-full sm:w-auto rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-950 transition"
+          aria-busy={uploading || undefined}
+          className="inline-flex items-center justify-center w-full sm:w-auto rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-950 transition"
         >
-          {uploading ? 'Analyzing Tapu...' : 'Upload Tapu Document'}
+          {uploading ? <ButtonSpinner /> : 'Upload Tapu Document'}
         </button>
       </form>
 
@@ -201,7 +203,9 @@ export default function TitleDeedAnalysisPage() {
                   <tr key={sh.id}>
                     <td className="py-3 pr-4 font-medium text-white">{sh.full_name}</td>
                     <td className="py-3 pr-4 font-mono text-xs text-slate-400">
-                      {sh.masked_national_id}
+                      {sh.masked_national_id || (
+                        <span className="italic text-slate-500">Not provided</span>
+                      )}
                     </td>
                     <td className="py-3 pr-4 font-mono text-xs text-blue-400">
                       {sh.share_fraction}

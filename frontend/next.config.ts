@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
@@ -9,6 +10,7 @@ const nextConfig: NextConfig = {
   },
   allowedDevOrigins: [
     "http://192.168.1.113:3000",
+    "http://10.50.0.25:3000",
     "https://zv9139j6-3000.euw.devtunnels.ms",
   ],
   async rewrites() {

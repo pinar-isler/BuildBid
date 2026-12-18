@@ -3,6 +3,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { ButtonSpinner, StatusPill } from '@/components/ui';
+import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { apiRequest } from '@/lib/api';
 
 interface TenderSummary {
@@ -13,6 +15,7 @@ interface TenderSummary {
   location: string;
   currency: string;
   status: string;
+  submission_deadline?: string | null;
 }
 
 function normalizeTender(raw: Record<string, unknown>, idx: number): TenderSummary {
@@ -23,7 +26,8 @@ function normalizeTender(raw: Record<string, unknown>, idx: number): TenderSumma
     client_name: String(raw.client_name ?? raw.ClientName ?? ''),
     location: String(raw.location ?? raw.Location ?? ''),
     currency: String(raw.currency ?? raw.Currency ?? 'TRY'),
-    status: String(raw.status ?? raw.Status ?? 'Open'),
+    status: String(raw.status ?? raw.Status ?? 'DRAFT'),
+    submission_deadline: raw.submission_deadline ? String(raw.submission_deadline) : null,
   };
 }
 
@@ -32,6 +36,7 @@ export default function TendersOverviewPage() {
 
   const [tenders, setTenders] = useState<TenderSummary[]>([]);
   const [unreadByProject, setUnreadByProject] = useState<Record<string, number>>({});
+  const [reviewByProject, setReviewByProject] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
@@ -46,8 +51,12 @@ export default function TendersOverviewPage() {
 
   const loadUnreadSummary = useCallback(async () => {
     try {
-      const summary = await apiRequest<Record<string, number>>('/api/v1/projects/unread-summary');
+      const [summary, reviewSum] = await Promise.all([
+        apiRequest<Record<string, number>>('/projects/unread-summary'),
+        apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
+      ]);
       setUnreadByProject(summary && typeof summary === 'object' ? summary : {});
+      setReviewByProject(reviewSum?.by_project && typeof reviewSum.by_project === 'object' ? reviewSum.by_project : {});
     } catch {
       // ignore transient summary error
     }
@@ -58,7 +67,7 @@ export default function TendersOverviewPage() {
     setError(null);
     try {
       const [listRaw] = await Promise.all([
-        apiRequest<Record<string, unknown>[]>('/api/v1/projects'),
+        apiRequest<Record<string, unknown>[]>('/projects'),
         loadUnreadSummary(),
       ]);
       const list = Array.isArray(listRaw) ? listRaw.map(normalizeTender) : [];
@@ -109,7 +118,7 @@ export default function TendersOverviewPage() {
     setError(null);
     setInfoBanner(null);
     try {
-      const created = await apiRequest<Record<string, unknown>>('/api/v1/projects', {
+      const created = await apiRequest<Record<string, unknown>>('/projects', {
         method: 'POST',
         body: JSON.stringify({
           project_id: newProjectCode.trim().toUpperCase(),
@@ -236,9 +245,10 @@ export default function TendersOverviewPage() {
             <button
               type="submit"
               disabled={creatingTender}
-              className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
+              aria-busy={creatingTender || undefined}
+              className="inline-flex items-center justify-center w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
             >
-              {creatingTender ? 'Creating...' : 'Create Tender'}
+              {creatingTender ? <ButtonSpinner /> : 'Create Tender'}
             </button>
           </div>
         </form>
@@ -252,33 +262,44 @@ export default function TendersOverviewPage() {
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {tenders.map((t) => {
             const unread = Number(unreadByProject[String(t.id)] ?? 0);
+            const toReview = Number(reviewByProject[String(t.id)] ?? 0);
             return (
             <div
               key={t.id}
               className="rounded-2xl border border-slate-800 bg-slate-900 p-5 flex flex-col justify-between gap-4"
             >
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
+                  <span className="shrink-0 whitespace-nowrap rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
                     {t.project_id}
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    {unread > 0 && (
-                      <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
-                        {unread} {unread === 1 ? 'new quotation' : 'new quotations'}
-                      </span>
-                    )}
-                    <span className="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-xs font-medium text-emerald-300">
-                      {t.status}
-                    </span>
-                  </div>
+                  <StatusPill status={t.status} className="shrink-0 whitespace-nowrap" />
                 </div>
-                <h2 className="text-base font-bold text-white">{t.title}</h2>
+                <h2 className="text-base font-bold text-white leading-snug">{t.title}</h2>
                 <p className="text-xs text-slate-400">
                   Client: <span className="text-slate-200">{t.client_name || '—'}</span>
                   {t.location ? ` • ${t.location}` : ''} •{' '}
                   <span className="font-mono text-slate-200">{t.currency}</span>
                 </p>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <DeadlineBadge deadline={t.submission_deadline} status={t.status} />
+                  {toReview > 0 && (
+                    <Link
+                      href={`/review?project_id=${t.id}`}
+                      className="whitespace-nowrap rounded-md bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-500/25 transition"
+                    >
+                      {toReview} to review
+                    </Link>
+                  )}
+                  {unread > 0 && (
+                    <span
+                      title={`${unread} unread ${unread === 1 ? 'notification' : 'notifications'}`}
+                      className="inline-flex h-5 min-w-5 items-center justify-center whitespace-nowrap rounded-full bg-red-600 px-1.5 text-[11px] font-bold text-white shadow-sm"
+                    >
+                      {unread}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-center justify-between pt-3 border-t border-slate-800">

@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, authentication, feature/**]
+  pull_request:
+    branches: [main, authentication]
+
+jobs:
+  go-checks:
+    name: Backend & Validation Go Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - name: Check backend formatting, vet, build, and tests
+        working-directory: backend
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go build ./...
+          go test -count=1 ./...
+
+      - name: Run validation module tests
+        run: go -C validation test -count=1 ./...
+
+  frontend-checks:
+    name: Frontend Lint, Test, and Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run Vitest tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build
+
+      - name: Check JS bundle budget
+        run: npm run check-bundle

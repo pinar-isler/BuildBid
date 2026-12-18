@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
@@ -13,104 +16,80 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	defaultChatPageLimit       = 50
+	maxChatPageLimit           = 100
+	maxChatBodyRunes           = 2000
+	chatRateLimitWindow        = 10 * time.Second
+	defaultChatRateLimitMaxMsg = 15
 )
 
 type ChatThreadSummary struct {
-	ProjectID     uint       `json:"project_id"`
-	ProjectCode   string     `json:"project_code"`
-	ProjectTitle  string     `json:"project_title"`
-	ProjectStatus string     `json:"project_status"`
-	IsArchived    bool       `json:"is_archived"`
-	UnreadCount   int64      `json:"unread_count"`
-	ContractorID  uint       `json:"contractor_id"`
-	PeerName      string     `json:"peer_name"`
-	PeerRole      string     `json:"peer_role"`
-	PeerLogoURL   string     `json:"peer_logo_url,omitempty"`
-	LastMessage   string     `json:"last_message,omitempty"`
-	LastAt        *time.Time `json:"last_at,omitempty"`
-}
-
-func IsProjectArchived(p models.ProcurementProject) bool {
-	if p.DeletedAt.Valid {
-		return true
-	}
-	switch strings.ToUpper(strings.TrimSpace(p.Status)) {
-	case "CLOSED", "ARCHIVED", "COMPLETED", "CANCELLED", "CANCELED":
-		return true
-	default:
-		return false
-	}
-}
-
-type chatThreadKey struct {
-	ProjectID    uint
-	ContractorID uint
-}
-
-// loadLastMessagesByThread fetches the latest chat message per (project_id, contractor_id) in a single query.
-func loadLastMessagesByThread(db *gorm.DB, projectIDs []uint, contractorFilter uint) map[chatThreadKey]models.ChatMessage {
-	out := make(map[chatThreadKey]models.ChatMessage)
-	if len(projectIDs) == 0 {
-		return out
-	}
-
-	type latestRow struct {
-		MaxID uint `gorm:"column:max_id"`
-	}
-	q := db.Model(&models.ChatMessage{}).
-		Select("MAX(id) AS max_id").
-		Where("procurement_project_id IN ?", projectIDs)
-	if contractorFilter > 0 {
-		q = q.Where("contractor_id = ?", contractorFilter)
-	}
-	var maxRows []latestRow
-	if err := q.Group("procurement_project_id, contractor_id").Scan(&maxRows).Error; err != nil || len(maxRows) == 0 {
-		return out
-	}
-	ids := make([]uint, 0, len(maxRows))
-	for _, r := range maxRows {
-		if r.MaxID > 0 {
-			ids = append(ids, r.MaxID)
-		}
-	}
-	if len(ids) == 0 {
-		return out
-	}
-	var msgs []models.ChatMessage
-	if err := db.Where("id IN ?", ids).Find(&msgs).Error; err != nil {
-		return out
-	}
-	for _, m := range msgs {
-		out[chatThreadKey{ProjectID: m.ProcurementProjectID, ContractorID: m.ContractorID}] = m
-	}
-	return out
-}
-
-func loadUnreadChatCountsByProject(db *gorm.DB, userID uint, projectIDs []uint) map[uint]int64 {
-	out := make(map[uint]int64)
-	if userID == 0 || len(projectIDs) == 0 {
-		return out
-	}
-	type countRow struct {
-		ProjectID uint  `gorm:"column:project_id"`
-		Count     int64 `gorm:"column:count"`
-	}
-	var rows []countRow
-	if err := db.Model(&models.Notification{}).
-		Select("project_id, COUNT(*) AS count").
-		Where("user_id = ? AND type = ? AND is_read = ? AND project_id IN ?", userID, models.NotificationChatMessage, false, projectIDs).
-		Group("project_id").
-		Scan(&rows).Error; err == nil {
-		for _, r := range rows {
-			out[r.ProjectID] = r.Count
-		}
-	}
-	return out
+	ProjectID    uint       `json:"project_id"`
+	ProjectCode  string     `json:"project_code"`
+	ProjectTitle string     `json:"project_title"`
+	ContractorID uint       `json:"contractor_id"`
+	PeerName     string     `json:"peer_name"`
+	PeerRole     string     `json:"peer_role"`
+	LastMessage  string     `json:"last_message,omitempty"`
+	LastAt       *time.Time `json:"last_at,omitempty"`
+	UnreadCount  int64      `json:"unread_count"`
+	IsArchived   bool       `json:"is_archived"`
 }
 
 type SendChatMessageRequest struct {
 	ContractorID uint   `json:"contractor_id"`
 	Body         string `json:"body"`
+}
+
+type ArchiveChatThreadRequest struct {
+	ContractorID uint `json:"contractor_id"`
+	Archived     bool `json:"archived"`
+}
+
+type chatThreadKey struct {
+	projectID    uint
+	contractorID uint
+}
+
+type chatRateLimiter struct {
+	mu      sync.Mutex
+	buckets map[uint][]time.Time
+	limit   int
+	window  time.Duration
+}
+
+var defaultChatLimiter = &chatRateLimiter{
+	buckets: make(map[uint][]time.Time),
+	limit:   defaultChatRateLimitMaxMsg,
+	window:  chatRateLimitWindow,
+}
+
+func (l *chatRateLimiter) Allow(userID uint, now time.Time) bool {
+	if userID == 0 {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	cutoff := now.Add(-l.window)
+	prev := l.buckets[userID]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= l.limit {
+		l.buckets[userID] = kept
+		return false
+	}
+	kept = append(kept, now)
+	l.buckets[userID] = kept
+	return true
 }
 
 func displayUserName(u models.User, fallback string) string {
@@ -129,6 +108,134 @@ func displayUserName(u models.User, fallback string) string {
 	return fallback
 }
 
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes]) + "..."
+}
+
+func loadLastMessagesByThread(db *gorm.DB, projectIDs []uint, contractorID uint) map[chatThreadKey]models.ChatMessage {
+	out := make(map[chatThreadKey]models.ChatMessage)
+	if db == nil || len(projectIDs) == 0 {
+		return out
+	}
+
+	sub := db.Model(&models.ChatMessage{}).
+		Select("MAX(id)").
+		Where("procurement_project_id IN ?", projectIDs)
+	if contractorID != 0 {
+		sub = sub.Where("contractor_id = ?", contractorID)
+	}
+	sub = sub.Group("procurement_project_id, contractor_id")
+
+	var lastMsgs []models.ChatMessage
+	if err := db.Where("id IN (?)", sub).Find(&lastMsgs).Error; err != nil {
+		return out
+	}
+	for _, m := range lastMsgs {
+		out[chatThreadKey{projectID: m.ProcurementProjectID, contractorID: m.ContractorID}] = m
+	}
+	return out
+}
+
+func loadUnreadCountsByThread(db *gorm.DB, readerID uint, projectIDs []uint, contractorID uint) map[chatThreadKey]int64 {
+	out := make(map[chatThreadKey]int64)
+	if db == nil || readerID == 0 || len(projectIDs) == 0 {
+		return out
+	}
+
+	type row struct {
+		ProcurementProjectID uint  `gorm:"column:procurement_project_id"`
+		ContractorID         uint  `gorm:"column:contractor_id"`
+		UnreadCount          int64 `gorm:"column:unread_count"`
+	}
+	var rows []row
+	q := db.Table("chat_messages AS m").
+		Select("m.procurement_project_id, m.contractor_id, COUNT(*) AS unread_count").
+		Joins("LEFT JOIN chat_read_states AS r ON r.procurement_project_id = m.procurement_project_id AND r.contractor_id = m.contractor_id AND r.reader_id = ?", readerID).
+		Where("m.procurement_project_id IN ? AND m.sender_id != ?", projectIDs, readerID).
+		Where("r.chat_read_at IS NULL OR m.created_at > r.chat_read_at")
+	if contractorID != 0 {
+		q = q.Where("m.contractor_id = ?", contractorID)
+	}
+	if err := q.Group("m.procurement_project_id, m.contractor_id").Scan(&rows).Error; err != nil {
+		return out
+	}
+	for _, r := range rows {
+		out[chatThreadKey{projectID: r.ProcurementProjectID, contractorID: r.ContractorID}] = r.UnreadCount
+	}
+	return out
+}
+
+func loadArchivedMapByThread(db *gorm.DB, readerID uint, projectIDs []uint, contractorID uint) map[chatThreadKey]bool {
+	out := make(map[chatThreadKey]bool)
+	if db == nil || readerID == 0 || len(projectIDs) == 0 {
+		return out
+	}
+	var states []models.ChatReadState
+	q := db.Where("reader_id = ? AND procurement_project_id IN ? AND is_archived = ?", readerID, projectIDs, true)
+	if contractorID != 0 {
+		q = q.Where("contractor_id = ?", contractorID)
+	}
+	if err := q.Find(&states).Error; err != nil {
+		return out
+	}
+	for _, s := range states {
+		out[chatThreadKey{projectID: s.ProcurementProjectID, contractorID: s.ContractorID}] = true
+	}
+	return out
+}
+
+func markThreadRead(db *gorm.DB, projectID, contractorID, readerID uint, readAt time.Time) {
+	if db == nil || projectID == 0 || contractorID == 0 || readerID == 0 {
+		return
+	}
+	state := models.ChatReadState{
+		ProcurementProjectID: projectID,
+		ContractorID:         contractorID,
+		ReaderID:             readerID,
+		ChatReadAt:           readAt,
+	}
+	_ = db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "procurement_project_id"},
+			{Name: "contractor_id"},
+			{Name: "reader_id"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{"chat_read_at"}),
+	}).Create(&state).Error
+}
+
+func loadPrivateChatProject(db *gorm.DB, userID uint, role string, projectID uint) (*models.ProcurementProject, error) {
+	var project models.ProcurementProject
+	if err := db.First(&project, projectID).Error; err != nil {
+		return nil, apperrors.NotFound(messages.ErrProjectNotFound)
+	}
+
+	switch role {
+	case models.RoleLandowner:
+		if project.OwnerID == nil || *project.OwnerID != userID {
+			return nil, apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+		}
+		return &project, nil
+	case models.RoleContractor:
+		var count int64
+		if err := db.Model(&models.ProjectParticipant{}).
+			Where("project_id = ? AND user_id = ?", projectID, userID).
+			Count(&count).Error; err != nil {
+			return nil, apperrors.Internal("Failed to verify tender membership.", err)
+		}
+		if count == 0 {
+			return nil, apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
+		}
+		return &project, nil
+	default:
+		return nil, apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, "Chats are private between landowner and contractor.")
+	}
+}
+
 // ListChatThreads returns tender-scoped landowner-contractor conversations visible to the caller.
 func ListChatThreads(c *fiber.Ctx) error {
 	return listChatThreadsWithDB(config.DB, c)
@@ -140,20 +247,7 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
 	}
 
-	scope := strings.ToLower(strings.TrimSpace(c.Query("scope")))
-	matchesScope := func(archived bool) bool {
-		switch scope {
-		case "active":
-			return !archived
-		case "archived":
-			return archived
-		default:
-			return true
-		}
-	}
-
 	threads := make([]ChatThreadSummary, 0)
-	seen := make(map[chatThreadKey]struct{})
 
 	if role == models.RoleContractor {
 		var participants []models.ProjectParticipant
@@ -183,7 +277,7 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		ownerMap := make(map[uint]models.User)
 		if len(ownerIDs) > 0 {
 			var owners []models.User
-			if err := db.Select("id, full_name, company_name, company_logo_url, email").Where("id IN ?", ownerIDs).Find(&owners).Error; err == nil {
+			if err := db.Select("id, full_name, company_name, email").Where("id IN ?", ownerIDs).Find(&owners).Error; err == nil {
 				for _, o := range owners {
 					ownerMap[o.ID] = o
 				}
@@ -191,28 +285,18 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		}
 
 		lastMsgs := loadLastMessagesByThread(db, projectIDs, userID)
-		unreadMap := loadUnreadChatCountsByProject(db, userID, projectIDs)
+		unreadMap := loadUnreadCountsByThread(db, userID, projectIDs, userID)
+		archivedMap := loadArchivedMapByThread(db, userID, projectIDs, userID)
 
 		for _, p := range projects {
-			archived := IsProjectArchived(p)
-			if !matchesScope(archived) {
-				continue
-			}
-			key := chatThreadKey{ProjectID: p.ID, ContractorID: userID}
-			if _, dup := seen[key]; dup {
-				continue
-			}
-			seen[key] = struct{}{}
-
 			peerName := "Tender Owner"
-			peerLogo := ""
 			if p.OwnerID != nil {
 				if owner, ok := ownerMap[*p.OwnerID]; ok {
 					peerName = displayUserName(owner, peerName)
-					peerLogo = owner.CompanyLogoURL
 				}
 			}
 
+			key := chatThreadKey{projectID: p.ID, contractorID: userID}
 			var lastBody string
 			var lastAt *time.Time
 			if lastMsg, ok := lastMsgs[key]; ok {
@@ -221,137 +305,121 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 				lastAt = &t
 			}
 
-			var unread int64
-			if !archived {
-				unread = unreadMap[p.ID]
-			}
-
 			threads = append(threads, ChatThreadSummary{
-				ProjectID:     p.ID,
-				ProjectCode:   p.ProjectID,
-				ProjectTitle:  p.Title,
-				ProjectStatus: p.Status,
-				IsArchived:    archived,
-				UnreadCount:   unread,
-				ContractorID:  userID,
-				PeerName:      peerName,
-				PeerRole:      models.RoleLandowner,
-				PeerLogoURL:   peerLogo,
-				LastMessage:   lastBody,
-				LastAt:        lastAt,
+				ProjectID:    p.ID,
+				ProjectCode:  p.ProjectID,
+				ProjectTitle: p.Title,
+				ContractorID: userID,
+				PeerName:     peerName,
+				PeerRole:     models.RoleLandowner,
+				LastMessage:  lastBody,
+				LastAt:       lastAt,
+				UnreadCount:  unreadMap[key],
+				IsArchived:   archivedMap[key],
 			})
 		}
 
 		return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
 	}
 
-	// Landowner or Admin: list joined contractors across owned tenders (or all tenders for Admin).
-	var projects []models.ProcurementProject
-	query := db.Order("created_at DESC")
-	if role != models.RoleAdmin {
-		query = query.Where("owner_id = ?", userID)
+	if role != models.RoleContractor && role != models.RoleLandowner {
+		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, "Chats are private between landowner and contractor.")
 	}
-	if err := query.Find(&projects).Error; err != nil {
-		return apperrors.Internal("Failed to load tenders.", err)
+
+	// Landowner: list joined contractors across owned tenders in a single joined query.
+	type participantUserRow struct {
+		ProjectID    uint
+		ProjectCode  string
+		ProjectTitle string
+		UserID       uint
+		FullName     string
+		CompanyName  string
+		Email        string
 	}
-	if len(projects) == 0 {
+	var partRows []participantUserRow
+	if err := db.Table("procurement_projects AS p").
+		Select("p.id AS project_id, p.project_id AS project_code, p.title AS project_title, pp.user_id, u.full_name, u.company_name, u.email").
+		Joins("JOIN project_participants AS pp ON pp.project_id = p.id").
+		Joins("JOIN users AS u ON u.id = pp.user_id AND u.deleted_at IS NULL").
+		Where("p.owner_id = ? AND p.deleted_at IS NULL AND UPPER(u.role) <> ?", userID, models.RoleLandowner).
+		Order("pp.joined_at DESC").
+		Scan(&partRows).Error; err != nil {
+		return apperrors.Internal("Failed to load tender conversations.", err)
+	}
+	if len(partRows) == 0 {
 		return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
 	}
 
-	projectMap := make(map[uint]models.ProcurementProject, len(projects))
-	projectIDs := make([]uint, 0, len(projects))
-	for _, p := range projects {
-		projectMap[p.ID] = p
-		projectIDs = append(projectIDs, p.ID)
-	}
-
-	var participants []models.ProjectParticipant
-	if err := db.Where("project_id IN ?", projectIDs).Order("joined_at DESC").Find(&participants).Error; err != nil {
-		return apperrors.Internal("Failed to load tender participants.", err)
-	}
-
-	contractorIDSet := make(map[uint]struct{})
-	for _, part := range participants {
-		contractorIDSet[part.UserID] = struct{}{}
-	}
-	if len(contractorIDSet) == 0 {
-		return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
-	}
-
-	contractorIDs := make([]uint, 0, len(contractorIDSet))
-	for cid := range contractorIDSet {
-		contractorIDs = append(contractorIDs, cid)
-	}
-	var contractors []models.User
-	contractorMap := make(map[uint]models.User)
-	if err := db.Select("id, full_name, company_name, company_logo_url, email, role").Where("id IN ?", contractorIDs).Find(&contractors).Error; err == nil {
-		for _, cUser := range contractors {
-			contractorMap[cUser.ID] = cUser
+	projectIDSeen := make(map[uint]bool, len(partRows))
+	projectIDs := make([]uint, 0, len(partRows))
+	for _, pr := range partRows {
+		if !projectIDSeen[pr.ProjectID] {
+			projectIDSeen[pr.ProjectID] = true
+			projectIDs = append(projectIDs, pr.ProjectID)
 		}
 	}
 
-	lastMsgs := loadLastMessagesByThread(db, projectIDs, 0)
-	unreadMap := loadUnreadChatCountsByProject(db, userID, projectIDs)
+	var (
+		lastMsgs    map[chatThreadKey]models.ChatMessage
+		unreadMap   map[chatThreadKey]int64
+		archivedMap map[chatThreadKey]bool
+	)
+	if db.Dialector.Name() == "sqlite" {
+		lastMsgs = loadLastMessagesByThread(db, projectIDs, 0)
+		unreadMap = loadUnreadCountsByThread(db, userID, projectIDs, 0)
+		archivedMap = loadArchivedMapByThread(db, userID, projectIDs, 0)
+	} else {
+		var wg sync.WaitGroup
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			lastMsgs = loadLastMessagesByThread(db, projectIDs, 0)
+		}()
+		go func() {
+			defer wg.Done()
+			unreadMap = loadUnreadCountsByThread(db, userID, projectIDs, 0)
+		}()
+		go func() {
+			defer wg.Done()
+			archivedMap = loadArchivedMapByThread(db, userID, projectIDs, 0)
+		}()
+		wg.Wait()
+	}
 
-	for _, part := range participants {
-		p, ok := projectMap[part.ProjectID]
-		if !ok {
-			continue
-		}
-		archived := IsProjectArchived(p)
-		if !matchesScope(archived) {
-			continue
-		}
-		cUser, hasUser := contractorMap[part.UserID]
-		if hasUser && strings.EqualFold(cUser.Role, models.RoleLandowner) {
-			continue
-		}
-		key := chatThreadKey{ProjectID: p.ID, ContractorID: part.UserID}
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		seen[key] = struct{}{}
+	for _, part := range partRows {
+		peerName := displayUserName(models.User{
+			FullName:    part.FullName,
+			CompanyName: part.CompanyName,
+			Email:       part.Email,
+		}, "Contractor")
 
-		peerName := "Contractor"
-		peerLogo := ""
-		if hasUser {
-			peerName = displayUserName(cUser, peerName)
-			peerLogo = cUser.CompanyLogoURL
-		}
-
+		key := chatThreadKey{projectID: part.ProjectID, contractorID: part.UserID}
 		var lastBody string
 		var lastAt *time.Time
 		if lastMsg, ok := lastMsgs[key]; ok {
-			lastBody = lastMsg.Body
+			lastBody = truncateRunes(lastMsg.Body, 120)
 			t := lastMsg.CreatedAt
 			lastAt = &t
 		}
 
-		var unread int64
-		if !archived {
-			unread = unreadMap[p.ID]
-		}
-
 		threads = append(threads, ChatThreadSummary{
-			ProjectID:     p.ID,
-			ProjectCode:   p.ProjectID,
-			ProjectTitle:  p.Title,
-			ProjectStatus: p.Status,
-			IsArchived:    archived,
-			UnreadCount:   unread,
-			ContractorID:  part.UserID,
-			PeerName:      peerName,
-			PeerRole:      models.RoleContractor,
-			PeerLogoURL:   peerLogo,
-			LastMessage:   lastBody,
-			LastAt:        lastAt,
+			ProjectID:    part.ProjectID,
+			ProjectCode:  part.ProjectCode,
+			ProjectTitle: part.ProjectTitle,
+			ContractorID: part.UserID,
+			PeerName:     peerName,
+			PeerRole:     models.RoleContractor,
+			LastMessage:  lastBody,
+			LastAt:       lastAt,
+			UnreadCount:  unreadMap[key],
+			IsArchived:   archivedMap[key],
 		})
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, threads, "Chat threads retrieved.")
 }
 
-// ListChatMessages returns messages for a tender-contractor conversation.
+// ListChatMessages returns the newest page of messages (or older via before_id) in chronological order.
 func ListChatMessages(c *fiber.Ctx) error {
 	return listChatMessagesWithDB(config.DB, c)
 }
@@ -363,7 +431,7 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
-	project, err := services.LoadProjectForUser(db, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
 	if err != nil {
 		return err
 	}
@@ -376,22 +444,57 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		if cidErr != nil || parsedCID == 0 {
 			return apperrors.BadRequest("contractor_id query parameter is required.")
 		}
+		var participantCount int64
+		if err := db.Model(&models.ProjectParticipant{}).
+			Where("project_id = ? AND user_id = ?", project.ID, uint(parsedCID)).
+			Count(&participantCount).Error; err != nil {
+			return apperrors.Internal("Failed to verify contractor participant.", err)
+		}
+		if participantCount == 0 {
+			return apperrors.BadRequest("Selected contractor has not joined this tender.")
+		}
 		contractorID = uint(parsedCID)
 	}
 
+	limit := defaultChatPageLimit
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		if parsed, lErr := strconv.Atoi(rawLimit); lErr == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	if limit > maxChatPageLimit {
+		limit = maxChatPageLimit
+	}
+
+	var beforeID uint64
+	if rawBefore := strings.TrimSpace(c.Query("before_id")); rawBefore != "" {
+		parsed, bErr := strconv.ParseUint(rawBefore, 10, 64)
+		if bErr != nil {
+			return apperrors.BadRequest("before_id must be a positive integer.")
+		}
+		beforeID = parsed
+	}
+
+	q := db.Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID)
+	if beforeID > 0 {
+		q = q.Where("id < ?", beforeID)
+	}
+
 	var msgs []models.ChatMessage
-	if err := db.
-		Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID).
-		Order("created_at ASC, id ASC").
-		Limit(200).
-		Find(&msgs).Error; err != nil {
+	if err := q.Order("id DESC").Limit(limit).Find(&msgs).Error; err != nil {
 		return apperrors.Internal("Failed to load chat messages.", err)
 	}
+
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
+
+	markThreadRead(db, project.ID, contractorID, userID, db.NowFunc())
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, msgs, "Chat messages retrieved.")
 }
 
-// SendChatMessage persists a new message in a tender-contractor conversation.
+// SendChatMessage persists a new message in a tender-contractor conversation and notifies the other party.
 func SendChatMessage(c *fiber.Ctx) error {
 	return sendChatMessageWithDB(config.DB, c)
 }
@@ -403,12 +506,13 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	userID, role := currentActor(c)
-	project, err := services.LoadProjectForUser(db, userID, role, uint(projectID), services.AccessParticipantOrOwner)
+	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
 	if err != nil {
 		return err
 	}
-	if IsProjectArchived(*project) {
-		return apperrors.Conflict("This conversation is archived and read-only.")
+
+	if !defaultChatLimiter.Allow(userID, time.Now().UTC()) {
+		return apperrors.New(fiber.StatusTooManyRequests, apperrors.CodeRateLimited, "Too many chat messages sent. Please wait a moment and try again.")
 	}
 
 	var req SendChatMessageRequest
@@ -420,7 +524,7 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if body == "" {
 		return apperrors.BadRequest("Message body cannot be empty.")
 	}
-	if len(body) > 2000 {
+	if utf8.RuneCountInString(body) > maxChatBodyRunes {
 		return apperrors.BadRequest("Message body exceeds 2000 characters.")
 	}
 
@@ -448,67 +552,217 @@ func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		senderName = role
 	}
 
-	msg := models.ChatMessage{
-		ProcurementProjectID: project.ID,
-		ContractorID:         contractorID,
-		SenderID:             userID,
-		SenderName:           senderName,
-		SenderRole:           role,
-		Body:                 body,
-	}
-	if err := db.Create(&msg).Error; err != nil {
-		return apperrors.Internal("Failed to send message.", err)
+	var recipientID uint
+	if role == models.RoleContractor {
+		if project.OwnerID != nil && *project.OwnerID != 0 && *project.OwnerID != userID {
+			recipientID = *project.OwnerID
+		}
+	} else if contractorID != userID {
+		recipientID = contractorID
 	}
 
-	// Notify the recipient ONLY for active conversations.
-	if !IsProjectArchived(*project) {
-		var recipientID uint
-		if role == models.RoleContractor {
-			if project.OwnerID != nil && *project.OwnerID != userID {
-				recipientID = *project.OwnerID
-			}
-		} else if contractorID != userID {
-			recipientID = contractorID
+	var msg models.ChatMessage
+	var createdNotif *models.Notification
+
+	txErr := db.Transaction(func(tx *gorm.DB) error {
+		msg = models.ChatMessage{
+			ProcurementProjectID: project.ID,
+			ContractorID:         contractorID,
+			SenderID:             userID,
+			SenderName:           senderName,
+			SenderRole:           role,
+			Body:                 body,
 		}
-		if recipientID > 0 {
-			pid := project.ID
-			snippet := body
-			if len(snippet) > 120 {
-				snippet = snippet[:117] + "..."
-			}
-			notif := models.Notification{
+		if err := tx.Create(&msg).Error; err != nil {
+			return err
+		}
+
+		markThreadRead(tx, project.ID, contractorID, userID, msg.CreatedAt)
+
+		if recipientID != 0 {
+			n := models.Notification{
 				UserID:    recipientID,
-				ProjectID: &pid,
-				Type:      models.NotificationChatMessage,
-				Title:     "New message in " + projectLabel(project),
-				Body:      senderName + ": " + snippet,
-				Link:      "/chat?project_id=" + strconv.FormatUint(uint64(project.ID), 10) + "&contractor_id=" + strconv.FormatUint(uint64(contractorID), 10),
+				ProjectID: &project.ID,
+				Type:      "CHAT_MESSAGE",
+				Title:     fmt.Sprintf("New message in %s", projectLabel(project)),
+				Body:      fmt.Sprintf("%s: %s", senderName, truncateRunes(body, 120)),
+				Link:      "/chat",
 				IsRead:    false,
 			}
-			if err := db.Create(&notif).Error; err == nil {
-				services.DefaultNotificationBroker.Publish(notif)
+			if err := tx.Create(&n).Error; err != nil {
+				return err
 			}
+			createdNotif = &n
 		}
+		return nil
+	})
+	if txErr != nil {
+		return apperrors.Internal("Failed to send message.", txErr)
+	}
+
+	if createdNotif != nil {
+		services.DefaultNotificationBroker.Publish(*createdNotif)
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, msg, "Message sent.")
 }
 
-// MarkChatThreadRead marks unread chat notifications for a project as read for the caller.
-func MarkChatThreadRead(c *fiber.Ctx) error {
+func resolveThreadContractorID(db *gorm.DB, project *models.ProcurementProject, userID uint, role string, candidateID uint) (uint, error) {
+	if role == models.RoleContractor {
+		return userID, nil
+	}
+	if candidateID == 0 {
+		return 0, apperrors.BadRequest("contractor_id is required.")
+	}
+	var participantCount int64
+	if err := db.Model(&models.ProjectParticipant{}).
+		Where("project_id = ? AND user_id = ?", project.ID, candidateID).
+		Count(&participantCount).Error; err != nil {
+		return 0, apperrors.Internal("Failed to verify contractor participant.", err)
+	}
+	if participantCount == 0 {
+		return 0, apperrors.BadRequest("Selected contractor has not joined this tender.")
+	}
+	return candidateID, nil
+}
+
+// ArchiveChatThread marks a private tender-contractor thread as archived or active for the caller.
+func ArchiveChatThread(c *fiber.Ctx) error {
+	return archiveChatThreadWithDB(config.DB, c)
+}
+
+func archiveChatThreadWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
 	if err != nil || projectID == 0 {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
-	userID, _ := currentActor(c)
+
+	userID, role := currentActor(c)
+	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
+	if err != nil {
+		return err
+	}
+
+	var req ArchiveChatThreadRequest
+	if err := c.BodyParser(&req); err != nil {
+		return apperrors.BadRequest(messages.ErrInvalidJSON)
+	}
+
+	contractorID, err := resolveThreadContractorID(db, project, userID, role, req.ContractorID)
+	if err != nil {
+		return err
+	}
+
+	now := db.NowFunc()
+	var archivedAt *time.Time
+	if req.Archived {
+		archivedAt = &now
+	}
+
+	state := models.ChatReadState{
+		ProcurementProjectID: project.ID,
+		ContractorID:         contractorID,
+		ReaderID:             userID,
+		ChatReadAt:           now,
+		IsArchived:           req.Archived,
+		ArchivedAt:           archivedAt,
+	}
+	if err := db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{
+			{Name: "procurement_project_id"},
+			{Name: "contractor_id"},
+			{Name: "reader_id"},
+		},
+		DoUpdates: clause.AssignmentColumns([]string{"is_archived", "archived_at"}),
+	}).Create(&state).Error; err != nil {
+		return apperrors.Internal("Failed to update chat archive state.", err)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"project_id":    project.ID,
+		"contractor_id": contractorID,
+		"is_archived":   req.Archived,
+	}, "Chat archive state updated.")
+}
+
+// DeleteChatThread permanently deletes all messages and read states in a private tender-contractor thread.
+func DeleteChatThread(c *fiber.Ctx) error {
+	return deleteChatThreadWithDB(config.DB, c)
+}
+
+func deleteChatThreadWithDB(db *gorm.DB, c *fiber.Ctx) error {
+	projectID, err := strconv.ParseUint(c.Params("projectId"), 10, 64)
+	if err != nil || projectID == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
+	project, err := loadPrivateChatProject(db, userID, role, uint(projectID))
+	if err != nil {
+		return err
+	}
+
+	var candidateCID uint
+	if rawCID := strings.TrimSpace(c.Query("contractor_id")); rawCID != "" {
+		parsed, pErr := strconv.ParseUint(rawCID, 10, 64)
+		if pErr != nil {
+			return apperrors.BadRequest("contractor_id must be a positive integer.")
+		}
+		candidateCID = uint(parsed)
+	}
+
+	contractorID, err := resolveThreadContractorID(db, project, userID, role, candidateCID)
+	if err != nil {
+		return err
+	}
+
+	if txErr := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID).
+			Delete(&models.ChatMessage{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("procurement_project_id = ? AND contractor_id = ?", project.ID, contractorID).
+			Delete(&models.ChatReadState{}).Error
+	}); txErr != nil {
+		return apperrors.Internal("Failed to delete chat conversation.", txErr)
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"project_id":    project.ID,
+		"contractor_id": contractorID,
+	}, "Chat conversation deleted.")
+}
+
+// MarkChatThreadRead updates the caller's read cursor for a private tender-contractor thread.
+func MarkChatThreadRead(c *fiber.Ctx) error {
+	projectIDParam := c.Params("projectId")
+	projectID, err := strconv.ParseUint(projectIDParam, 10, 64)
+	if err != nil || projectID == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	userID, role := currentActor(c)
 	if userID == 0 {
 		return apperrors.New(fiber.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
 	}
-	now := time.Now().UTC()
-	if err := config.DB.Model(&models.Notification{}).
-		Where("user_id = ? AND project_id = ? AND type = ? AND is_read = ?", userID, uint(projectID), models.NotificationChatMessage, false).
-		Updates(map[string]any{"is_read": true, "read_at": &now}).Error; err != nil {
-		return apperrors.Internal("Failed to mark chat notifications as read.", err)
+
+	project, err := loadPrivateChatProject(config.DB, userID, role, uint(projectID))
+	if err != nil {
+		return err
 	}
-	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"project_id": projectID}, "Chat notifications marked as read.")
+
+	contractorID := userID
+	if role == models.RoleLandowner {
+		rawCID := strings.TrimSpace(c.Query("contractor_id"))
+		if rawCID != "" {
+			if cid, err := strconv.ParseUint(rawCID, 10, 64); err == nil && cid > 0 {
+				contractorID = uint(cid)
+			}
+		}
+	}
+	if contractorID > 0 {
+		markThreadRead(config.DB, project.ID, contractorID, userID, time.Now().UTC())
+	}
+
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"project_id": project.ID}, "Chat thread marked as read.")
 }

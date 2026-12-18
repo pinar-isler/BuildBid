@@ -44,7 +44,7 @@
             "description": "Legal share fraction string (e.g., '1/4', '3/8', '1/1')."
           }
         },
-        "required": ["nationalId", "fullName", "shareFraction"],
+        "required": ["fullName", "shareFraction"],
         "additionalProperties": false
       }
     }

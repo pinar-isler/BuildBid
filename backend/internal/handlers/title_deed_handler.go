@@ -1,12 +1,10 @@
 package handlers
 
 import (
-	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"math"
-	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -162,6 +160,7 @@ func UpsertTitleDeedByProject(c *fiber.Ctx) error {
 			}
 			saved.ShareholderEquities = equities
 		}
+		services.SanitizeTitleDeedRecord(&saved)
 
 		return nil
 	})
@@ -208,73 +207,35 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 		return valErr
 	}
 
-	ext := strings.ToLower(filepath.Ext(fileHeader.Filename))
+	validated, appErr := services.ValidateUpload(fileHeader.Filename, rawBytes, services.PurposeTitleDeed)
+	if appErr != nil {
+		return appErr
+	}
+
+	ext := strings.ToLower(validated.Extension)
 	if ext == ".jpg" {
 		ext = ".jpeg"
 	}
 
-	var (
-		province     string
-		district     string
-		neighborhood string
-		blockNo      string
-		parcelNo     string
-		sheetNo      string
-		landUse      string
-		totalArea    float64
-		shareholders []services.ExtractedShareholder
-	)
+	if !services.HasAIProviderConfigured() {
+		return apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction service is currently unavailable. Please enter title deed details manually or configure an AI provider.")
+	}
 
-	if services.HasAIProviderConfigured() && (ext == ".pdf" || ext == ".png" || ext == ".jpeg") {
-		extracted, aiErr := services.ExtractTitleDeedDocument(c.UserContext(), rawBytes, ext)
-		if aiErr != nil {
-			return apperrors.BadRequest(aiErr.Error())
-		}
-		province = extracted.Province
-		district = extracted.District
-		blockNo = extracted.BlockNo
-		parcelNo = extracted.ParcelNo
-		totalArea = extracted.TotalAreaM2
-		shareholders = extracted.Shareholders
-	} else {
-		cleanText := string(bytes.Map(func(r rune) rune {
-			if r >= 32 && r <= 126 || r == '\n' || r > 127 {
-				return r
-			}
-			return ' '
-		}, rawBytes))
+	extracted, aiErr := services.ExtractTitleDeedDocument(c.UserContext(), validated.Bytes, ext)
+	if aiErr != nil {
+		log.Printf("title deed extraction failed for project %d (%s): %v", project.ID, validated.SanitizedName, aiErr)
+		return apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction provider failed. Please try again later or enter title deed details manually.").Wrap(aiErr)
+	}
 
-		extractField := func(pattern, fallback string) string {
-			re := regexp.MustCompile(`(?i)` + pattern)
-			m := re.FindStringSubmatch(cleanText)
-			if len(m) >= 2 && strings.TrimSpace(m[1]) != "" {
-				return strings.TrimSpace(m[1])
-			}
-			return fallback
-		}
+	province := strings.TrimSpace(extracted.Province)
+	district := strings.TrimSpace(extracted.District)
+	blockNo := strings.TrimSpace(extracted.BlockNo)
+	parcelNo := strings.TrimSpace(extracted.ParcelNo)
+	totalArea := extracted.TotalAreaM2
+	shareholders := extracted.Shareholders
 
-		province = extractField(`(?:Province|İl|Il)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "İstanbul")
-		district = extractField(`(?:District|İlçe|Ilce)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "Şile")
-		neighborhood = extractField(`(?:Neighborhood|Mahalle)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,50})`, "Balibey")
-		blockNo = extractField(`(?:Block|Ada)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "142")
-		parcelNo = extractField(`(?:Parcel|Parsel)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "8")
-		sheetNo = extractField(`(?:Sheet|Pafta)\s*(?:No)?\s*[:\-]\s*([0-9A-Za-z\-]+)`, "G22-B-04")
-		landUse = extractField(`(?:Land\s*Use|Nitelik)\s*[:\-]\s*([A-Za-zÇĞİÖŞÜçğıöşü\s]{2,40})`, "Arsa")
-
-		areaStr := extractField(`(?:Area|Yüzölçümü|Yuzolcumu|m2)\s*[:\-]?\s*([0-9]+(?:[.,][0-9]+)?)`, "1250")
-		areaStr = strings.ReplaceAll(areaStr, ",", ".")
-		totalArea, err = strconv.ParseFloat(areaStr, 64)
-		if err != nil || totalArea <= 0 {
-			totalArea = 1250.0
-		}
-		shareholders = []services.ExtractedShareholder{
-			{
-				FullName:         "Primary Landowner (Extracted from Tapu)",
-				MaskedNationalID: maskNationalID("12345678901"),
-				ShareFraction:    "1/1",
-				ComputedAreaM2:   totalArea,
-			},
-		}
+	if province == "" || district == "" || blockNo == "" || parcelNo == "" || totalArea <= 0 {
+		return apperrors.New(fiber.StatusUnprocessableEntity, apperrors.CodeExtractionNeedsRev, "Extracted title deed is missing required fields and needs manual review.")
 	}
 
 	var saved models.TitleDeedRecord
@@ -287,16 +248,14 @@ func UploadTitleDeedFile(c *fiber.Ctx) error {
 
 		saved = models.TitleDeedRecord{
 			ProcurementProjectID: project.ID,
-			TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s", project.ID, blockNo, parcelNo),
+			TitleDeedID:          fmt.Sprintf("TAPU-P%d-%s-%s-%s", project.ID, blockNo, parcelNo, validated.SHA256[:8]),
 			Province:             province,
 			District:             district,
-			Neighborhood:         neighborhood,
 			BlockNo:              blockNo,
 			ParcelNo:             parcelNo,
-			SheetNo:              sheetNo,
 			TotalAreaM2:          totalArea,
-			LandUseType:          landUse,
 		}
+		services.SanitizeTitleDeedRecord(&saved)
 		if err := tx.Create(&saved).Error; err != nil {
 			return err
 		}
