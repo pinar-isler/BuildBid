@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BidBuilderPanel } from '@/components/contractor/BidBuilderPanel';
 import {
   ContractorInventoryPanel,
   type InventoryItem,
@@ -394,16 +395,30 @@ export default function ContractorPortalPage() {
           )}
 
           {selectedTender && (
-            <ContractorUploadCard
-              selectedTender={selectedTender}
-              vendorName={vendorName}
-              companies={companies}
-              inventoryCount={inventory.length}
-              onVendorNameChange={setVendorName}
-              submitting={submitting}
-              onSubmit={handleUploadQuotations}
-              onValidationError={(msg) => msg && notify(msg, 'error')}
-            />
+            <>
+              <ContractorUploadCard
+                selectedTender={selectedTender}
+                vendorName={vendorName}
+                companies={companies}
+                inventoryCount={inventory.length}
+                onVendorNameChange={setVendorName}
+                submitting={submitting}
+                onSubmit={handleUploadQuotations}
+                onValidationError={(msg) => msg && notify(msg, 'error')}
+              />
+              <BidBuilderPanel
+                tender={selectedTender}
+                vendorName={vendorName}
+                onSubmitted={(sha) => {
+                  notify(
+                    sha ? `Bid submitted (receipt SHA-256: ${sha.slice(0, 12)}...).` : 'Bid submitted.',
+                    'success'
+                  );
+                  setActiveTab('my-bids');
+                }}
+                onNotify={notify}
+              />
+            </>
           )}
             </>
           )}

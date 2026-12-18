@@ -21,6 +21,12 @@ export function MyBidsPanel() {
   const [stateFilter, setStateFilter] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [withdrawingId, setWithdrawingId] = useState<number | null>(null);
+  const [receiptInfo, setReceiptInfo] = useState<{
+    quotation_id: string;
+    receipt_sha256: string;
+    line_count: number;
+  } | null>(null);
 
   const loadBids = useCallback(async () => {
     setLoading(true);
@@ -35,6 +41,33 @@ export function MyBidsPanel() {
       setLoading(false);
     }
   }, [stateFilter]);
+
+  const handleWithdraw = async (quotationId: number) => {
+    setWithdrawingId(quotationId);
+    setError(null);
+    try {
+      await apiRequest(`/quotations/${quotationId}/withdraw`, { method: 'POST' });
+      await loadBids();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to withdraw quotation.');
+    } finally {
+      setWithdrawingId(null);
+    }
+  };
+
+  const handleViewReceipt = async (quotationId: number) => {
+    setError(null);
+    try {
+      const rec = await apiRequest<{
+        quotation_id: string;
+        receipt_sha256: string;
+        line_count: number;
+      }>(`/quotations/${quotationId}/receipt`);
+      setReceiptInfo(rec);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load submission receipt.');
+    }
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -77,6 +110,24 @@ export function MyBidsPanel() {
         </div>
       )}
 
+      {receiptInfo && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-100 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-semibold">Receipt: {receiptInfo.quotation_id} ({receiptInfo.line_count} lines)</p>
+            <p className="font-mono text-[10px] text-emerald-300 break-all">
+              SHA-256: {receiptInfo.receipt_sha256}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setReceiptInfo(null)}
+            className="text-emerald-300 hover:text-white underline text-[11px]"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <p className="text-xs text-slate-400">Loading your bids...</p>
       ) : bids.length === 0 ? (
@@ -102,9 +153,28 @@ export function MyBidsPanel() {
                   Quotation {b.quotation_code} • Submitted {new Date(b.submitted_at).toLocaleString()}
                 </p>
               </div>
-              <div className="text-right">
+              <div className="text-right space-y-1.5">
                 <div className="text-sm font-mono font-bold text-white">
                   {formatMoneyFromMinor(b.total_quoted_amount, b.currency)}
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleViewReceipt(b.quotation_id)}
+                    className="text-[11px] text-amber-400 hover:text-amber-300 underline"
+                  >
+                    Receipt
+                  </button>
+                  {b.state === 'SUBMITTED' && b.tender_status === 'OPEN' && (
+                    <button
+                      type="button"
+                      disabled={withdrawingId === b.quotation_id}
+                      onClick={() => void handleWithdraw(b.quotation_id)}
+                      className="text-[11px] text-red-400 hover:text-red-300 underline disabled:opacity-50"
+                    >
+                      {withdrawingId === b.quotation_id ? 'Withdrawing...' : 'Withdraw'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

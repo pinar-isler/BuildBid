@@ -112,9 +112,19 @@ export function ContractorUploadCard({
               />
             </div>
           </div>
-          <p className="text-xs text-slate-400">
-            Code: {selectedTender.project_id} • Currency: {selectedTender.currency}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-400">
+              Code: {selectedTender.project_id} • Currency: {selectedTender.currency}
+            </p>
+            <a
+              href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1'}/projects/${selectedTender.id}/bid-template.csv`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-medium text-amber-400 hover:text-amber-300 underline"
+            >
+              Download Template CSV
+            </a>
+          </div>
         </div>
 
         {submissionsDisabled && (
