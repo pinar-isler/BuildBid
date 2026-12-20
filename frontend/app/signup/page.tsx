@@ -168,7 +168,7 @@ export default function SignupPage() {
   };
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center px-4 py-12">
+    <main className="min-h-[calc(100vh-3rem)] text-slate-100 flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
         <div className="mb-4 flex justify-end">
           <LanguageToggle />
