@@ -1,6 +1,7 @@
 'use client';
 
 import { useCountdown } from '@/hooks/useCountdown';
+import { useI18n } from '@/lib/i18n';
 
 interface DeadlineBadgeProps {
   deadline?: string | null;
@@ -9,6 +10,7 @@ interface DeadlineBadgeProps {
 }
 
 export function DeadlineBadge({ deadline, status, className = '' }: DeadlineBadgeProps) {
+  const { t } = useI18n();
   const { formatted, isExpired } = useCountdown(deadline);
   const normStatus = String(status || '').trim().toUpperCase();
 
@@ -17,7 +19,7 @@ export function DeadlineBadge({ deadline, status, className = '' }: DeadlineBadg
       <span
         className={`inline-flex items-center rounded-md border border-blue-500/30 bg-blue-500/10 px-2 py-0.5 text-[11px] font-medium text-blue-300 ${className}`}
       >
-        Awarded
+        {t('deadline.awarded')}
       </span>
     );
   }
@@ -32,10 +34,10 @@ export function DeadlineBadge({ deadline, status, className = '' }: DeadlineBadg
 
   return (
     <span
-      title={`Deadline: ${new Date(deadline).toLocaleString()}`}
+      title={t('deadline.tooltip', { date: new Date(deadline).toLocaleString() })}
       className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-mono font-medium ${tone} ${className}`}
     >
-      {isExpired ? 'Deadline passed' : `Closes in ${formatted}`}
+      {isExpired ? t('deadline.passed') : t('deadline.closesIn', { time: formatted })}
     </span>
   );
 }

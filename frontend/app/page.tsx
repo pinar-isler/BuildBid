@@ -173,7 +173,7 @@ export default function TendersOverviewPage() {
   if (loading) {
     return (
       <main className="max-w-7xl mx-auto px-6 py-12 text-slate-400 text-sm">
-        Loading tenders...
+        {tr('loading.tenders')}
       </main>
     );
   }

@@ -189,7 +189,7 @@ export default function ForgotPasswordPage() {
             <form onSubmit={handleRequestSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
-                  Email Address
+                  {t('auth.email')}
                 </label>
                 <input
                   type="email"

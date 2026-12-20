@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Button, ConfirmDialog, Modal, type ToastVariant } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
 import { formatMoneyFromMinor } from '@/lib/format';
-import { formatAccessError, TENDER_MESSAGES } from '@/lib/messages';
+import { formatAccessError } from '@/lib/messages';
 import { useI18n } from '@/lib/i18n';
 import type { ProjectDetail } from '@/lib/types';
 
@@ -53,11 +53,11 @@ export function TenderLifecycleControls({
     if (!deadlineModalMode) return;
     const parsed = new Date(deadlineInput);
     if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
-      onNotify('Please select a valid future date and time (local time).', 'error');
+      onNotify(t('lifecycle.futureDateError'), 'error');
       return;
     }
     if (deadlineModalMode === 'publish' && parsed.getTime() < Date.now() + 3600 * 1000) {
-      onNotify('Publish deadline must be at least 1 hour in the future.', 'error');
+      onNotify(t('lifecycle.publishHourError'), 'error');
       return;
     }
 
@@ -191,10 +191,10 @@ export function TenderLifecycleControls({
         onClose={() => !busy && setDeadlineModalMode(null)}
         title={
           deadlineModalMode === 'publish'
-            ? TENDER_MESSAGES.publishTitle
+            ? t('lifecycle.publish')
             : deadlineModalMode === 'extend'
-            ? TENDER_MESSAGES.extendTitle
-            : TENDER_MESSAGES.reopenTitle
+            ? t('lifecycle.extendTitle')
+            : t('lifecycle.reopen')
         }
       >
         <form onSubmit={handleDeadlineSubmit} className="space-y-4">
@@ -234,8 +234,8 @@ export function TenderLifecycleControls({
 
       <ConfirmDialog
         open={closeConfirmOpen}
-        title={TENDER_MESSAGES.closeTitle}
-        description={TENDER_MESSAGES.closeConfirm}
+        title={t('lifecycle.closeNow')}
+        description={t('lifecycle.closeConfirm')}
         confirmLabel={t('lifecycle.closeTender')}
         busy={busy}
         onConfirm={handleCloseNow}
@@ -245,7 +245,7 @@ export function TenderLifecycleControls({
       <Modal
         open={awardModalOpen}
         onClose={() => !busy && setAwardModalOpen(false)}
-        title={TENDER_MESSAGES.awardTitle}
+        title={t('lifecycle.award')}
       >
         <div className="space-y-4">
           <div>
@@ -301,8 +301,8 @@ export function TenderLifecycleControls({
 
       <ConfirmDialog
         open={awardConfirmOpen}
-        title={TENDER_MESSAGES.awardTitle}
-        description={TENDER_MESSAGES.awardConfirm}
+        title={t('lifecycle.award')}
+        description={t('lifecycle.awardConfirm')}
         confirmLabel={t('lifecycle.award')}
         busy={busy}
         onConfirm={handleAwardConfirm}

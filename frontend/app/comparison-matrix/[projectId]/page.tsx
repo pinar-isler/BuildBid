@@ -11,7 +11,7 @@ import {
 } from '@/components/comparison/ComparisonTable';
 import { apiRequest } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
-import { formatAccessError, TENDER_MESSAGES } from '@/lib/messages';
+import { formatAccessError } from '@/lib/messages';
 import {
   type ComparisonMatrixResponse,
   exportComparisonCsv,
@@ -150,7 +150,7 @@ export default function ComparisonMatrixPage() {
               selectedDivision === 'ALL' ? 'bg-slate-900 text-white' : 'bg-white border text-gray-600'
             }`}
           >
-            All Divisions ({allRows.length})
+            {t('matrix.allDivisions', { count: allRows.length })}
           </button>
           <button
             type="button"
@@ -161,7 +161,7 @@ export default function ComparisonMatrixPage() {
                 : 'bg-white border text-gray-600'
             }`}
           >
-            Concrete Works
+            {t('matrix.concreteWorks')}
           </button>
           <button
             type="button"
@@ -172,7 +172,7 @@ export default function ComparisonMatrixPage() {
                 : 'bg-white border text-gray-600'
             }`}
           >
-            Steel Reinforcement
+            {t('matrix.steelReinforcement')}
           </button>
         </div>
 
@@ -225,13 +225,13 @@ export default function ComparisonMatrixPage() {
 
       <ConfirmDialog
         open={awardTarget !== null}
-        title={TENDER_MESSAGES.awardTitle}
+        title={t('lifecycle.award')}
         description={
           awardTarget
-            ? `Award this tender to ${awardTarget.vendorName}? This action is final.`
-            : TENDER_MESSAGES.awardConfirm
+            ? t('lifecycle.awardConfirmVendor', { vendor: awardTarget.vendorName })
+            : t('lifecycle.awardConfirm')
         }
-        confirmLabel="Award Tender"
+        confirmLabel={t('lifecycle.award')}
         busy={awarding}
         onConfirm={handleConfirmAward}
         onCancel={() => !awarding && setAwardTarget(null)}
