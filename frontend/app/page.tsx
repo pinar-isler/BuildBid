@@ -32,6 +32,13 @@ function normalizeTender(raw: Record<string, unknown>, idx: number): TenderSumma
   };
 }
 
+function defaultDeadlineLocalInput(daysAhead = 14): string {
+  const d = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000);
+  d.setHours(17, 0, 0, 0);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export default function TendersOverviewPage() {
   const router = useRouter();
   const { t: tr } = useI18n();
@@ -49,6 +56,7 @@ export default function TendersOverviewPage() {
   const [newClientName, setNewClientName] = useState('');
   const [newLocation, setNewLocation] = useState('');
   const [newCurrency, setNewCurrency] = useState('TRY');
+  const [newDeadline, setNewDeadline] = useState(() => defaultDeadlineLocalInput(14));
   const [creatingTender, setCreatingTender] = useState(false);
 
   const loadUnreadSummary = useCallback(async () => {
@@ -114,7 +122,13 @@ export default function TendersOverviewPage() {
 
   const handleCreateTender = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newProjectCode.trim() || !newTitle.trim() || !newClientName.trim()) return;
+    if (!newProjectCode.trim() || !newTitle.trim() || !newClientName.trim() || !newDeadline) return;
+
+    const parsedDeadline = new Date(newDeadline);
+    if (Number.isNaN(parsedDeadline.getTime()) || parsedDeadline.getTime() < Date.now() + 60 * 60 * 1000) {
+      setError('Submission deadline must be at least 1 hour in the future.');
+      return;
+    }
 
     setCreatingTender(true);
     setError(null);
@@ -129,6 +143,7 @@ export default function TendersOverviewPage() {
           location: newLocation.trim(),
           currency: newCurrency,
           status: 'Open',
+          submission_deadline: parsedDeadline.toISOString(),
         }),
       });
       const createdId = Number(created.id ?? created.ID ?? 0);
@@ -136,6 +151,7 @@ export default function TendersOverviewPage() {
       setNewTitle('');
       setNewClientName('');
       setNewLocation('');
+      setNewDeadline(defaultDeadlineLocalInput(14));
       setShowCreateForm(false);
       setInfoBanner(`Created tender "${created.title ?? ''}".`);
       if (createdId > 0) {
@@ -196,9 +212,9 @@ export default function TendersOverviewPage() {
       {showCreateForm && (
         <form
           onSubmit={handleCreateTender}
-          className="rounded-2xl border border-slate-800 bg-slate-900 p-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-6 items-end"
+          className="rounded-2xl border border-slate-800 bg-slate-900 p-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-12 items-end"
         >
-          <div>
+          <div className="lg:col-span-2">
             <label className="block text-[11px] text-slate-400 mb-1">{tr('home.projectCode')}</label>
             <input
               type="text"
@@ -209,7 +225,7 @@ export default function TendersOverviewPage() {
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             />
           </div>
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-3">
             <label className="block text-[11px] text-slate-400 mb-1">{tr('home.projectTitle')}</label>
             <input
               type="text"
@@ -220,7 +236,7 @@ export default function TendersOverviewPage() {
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             />
           </div>
-          <div>
+          <div className="lg:col-span-2">
             <label className="block text-[11px] text-slate-400 mb-1">{tr('home.clientName')}</label>
             <input
               type="text"
@@ -231,7 +247,7 @@ export default function TendersOverviewPage() {
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             />
           </div>
-          <div>
+          <div className="lg:col-span-1">
             <label className="block text-[11px] text-slate-400 mb-1">{tr('home.currency')}</label>
             <select
               value={newCurrency}
@@ -243,7 +259,17 @@ export default function TendersOverviewPage() {
               <option value="EUR">EUR (€)</option>
             </select>
           </div>
-          <div>
+          <div className="lg:col-span-2">
+            <label className="block text-[11px] text-slate-400 mb-1">{tr('home.deadline')}</label>
+            <input
+              type="datetime-local"
+              required
+              value={newDeadline}
+              onChange={(e) => setNewDeadline(e.target.value)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            />
+          </div>
+          <div className="lg:col-span-2">
             <button
               type="submit"
               disabled={creatingTender}

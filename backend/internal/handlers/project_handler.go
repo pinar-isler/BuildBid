@@ -18,12 +18,13 @@ import (
 
 // CreateProjectRequest defines the input payload for creating a tender project.
 type CreateProjectRequest struct {
-	ProjectID  string `json:"project_id"`
-	Title      string `json:"title"`
-	ClientName string `json:"client_name"`
-	Location   string `json:"location"`
-	Currency   string `json:"currency"`
-	Status     string `json:"status"`
+	ProjectID          string `json:"project_id"`
+	Title              string `json:"title"`
+	ClientName         string `json:"client_name"`
+	Location           string `json:"location"`
+	Currency           string `json:"currency"`
+	Status             string `json:"status"`
+	SubmissionDeadline string `json:"submission_deadline"`
 }
 
 type ContractorProjectSummary struct {
@@ -88,14 +89,37 @@ func CreateProject(c *fiber.Ctx) error {
 		}
 	}
 
+	nowUTC := time.Now().UTC()
+	var submissionDeadline *time.Time
+	if strings.TrimSpace(req.SubmissionDeadline) != "" {
+		parsed, appErr := parseDeadlineRFC3339(req.SubmissionDeadline)
+		if appErr != nil {
+			return appErr
+		}
+		if parsed.Before(nowUTC.Add(1 * time.Hour)) {
+			return apperrors.BadRequest(messages.ErrDeadlineTooSoon, apperrors.FieldDetail{
+				Field:   "submission_deadline",
+				Message: messages.ErrDeadlineTooSoon,
+			})
+		}
+		submissionDeadline = &parsed
+	}
+
+	var publishedAt *time.Time
+	if status == models.ProjectStatusOpen {
+		publishedAt = &nowUTC
+	}
+
 	project := models.ProcurementProject{
-		OwnerID:    &ownerID,
-		ProjectID:  req.ProjectID,
-		Title:      req.Title,
-		ClientName: req.ClientName,
-		Location:   req.Location,
-		Currency:   req.Currency,
-		Status:     status,
+		OwnerID:            &ownerID,
+		ProjectID:          req.ProjectID,
+		Title:              req.Title,
+		ClientName:         req.ClientName,
+		Location:           req.Location,
+		Currency:           req.Currency,
+		Status:             status,
+		SubmissionDeadline: submissionDeadline,
+		PublishedAt:        publishedAt,
 	}
 
 	if err := config.DB.Create(&project).Error; err != nil {
