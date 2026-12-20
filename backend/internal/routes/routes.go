@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -17,11 +18,35 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/limiter"
 )
 
-func SetupRoutes(app *fiber.App) {
-	corsOrigin := strings.TrimRight(strings.TrimSpace(os.Getenv("CORS_ORIGIN")), "/")
-	if corsOrigin == "" || corsOrigin == "*" {
-		corsOrigin = "http://localhost:3000,https://build-bid-rho.vercel.app,https://build-bid-buidlbid.vercel.app"
+func buildAllowedCORSOrigins(rawEnv string) string {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 6)
+	add := func(o string) {
+		norm := strings.TrimRight(strings.TrimSpace(o), "/")
+		if norm == "" || norm == "*" {
+			return
+		}
+		key := strings.ToLower(norm)
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, norm)
 	}
+	for _, part := range strings.Split(rawEnv, ",") {
+		add(part)
+	}
+	// Always allow the known local dev and production Vercel origins so a stale
+	// shell environment variable cannot lock out the deployed frontend.
+	add("http://localhost:3000")
+	add("https://build-bid-rho.vercel.app")
+	add("https://build-bid-buidlbid.vercel.app")
+	return strings.Join(out, ",")
+}
+
+func SetupRoutes(app *fiber.App) {
+	corsOrigin := buildAllowedCORSOrigins(os.Getenv("CORS_ORIGIN"))
+	log.Printf("[CORS] AllowOrigins=%s", corsOrigin)
 
 	app.Use(cors.New(cors.Config{
 		AllowOrigins:     corsOrigin,

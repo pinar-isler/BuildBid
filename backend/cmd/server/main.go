@@ -145,7 +145,7 @@ func main() {
 	app := fiber.New(fiber.Config{
 		AppName:      "BuildBid API",
 		BodyLimit:    25 * 1024 * 1024,
-		ReadTimeout:  30 * time.Second,
+		ReadTimeout:  120 * time.Second,
 		IdleTimeout:  60 * time.Second,
 		WriteTimeout: 0, // Keep 0 so SSE notification streams stay open; handlers enforce their own context timeouts.
 		ErrorHandler: errorHandler,

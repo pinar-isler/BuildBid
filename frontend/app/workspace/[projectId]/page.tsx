@@ -11,6 +11,7 @@ import { QuotationUploadCard } from '@/components/workspace/QuotationUploadCard'
 import { TenderActivityLog } from '@/components/workspace/TenderActivityLog';
 import { TenderLifecycleControls } from '@/components/workspace/TenderLifecycleControls';
 import { apiRequest } from '@/lib/api';
+import { uploadQuotationBatch } from '@/lib/uploadQuotations';
 import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
 import type { MasterBOQItem, ProjectDetail, VendorQuotation } from '@/lib/types';
@@ -245,18 +246,7 @@ export default function ProjectWorkspacePage() {
           'success'
         );
       } else {
-        const formData = new FormData();
-        if (vendorName.trim()) formData.append('vendor_name', vendorName.trim());
-        for (const file of files) formData.append('files', file);
-
-        const res = await apiRequest<{
-          total: number;
-          succeeded: number;
-          results: { filename: string; auto_reconciled?: boolean; error?: string }[];
-        }>(`/projects/${projectId}/quotations/upload-batch`, {
-          method: 'POST',
-          body: formData,
-        });
+        const res = await uploadQuotationBatch(projectId, files, vendorName);
         const failed = (res.results || []).filter((r) => Boolean(r.error));
         const autoMatched = (res.results || []).filter((r) => r.auto_reconciled).length;
         if (failed.length > 0) {

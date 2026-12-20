@@ -12,6 +12,7 @@ import { MyBidsPanel } from '@/components/contractor/MyBidsPanel';
 import { ButtonSpinner, Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
 import { apiRequest } from '@/lib/api';
+import { uploadQuotationBatch } from '@/lib/uploadQuotations';
 import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
 import type { SessionUser, TenderSummary } from '@/lib/types';
@@ -237,18 +238,7 @@ export default function ContractorPortalPage() {
           'success'
         );
       } else {
-        const formData = new FormData();
-        formData.append('vendor_name', vendorName.trim());
-        for (const file of quoteFiles) formData.append('files', file);
-
-        const res = await apiRequest<{
-          total: number;
-          succeeded: number;
-          results: { filename: string; error?: string }[];
-        }>(`/projects/${selectedTender.id}/quotations/upload-batch`, {
-          method: 'POST',
-          body: formData,
-        });
+        const res = await uploadQuotationBatch(selectedTender.id, quoteFiles, vendorName);
 
         const failed = (res.results || []).filter((r) => Boolean(r.error));
         if (failed.length > 0) {
