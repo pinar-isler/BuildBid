@@ -17,6 +17,54 @@ const STATE_FILTERS: Array<{ value: string; labelKey: TranslationKey }> = [
   { value: 'NOT_SELECTED', labelKey: 'bids.filterNotSelected' },
 ];
 
+interface ReceiptInfo {
+  quotation_id: string;
+  vendor_name?: string;
+  project_id?: number;
+  version?: number;
+  bid_status?: string;
+  submitted_at?: string;
+  line_count: number;
+  total_minor?: number;
+  validity_days?: number;
+  delivery_days?: number;
+  receipt_sha256: string;
+  generated_at_utc?: string;
+}
+
+function csvCell(val: unknown): string {
+  const s = String(val ?? '');
+  return `"${s.replaceAll('"', '""')}"`;
+}
+
+function downloadReceiptCSV(rec: ReceiptInfo) {
+  const rows: Array<[string, unknown]> = [
+    ['Field', 'Value'],
+    ['Quotation Reference', rec.quotation_id],
+    ['Vendor Name', rec.vendor_name ?? ''],
+    ['Tender Project ID', rec.project_id ?? ''],
+    ['Version', rec.version ?? 1],
+    ['Bid Status', rec.bid_status ?? ''],
+    ['Line Items', rec.line_count],
+    ['Total (Minor Units)', rec.total_minor ?? ''],
+    ['Validity (Days)', rec.validity_days ?? ''],
+    ['Delivery (Days)', rec.delivery_days ?? ''],
+    ['Submitted At', rec.submitted_at ?? ''],
+    ['Receipt Generated At (UTC)', rec.generated_at_utc ?? new Date().toISOString()],
+    ['SHA-256 Fingerprint', rec.receipt_sha256],
+  ];
+  const csv = rows.map(([k, v]) => `${csvCell(k)},${csvCell(v)}`).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `receipt-${rec.quotation_id}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export function MyBidsPanel() {
   const { t } = useI18n();
   const [bids, setBids] = useState<MyBidItem[]>([]);
@@ -24,11 +72,7 @@ export function MyBidsPanel() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [withdrawingId, setWithdrawingId] = useState<number | null>(null);
-  const [receiptInfo, setReceiptInfo] = useState<{
-    quotation_id: string;
-    receipt_sha256: string;
-    line_count: number;
-  } | null>(null);
+  const [receiptInfo, setReceiptInfo] = useState<ReceiptInfo | null>(null);
 
   const loadBids = useCallback(async () => {
     setLoading(true);
@@ -60,11 +104,7 @@ export function MyBidsPanel() {
   const handleViewReceipt = async (quotationId: number) => {
     setError(null);
     try {
-      const rec = await apiRequest<{
-        quotation_id: string;
-        receipt_sha256: string;
-        line_count: number;
-      }>(`/quotations/${quotationId}/receipt`);
+      const rec = await apiRequest<ReceiptInfo>(`/quotations/${quotationId}/receipt`);
       setReceiptInfo(rec);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load submission receipt.');
@@ -120,13 +160,22 @@ export function MyBidsPanel() {
               SHA-256: {receiptInfo.receipt_sha256}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setReceiptInfo(null)}
-            className="text-emerald-300 hover:text-white underline text-[11px]"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => downloadReceiptCSV(receiptInfo)}
+              className="rounded-lg border border-emerald-400/50 bg-emerald-500/15 hover:bg-emerald-500/25 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition"
+            >
+              Download CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => setReceiptInfo(null)}
+              className="text-emerald-300 hover:text-white underline text-[11px]"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
