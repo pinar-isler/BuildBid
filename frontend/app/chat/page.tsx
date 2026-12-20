@@ -6,7 +6,6 @@ import {
   ArchiveRestore,
   Bell,
   BellOff,
-  Flag,
   MessageSquare,
   Paperclip,
   Pencil,
@@ -377,27 +376,6 @@ export default function ChatPage() {
     }
   };
 
-  const handleReportThread = async () => {
-    if (!selectedThread) return;
-    const reason = window.prompt('Briefly describe why you are reporting this conversation:');
-    if (!reason || !reason.trim()) return;
-    try {
-      await apiRequest(`/projects/${selectedThread.project_id}/chat/report`, {
-        method: 'POST',
-        body: JSON.stringify({
-          contractor_id: selectedThread.contractor_id,
-          reason: reason.trim(),
-        }),
-      });
-      setToast({ message: 'Report sent to administrators.', variant: 'success' });
-    } catch (err) {
-      setToast({
-        message: err instanceof Error ? err.message : 'Failed to report conversation.',
-        variant: 'error',
-      });
-    }
-  };
-
   const handleDeleteMessage = async (msg: ChatMessageItem) => {
     if (!selectedThread) return;
     try {
@@ -701,15 +679,6 @@ export default function ChatPage() {
                     className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 p-1.5 text-slate-200 transition"
                   >
                     {selectedThread.is_muted ? <BellOff size={13} /> : <Bell size={13} />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleReportThread()}
-                    aria-label={tr('chat.report')}
-                    title={tr('chat.report')}
-                    className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 p-1.5 text-slate-300 transition"
-                  >
-                    <Flag size={13} />
                   </button>
                   <button
                     type="button"
