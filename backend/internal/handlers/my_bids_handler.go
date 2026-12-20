@@ -81,7 +81,7 @@ func getMyBidsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 	var rows []models.VendorQuotation
 	query := db.Preload("ProcurementProject").
-		Where("(submitted_by_user_id = ? OR contractor_id = ?)", userID, userID).
+		Where("(submitted_by_user_id = ? OR contractor_id = ?) AND COALESCE(UPPER(bid_status), '') <> ?", userID, userID, models.QuotationStatusWithdrawn).
 		Order("created_at DESC, id DESC")
 
 	if projectFilter != "" {

@@ -93,6 +93,7 @@ export function MyBidsPanel() {
     setError(null);
     try {
       await apiRequest(`/quotations/${quotationId}/withdraw`, { method: 'POST' });
+      setBids((prev) => prev.filter((b) => b.quotation_id !== quotationId));
       await loadBids();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to withdraw quotation.');
