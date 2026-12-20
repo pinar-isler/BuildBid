@@ -106,6 +106,7 @@ export function MyBidsPanel() {
     try {
       const rec = await apiRequest<ReceiptInfo>(`/quotations/${quotationId}/receipt`);
       setReceiptInfo(rec);
+      downloadReceiptCSV(rec);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load submission receipt.');
     }
