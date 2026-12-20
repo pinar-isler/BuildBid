@@ -310,6 +310,10 @@ func UpdateContractorInventoryItem(c *fiber.Ctx) error {
 	}
 
 	if err := config.DB.Save(&item).Error; err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") ||
+			strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return apperrors.Conflict("Another inventory item with this name already exists.")
+		}
 		return apperrors.Internal("Failed to update inventory item.", err)
 	}
 	return apperrors.WriteSuccess(c, fiber.StatusOK, item, "Inventory item updated.")
@@ -367,6 +371,11 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 	header := make(map[string]int)
 	for i, h := range rows[0] {
 		key := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\uFEFF")))
+		key = strings.ReplaceAll(key, "-", "_")
+		key = strings.ReplaceAll(key, " ", "_")
+		for strings.Contains(key, "__") {
+			key = strings.ReplaceAll(key, "__", "_")
+		}
 		header[key] = i
 	}
 	col := func(r []string, keys ...string) string {
@@ -386,7 +395,7 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 		if len(r) == 0 {
 			continue
 		}
-		name := col(r, "item_name", "name", "material", "description", "raw_description", "malzeme", "kalem")
+		name := col(r, "item_name", "name", "material", "material_name", "description", "raw_description", "item_description", "malzeme", "kalem")
 		if name == "" && len(r) > 0 {
 			name = strings.TrimSpace(r[0])
 		}
@@ -405,7 +414,13 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 			rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d.unit", lineNum), Message: "Unit is required."})
 			continue
 		}
-		qtyStr := strings.ReplaceAll(col(r, "stock_quantity", "quantity", "qty", "stok", "miktar"), ",", ".")
+		qtyStr := strings.ReplaceAll(col(r,
+			"stock_quantity", "stock_qty", "stock",
+			"quantity", "qty",
+			"estimated_quantity", "est_qty", "est_quantity",
+			"available_qty", "available_quantity", "in_stock", "amount",
+			"stok", "miktar",
+		), ",", ".")
 		var qty float64
 		if qtyStr != "" {
 			parsedQty, qErr := strconv.ParseFloat(qtyStr, 64)
@@ -415,7 +430,10 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 			}
 			qty = parsedQty
 		}
-		priceStr := strings.ReplaceAll(col(r, "unit_price", "price", "fiyat", "birim_fiyat"), ",", ".")
+		priceStr := strings.ReplaceAll(col(r,
+			"unit_price", "price", "estimated_unit_price", "est_unit_price", "quoted_unit_price", "unit_cost",
+			"fiyat", "birim_fiyat",
+		), ",", ".")
 		var priceMinor int64
 		if priceStr != "" {
 			parsedPrice, pErr := strconv.ParseFloat(priceStr, 64)
