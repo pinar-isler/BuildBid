@@ -103,6 +103,15 @@ func VerifyPassword(hash, password string) bool {
 
 // SignSessionToken creates a compact signed token (header.payload.sig) with 8h expiration.
 func SignSessionToken(user *models.User, secret string, now time.Time) (string, error) {
+	return signTokenWithTTL(user, secret, now, TokenTTL)
+}
+
+// SignUploadToken creates a short-lived (2 minute) token for direct multipart uploads.
+func SignUploadToken(user *models.User, secret string, now time.Time) (string, error) {
+	return signTokenWithTTL(user, secret, now, 2*time.Minute)
+}
+
+func signTokenWithTTL(user *models.User, secret string, now time.Time, ttl time.Duration) (string, error) {
 	headerJSON, err := json.Marshal(map[string]string{
 		"alg": "HS256",
 		"typ": "JWT",
@@ -115,7 +124,7 @@ func SignSessionToken(user *models.User, secret string, now time.Time) (string, 
 		Email: user.Email,
 		Role:  user.Role,
 		Name:  user.FullName,
-		Exp:   now.Add(TokenTTL).Unix(),
+		Exp:   now.Add(ttl).Unix(),
 	}
 	payloadJSON, err := json.Marshal(claims)
 	if err != nil {

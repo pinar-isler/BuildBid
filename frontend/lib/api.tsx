@@ -1,4 +1,5 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
+const DIRECT_API_BASE = (process.env.NEXT_PUBLIC_DIRECT_API_URL || '').replace(/\/$/, '');
 
 const GET_STALE_TIME_MS = 15_000;
 const getResponseCache = new Map<string, { data: unknown; expiresAt: number }>();
@@ -66,12 +67,38 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
 
   const exec = async (): Promise<T> => {
     const isFormData = options?.body instanceof FormData;
-    const res = await fetch(url, {
+    let targetUrl = url;
+    const extraHeaders: Record<string, string> = {};
+
+    // Bypass Vercel's 4.5 MB proxy limit for multipart uploads by sending directly to the backend
+    // with a short-lived bearer token obtained via the same-origin httpOnly cookie.
+    if (isFormData && DIRECT_API_BASE && typeof window !== 'undefined') {
+      try {
+        const tokenRes = await fetch(`${API_BASE}/auth/upload-token`, {
+          method: 'GET',
+          cache: 'no-store',
+          credentials: 'include',
+        });
+        if (tokenRes.ok) {
+          const tokenJson = (await tokenRes.json()) as { data?: { token?: string } };
+          const token = tokenJson?.data?.token;
+          if (token) {
+            targetUrl = `${DIRECT_API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
+            extraHeaders.Authorization = `Bearer ${token}`;
+          }
+        }
+      } catch {
+        // Fall back to standard proxy path if token endpoint is unavailable.
+      }
+    }
+
+    const res = await fetch(targetUrl, {
       ...options,
       cache: options?.cache ?? 'no-store',
-      credentials: options?.credentials ?? 'include',
+      credentials: options?.credentials ?? (extraHeaders.Authorization ? 'omit' : 'include'),
       headers: {
         ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+        ...extraHeaders,
         ...options?.headers,
       },
     });

@@ -196,6 +196,27 @@ func Me(c *fiber.Ctx) error {
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Session verified.")
 }
 
+// GetUploadToken issues a short-lived (2 minute) bearer token so the browser can
+// upload files > 4.5 MB directly to the backend, bypassing serverless proxy limits.
+func GetUploadToken(c *fiber.Ctx) error {
+	user, ok := c.Locals(middleware.ContextUserKey).(*models.User)
+	if !ok || user == nil {
+		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
+	}
+	secret, err := services.GetJWTSecret()
+	if err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+	token, err := services.SignUploadToken(user, secret, time.Now().UTC())
+	if err != nil {
+		return apperrors.Internal(messages.ErrInternal, err)
+	}
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"token":      token,
+		"expires_in": 120,
+	}, "Upload token issued.")
+}
+
 type UpdateProfileRequest struct {
 	FullName    *string `json:"full_name"`
 	CompanyName *string `json:"company_name"`

@@ -20,7 +20,7 @@ import (
 func SetupRoutes(app *fiber.App) {
 	corsOrigin := strings.TrimRight(strings.TrimSpace(os.Getenv("CORS_ORIGIN")), "/")
 	if corsOrigin == "" || corsOrigin == "*" {
-		corsOrigin = "http://localhost:3000"
+		corsOrigin = "http://localhost:3000,https://build-bid-rho.vercel.app,https://build-bid-buidlbid.vercel.app"
 	}
 
 	app.Use(cors.New(cors.Config{
@@ -63,6 +63,7 @@ func SetupRoutes(app *fiber.App) {
 	auth.Post("/forgot-password/reset", authRateLimit, handlers.ForgotPasswordReset)
 	auth.Post("/logout", handlers.Logout)
 	auth.Get("/me", middleware.RequireAuth, handlers.Me)
+	auth.Get("/upload-token", middleware.RequireAuth, handlers.GetUploadToken)
 	auth.Patch("/profile", middleware.RequireAuth, handlers.UpdateProfile)
 	auth.Post("/profile/logo", middleware.RequireAuth, handlers.UploadProfileLogo)
 	auth.Delete("/profile/logo", middleware.RequireAuth, handlers.DeleteProfileLogo)
