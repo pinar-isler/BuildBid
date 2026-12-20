@@ -1,16 +1,21 @@
 package services
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"math/big"
+	"net/http"
 	"net/smtp"
 	"os"
 	"strings"
+	"time"
 )
 
 // GenerateOTPCode returns a cryptographically random 6-digit numeric code (e.g. "482910").
@@ -36,16 +41,51 @@ func VerifyOTPCodeHash(email, purpose, code, expectedHash string) bool {
 	return subtle.ConstantTimeCompare([]byte(candidate), []byte(expectedHash)) == 1
 }
 
-// IsSMTPConfigured reports whether SMTP credentials are present in the environment.
+// IsSMTPConfigured reports whether an email provider (Resend HTTPS API or SMTP) is configured.
 func IsSMTPConfigured() bool {
+	if strings.TrimSpace(os.Getenv("RESEND_API_KEY")) != "" {
+		return true
+	}
 	return strings.TrimSpace(os.Getenv("SMTP_HOST")) != "" &&
 		strings.TrimSpace(os.Getenv("SMTP_FROM")) != ""
 }
 
-// ValidateSMTPConfig enforces SMTP configuration in production.
+// ValidateSMTPConfig enforces email configuration in production (Resend API key or SMTP).
 func ValidateSMTPConfig() error {
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") && !IsSMTPConfigured() {
-		return fmt.Errorf("SMTP_HOST and SMTP_FROM must be configured when APP_ENV=production")
+		return fmt.Errorf("RESEND_API_KEY or SMTP_HOST/SMTP_FROM must be configured when APP_ENV=production")
+	}
+	return nil
+}
+
+func sendViaResend(apiKey, from, to, subject, htmlBody, plainBody string) error {
+	payload, err := json.Marshal(map[string]any{
+		"from":    from,
+		"to":      []string{to},
+		"subject": subject,
+		"html":    htmlBody,
+		"text":    plainBody,
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, "https://api.resend.com/emails", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	client := &http.Client{Timeout: 15 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("resend API returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	return nil
 }
@@ -66,6 +106,7 @@ func SendVerificationCodeEmail(toEmail, purpose, code string) (deliveredViaSMTP 
 		actionLabel = "reset the password for your BuildBid account"
 	}
 
+	resendKey := strings.TrimSpace(os.Getenv("RESEND_API_KEY"))
 	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
 	port := strings.TrimSpace(os.Getenv("SMTP_PORT"))
 	if port == "" {
@@ -75,9 +116,9 @@ func SendVerificationCodeEmail(toEmail, purpose, code string) (deliveredViaSMTP 
 	pass := os.Getenv("SMTP_PASSWORD")
 	from := strings.TrimSpace(os.Getenv("SMTP_FROM"))
 
-	if host == "" || from == "" {
+	if resendKey == "" && (host == "" || from == "") {
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "production") {
-			return false, fmt.Errorf("email service is not configured (missing SMTP_HOST/SMTP_FROM)")
+			return false, fmt.Errorf("email service is not configured (missing RESEND_API_KEY or SMTP_HOST/SMTP_FROM)")
 		}
 		if strings.EqualFold(strings.TrimSpace(os.Getenv("OTP_DEV_LOG")), "true") {
 			log.Printf("[DEV OTP] to=%s purpose=%s code=%s (OTP_DEV_LOG=true)", toEmail, purpose, code)
@@ -115,6 +156,20 @@ func SendVerificationCodeEmail(toEmail, purpose, code string) (deliveredViaSMTP 
   </div>
 </body>
 </html>`, subject, actionLabel, code)
+
+	if resendKey != "" {
+		resendFrom := strings.TrimSpace(os.Getenv("RESEND_FROM"))
+		if resendFrom == "" {
+			resendFrom = from
+		}
+		if resendFrom == "" {
+			resendFrom = "BuildBid <onboarding@resend.dev>"
+		}
+		if err := sendViaResend(resendKey, resendFrom, toEmail, subject, htmlBody, plainBody); err != nil {
+			return false, fmt.Errorf("failed to send verification email via Resend: %w", err)
+		}
+		return true, nil
+	}
 
 	boundary := "buildbid-otp-boundary"
 	msg := strings.Join([]string{
