@@ -314,23 +314,27 @@ export default function ChatPage() {
 
   const handleDeleteChat = async () => {
     if (!selectedThread || deleting) return;
+    const targetProjectId = selectedThread.project_id;
+    const targetContractorId = selectedThread.contractor_id;
     setDeleting(true);
     try {
       await apiRequest(
-        `/projects/${selectedThread.project_id}/chat?contractor_id=${selectedThread.contractor_id}`,
+        `/projects/${targetProjectId}/chat?contractor_id=${targetContractorId}`,
         { method: 'DELETE' }
       );
       setMessages([]);
-      setThreads((prev) =>
-        prev.map((t) =>
-          t.project_id === selectedThread.project_id &&
-          t.contractor_id === selectedThread.contractor_id
-            ? { ...t, last_message: undefined, last_at: undefined, unread_count: 0 }
-            : t
-        )
-      );
+      setThreads((prev) => {
+        const next = prev.filter(
+          (t) =>
+            !(t.project_id === targetProjectId && t.contractor_id === targetContractorId)
+        );
+        setSelectedThread(
+          next.find((t) => Boolean(t.is_archived) === showArchived) ?? next[0] ?? null
+        );
+        return next;
+      });
       setConfirmDeleteOpen(false);
-      setToast({ message: 'Chat messages deleted.', variant: 'success' });
+      setToast({ message: 'Conversation deleted.', variant: 'success' });
     } catch (err) {
       setToast({
         message: err instanceof Error ? err.message : 'Failed to delete chat.',
@@ -461,29 +465,70 @@ export default function ChatPage() {
         return;
       }
 
-      const created = await apiRequest<ChatMessageItem>(
-        `/projects/${selectedThread.project_id}/chat/messages`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            contractor_id: selectedThread.contractor_id,
-            body: text,
-            client_id: generateClientId(),
-            reply_to_id: replyTo?.id ?? null,
-          }),
-        }
-      );
-      setMessages((prev) => (prev.some((m) => m.id === created.id) ? prev : [...prev, created]));
+      const targetThread = selectedThread;
+      const replyTarget = replyTo;
+      const clientId = generateClientId();
+      const tempId = -Date.now();
+      const optimisticMsg: ChatMessageItem = {
+        id: tempId,
+        procurement_project_id: targetThread.project_id,
+        contractor_id: targetThread.contractor_id,
+        sender_id: me?.id ?? 0,
+        sender_name: me?.full_name ?? 'You',
+        sender_role: me?.role ?? '',
+        body: text,
+        client_id: clientId,
+        reply_to_id: replyTarget?.id ?? null,
+        created_at: new Date().toISOString(),
+      };
+
+      // Update UI immediately so sending feels instant.
+      setMessages((prev) => [...prev, optimisticMsg]);
       setThreads((prev) =>
         prev.map((t) =>
-          t.project_id === selectedThread.project_id &&
-          t.contractor_id === selectedThread.contractor_id
-            ? { ...t, last_message: created.body, last_at: created.created_at, unread_count: 0 }
+          t.project_id === targetThread.project_id &&
+          t.contractor_id === targetThread.contractor_id
+            ? { ...t, last_message: text, last_at: optimisticMsg.created_at, unread_count: 0 }
             : t
         )
       );
       setDraft('');
       setReplyTo(null);
+      setSending(false);
+
+      try {
+        const created = await apiRequest<ChatMessageItem>(
+          `/projects/${targetThread.project_id}/chat/messages`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              contractor_id: targetThread.contractor_id,
+              body: text,
+              client_id: clientId,
+              reply_to_id: replyTarget?.id ?? null,
+            }),
+          }
+        );
+        setMessages((prev) => {
+          const withoutTemp = prev.filter((m) => m.id !== tempId && m.client_id !== clientId);
+          return withoutTemp.some((m) => m.id === created.id)
+            ? withoutTemp
+            : [...withoutTemp, created];
+        });
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.project_id === targetThread.project_id &&
+            t.contractor_id === targetThread.contractor_id
+              ? { ...t, last_message: created.body, last_at: created.created_at, unread_count: 0 }
+              : t
+          )
+        );
+      } catch (err) {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setDraft((prev) => (prev ? prev : text));
+        setError(err instanceof Error ? err.message : 'Failed to send message.');
+      }
+      return;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send message.');
     } finally {
