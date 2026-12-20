@@ -36,7 +36,7 @@ export function NotificationBell({
       <button
         type="button"
         onClick={onToggle}
-        className={`relative rounded-lg border px-2.5 py-1 text-xs transition ${
+        className={`relative rounded-lg border px-2.5 py-1 text-xs whitespace-nowrap shrink-0 transition ${
           unreadCount > 0
             ? 'border-red-500/60 bg-red-950/50 text-red-200 hover:bg-red-900/60'
             : 'border-slate-700 bg-slate-800/80 text-slate-200 hover:bg-slate-700'

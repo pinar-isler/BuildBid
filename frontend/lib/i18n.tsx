@@ -6,7 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useState,
+  useSyncExternalStore,
 } from 'react';
 
 export type Lang = 'tr' | 'en';
@@ -557,25 +557,50 @@ const I18nContext = createContext<I18nContextValue>({
   t: (key) => en[key] ?? key,
 });
 
+const langListeners = new Set<() => void>();
+
+function subscribeLang(listener: () => void): () => void {
+  langListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === LANG_STORAGE_KEY) listener();
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage);
+  }
+  return () => {
+    langListeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', onStorage);
+    }
+  };
+}
+
+function getLangSnapshot(): Lang {
+  if (typeof window === 'undefined') return 'en';
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return saved === 'tr' || saved === 'en' ? saved : 'en';
+  } catch {
+    return 'en';
+  }
+}
+
+function getServerLangSnapshot(): Lang {
+  return 'en';
+}
+
 export function I18nProvider({ children }: { children: React.ReactNode }) {
-  const [lang, setLangState] = useState<Lang>('en');
+  const lang = useSyncExternalStore(
+    subscribeLang,
+    getLangSnapshot,
+    getServerLangSnapshot
+  );
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
-      if (saved === 'tr' || saved === 'en') {
-        setLangState(saved);
-        document.documentElement.lang = saved;
-      } else {
-        document.documentElement.lang = 'en';
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const setLang = useCallback((next: Lang) => {
-    setLangState(next);
     if (typeof document !== 'undefined') {
       document.documentElement.lang = next;
     }
@@ -584,6 +609,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore storage errors
     }
+    langListeners.forEach((listener) => listener());
   }, []);
 
   const toggleLang = useCallback(() => {
@@ -612,5 +638,33 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 }
 
 export function useI18n(): I18nContextValue {
-  return useContext(I18nContext);
+  const ctx = useContext(I18nContext);
+  const lang = useSyncExternalStore(
+    subscribeLang,
+    getLangSnapshot,
+    getServerLangSnapshot
+  );
+
+  const t = useCallback(
+    (key: TranslationKey, vars?: Record<string, string | number>) => {
+      let text = dictionaries[lang][key] ?? en[key] ?? key;
+      if (vars) {
+        for (const [k, v] of Object.entries(vars)) {
+          text = text.replaceAll(`{${k}}`, String(v));
+        }
+      }
+      return text;
+    },
+    [lang]
+  );
+
+  return useMemo(
+    () => ({
+      lang,
+      setLang: ctx.setLang,
+      toggleLang: ctx.toggleLang,
+      t,
+    }),
+    [lang, ctx.setLang, ctx.toggleLang, t]
+  );
 }

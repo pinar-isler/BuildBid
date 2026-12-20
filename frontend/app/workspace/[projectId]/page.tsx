@@ -125,9 +125,7 @@ export default function ProjectWorkspacePage() {
     setLoading(true);
     try {
       const [data, reviewSum] = await Promise.all([
-        apiRequest<Record<string, unknown>>(
-          `/projects/${projectId}?sort=${encodeURIComponent(quotationSort)}`
-        ),
+        apiRequest<Record<string, unknown>>(`/projects/${projectId}`),
         apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
       ]);
       setProject(normalizeProjectDetail(data));
@@ -143,7 +141,7 @@ export default function ProjectWorkspacePage() {
     } finally {
       setLoading(false);
     }
-  }, [projectId, quotationSort]);
+  }, [projectId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -358,8 +356,32 @@ export default function ProjectWorkspacePage() {
     return project.owner_id != null && q.submitted_by_user_id != null && q.submitted_by_user_id !== project.owner_id;
   };
 
-  const ownerQuotations = project.vendor_quotations.filter((q) => !isContractorQuotation(q));
-  const contractorQuotations = project.vendor_quotations.filter((q) => isContractorQuotation(q));
+  const sortQuotations = (list: VendorQuotation[]): VendorQuotation[] => {
+    const copy = [...list];
+    switch (quotationSort) {
+      case 'oldest':
+        return copy.sort((a, b) => a.id - b.id);
+      case 'name_asc':
+        return copy.sort((a, b) =>
+          a.vendor_name.localeCompare(b.vendor_name, undefined, { sensitivity: 'base' }) ||
+          b.id - a.id
+        );
+      case 'total_asc':
+        return copy.sort((a, b) => a.total_quoted_amount - b.total_quoted_amount || b.id - a.id);
+      case 'total_desc':
+        return copy.sort((a, b) => b.total_quoted_amount - a.total_quoted_amount || b.id - a.id);
+      case 'newest':
+      default:
+        return copy.sort((a, b) => b.id - a.id);
+    }
+  };
+
+  const ownerQuotations = sortQuotations(
+    project.vendor_quotations.filter((q) => !isContractorQuotation(q))
+  );
+  const contractorQuotations = sortQuotations(
+    project.vendor_quotations.filter((q) => isContractorQuotation(q))
+  );
 
   return (
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-8">

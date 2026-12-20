@@ -181,8 +181,13 @@ export default function TopNav() {
   };
 
   const role = String(user?.role || '').toUpperCase() || null;
+  const isInsideTender =
+    Boolean(pathname?.startsWith('/workspace/')) ||
+    Boolean(pathname?.startsWith('/title-deed-analysis/')) ||
+    Boolean(pathname?.startsWith('/comparison-matrix/')) ||
+    Boolean(pathname?.startsWith('/reconcile/'));
   const navLinks =
-    role === 'LANDOWNER' && activeProjectId
+    role === 'LANDOWNER' && activeProjectId && isInsideTender
       ? [
           { href: `/workspace/${activeProjectId}`, label: t('nav.workspaceStep') },
           { href: `/title-deed-analysis/${activeProjectId}`, label: t('nav.tapuStep') },
@@ -192,12 +197,12 @@ export default function TopNav() {
 
   return (
     <>
-      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur px-6 py-3 sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-6">
+      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur px-4 lg:px-6 py-2.5 sticky top-0 z-40">
+        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3 flex-nowrap">
+          <div className="flex items-center gap-2 lg:gap-3 min-w-0">
             <Link
               href={role === 'ADMIN' ? '/admin' : role === 'CONTRACTOR' ? '/contractor' : '/'}
-              className="text-lg font-bold text-white tracking-tight"
+              className="text-lg font-bold text-white tracking-tight whitespace-nowrap shrink-0 mr-1"
             >
               Build<span className="text-amber-400">Bid</span>
             </Link>
@@ -205,7 +210,7 @@ export default function TopNav() {
             {role === 'ADMIN' && (
               <Link
                 href="/admin"
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-amber-300 bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 text-amber-300 bg-amber-500/10 border border-amber-500/20 hover:bg-amber-500/20"
               >
                 {t('nav.adminConsole')}
               </Link>
@@ -214,7 +219,7 @@ export default function TopNav() {
             {(role === 'LANDOWNER' || role === 'ADMIN') && (
               <Link
                 href="/review"
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition inline-flex items-center gap-1.5 ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition inline-flex items-center gap-1.5 ${
                   pathname?.startsWith('/review')
                     ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -232,7 +237,7 @@ export default function TopNav() {
             {(role === 'LANDOWNER' || role === 'CONTRACTOR') && (
               <Link
                 href="/chat"
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition ${
                   pathname?.startsWith('/chat')
                     ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                     : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -243,14 +248,14 @@ export default function TopNav() {
             )}
 
             {role === 'LANDOWNER' && navLinks.length > 0 && (
-              <nav className="hidden md:flex items-center gap-2">
+              <nav className="hidden lg:flex items-center gap-1.5 min-w-0">
                 {navLinks.map((link) => {
                   const active = pathname === link.href;
                   return (
                     <Link
                       key={link.href}
                       href={link.href}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition ${
                         active
                           ? 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
                           : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -264,7 +269,7 @@ export default function TopNav() {
             )}
           </div>
 
-          <div className="relative flex items-center gap-2.5">
+          <div className="relative flex items-center gap-2 shrink-0">
             <LanguageToggle />
             <button
               type="button"
@@ -272,17 +277,17 @@ export default function TopNav() {
               aria-label={theme === 'dark' ? t('nav.switchLight') : t('nav.switchDark')}
               title={theme === 'dark' ? t('nav.switchLight') : t('nav.switchDark')}
               suppressHydrationWarning
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 px-2 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 text-slate-200 transition"
             >
               {theme === 'dark' ? (
                 <>
                   <Sun size={14} className="text-amber-400" />
-                  <span className="hidden sm:inline">{t('common.light')}</span>
+                  <span className="hidden xl:inline">{t('common.light')}</span>
                 </>
               ) : (
                 <>
                   <Moon size={14} className="text-blue-400" />
-                  <span className="hidden sm:inline">{t('common.dark')}</span>
+                  <span className="hidden xl:inline">{t('common.dark')}</span>
                 </>
               )}
             </button>
@@ -319,12 +324,12 @@ export default function TopNav() {
                       {(user.company_name || user.full_name || 'U').slice(0, 1).toUpperCase()}
                     </span>
                   )}
-                  <span className="text-xs text-slate-200 hidden sm:inline">
+                  <span className="text-xs text-slate-200 hidden xl:inline max-w-[140px] truncate whitespace-nowrap">
                     {user.full_name}
                   </span>
                 </Link>
                 <span
-                  className={`px-2.5 py-1 rounded-md text-xs font-semibold ${
+                  className={`px-2 py-1 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 ${
                     role === 'ADMIN'
                       ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
                       : role === 'LANDOWNER'
@@ -342,7 +347,7 @@ export default function TopNav() {
                 </span>
                 <button
                   onClick={() => void handleLogout()}
-                  className="text-xs text-slate-400 hover:text-white underline"
+                  className="text-xs text-slate-400 hover:text-white underline whitespace-nowrap shrink-0"
                 >
                   {t('nav.logout')}
                 </button>

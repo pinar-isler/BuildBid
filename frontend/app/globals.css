@@ -1,230 +1,489 @@
 @import "tailwindcss";
 
+/* =====================================================================
+   BuildBid Design System — Midnight Navy & Refined Amber
+   Centralized global CSS custom properties (Dark default + Light mode)
+   ===================================================================== */
+
 :root {
-  --bb-bg: #020617;
-  --bb-surface: #0f172a;
-  --bb-surface-alt: #1e293b;
-  --bb-border: #1e293b;
-  --bb-border-strong: #334155;
-  --bb-text: #f8fafc;
-  --bb-text-muted: #94a3b8;
-  --bb-accent: #f59e0b;
+  --bb-bg: #0B1220;
+  --bb-nav-bg: #0F172A;
+  --bb-nav-border: #1E293B;
+  --bb-nav-text: #F1F5F9;
+  --bb-nav-muted: #94A3B8;
+  --bb-card: #151F30;
+  --bb-surface-alt: #1E293B;
+  --bb-input: #1E293B;
+  --bb-border: #2D3B4F;
+  --bb-border-strong: #3B4C63;
+  --bb-text: #F1F5F9;
+  --bb-text-muted: #94A3B8;
+  --bb-primary: #D97706;
+  --bb-primary-hover: #B45309;
+  --bb-primary-text: #FFFFFF;
+  --bb-accent: #FBBF24;
+  --bb-accent-hover: #F59E0B;
+  --bb-accent-subtle: rgba(251, 191, 36, 0.12);
+  --bb-accent-border: rgba(251, 191, 36, 0.32);
+  --bb-success: #34D399;
+  --bb-success-bg: rgba(52, 211, 153, 0.12);
+  --bb-success-border: rgba(52, 211, 153, 0.30);
+  --bb-danger: #F87171;
+  --bb-danger-bg: rgba(248, 113, 113, 0.12);
+  --bb-danger-border: rgba(248, 113, 113, 0.36);
+  --bb-disabled-bg: #1E293B;
+  --bb-disabled-text: #64748B;
+  --bb-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
   color-scheme: dark;
 }
 
 html.light {
-  --bb-bg: #f1f5f9;
-  --bb-surface: #ffffff;
-  --bb-surface-alt: #f8fafc;
-  --bb-border: #e2e8f0;
-  --bb-border-strong: #cbd5e1;
-  --bb-text: #0f172a;
-  --bb-text-muted: #475569;
-  --bb-accent: #d97706;
+  --bb-bg: #F5F7FA;
+  --bb-nav-bg: #14283F;
+  --bb-nav-border: #0F2033;
+  --bb-nav-text: #FFFFFF;
+  --bb-nav-muted: #CBD5E1;
+  --bb-card: #FFFFFF;
+  --bb-surface-alt: #F8FAFC;
+  --bb-input: #F8FAFC;
+  --bb-border: #E2E8F0;
+  --bb-border-strong: #CBD5E1;
+  --bb-text: #0F172A;
+  --bb-text-muted: #64748B;
+  --bb-primary: #14283F;
+  --bb-primary-hover: #203B55;
+  --bb-primary-text: #FFFFFF;
+  --bb-accent: #D97706;
+  --bb-accent-hover: #B45309;
+  --bb-accent-subtle: #FFFBEB;
+  --bb-accent-border: #FDE68A;
+  --bb-success: #059669;
+  --bb-success-bg: #D1FAE5;
+  --bb-success-border: #A7F3D0;
+  --bb-danger: #DC2626;
+  --bb-danger-bg: #FEF2F2;
+  --bb-danger-border: #FECACA;
+  --bb-disabled-bg: #E2E8F0;
+  --bb-disabled-text: #94A3B8;
+  --bb-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
   color-scheme: light;
 }
 
-html.light body {
-  background-color: var(--bb-bg) !important;
+/* =====================================================================
+   Base Canvas & Typography (both modes — flat, clean, no gradients)
+   ===================================================================== */
+body,
+body.bg-slate-950 {
+  background: var(--bb-bg) !important;
   color: var(--bb-text) !important;
 }
 
-/* --- Light Mode Surface Overrides --- */
-html.light .bg-slate-950,
-html.light .bg-slate-950\/95,
-html.light .bg-slate-950\/90,
-html.light .bg-slate-950\/80,
-html.light .bg-slate-950\/70,
-html.light .bg-slate-950\/60,
-html.light .bg-slate-950\/40 {
-  background-color: #f8fafc !important;
+/* --- Solid Midnight Navy Navigation Bar (both modes) --- */
+header,
+header.bg-slate-900,
+header.bg-slate-900\/90,
+header.bg-slate-900\/95,
+header.bg-slate-900\/80 {
+  background-color: var(--bb-nav-bg) !important;
+  border-bottom: 1px solid var(--bb-nav-border) !important;
+  backdrop-filter: none !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16) !important;
 }
 
-html.light .bg-slate-900,
-html.light .bg-slate-900\/95,
-html.light .bg-slate-900\/90,
-html.light .bg-slate-900\/80,
-html.light .bg-slate-900\/70,
-html.light .bg-slate-900\/60,
-html.light .bg-slate-900\/50 {
-  background-color: #ffffff !important;
+header .text-white,
+header .text-slate-100,
+header .text-slate-200,
+html.light header .text-white,
+html.light header .text-slate-100,
+html.light header .text-slate-200 {
+  color: var(--bb-nav-text) !important;
 }
 
-html.light .bg-slate-800,
-html.light .bg-slate-800\/80,
-html.light .bg-slate-800\/70,
-html.light .bg-slate-800\/60 {
-  background-color: #e2e8f0 !important;
+header .text-slate-300,
+header .text-slate-400,
+header .text-slate-500,
+html.light header .text-slate-300,
+html.light header .text-slate-400,
+html.light header .text-slate-500 {
+  color: var(--bb-nav-muted) !important;
+}
+
+header a:hover,
+header button:hover,
+html.light header a:hover,
+html.light header button:hover {
+  color: #FFFFFF !important;
+}
+
+header .bg-slate-900,
+header .bg-slate-800,
+header .border-slate-700,
+header .border-slate-800,
+html.light header .bg-slate-900,
+html.light header .bg-slate-800,
+html.light header .border-slate-700,
+html.light header .border-slate-800 {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+header .bg-slate-900:hover,
+header .bg-slate-800:hover,
+header .hover\:bg-slate-800:hover,
+html.light header .bg-slate-900:hover,
+html.light header .bg-slate-800:hover,
+html.light header .hover\:bg-slate-800:hover {
+  background-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+/* Active nav item highlight: subtle amber on navy */
+header .bg-amber-500\/15,
+header .bg-amber-500\/10,
+html.light header .bg-amber-500\/15,
+html.light header .bg-amber-500\/10 {
+  background-color: rgba(217, 119, 6, 0.22) !important;
+  border-color: rgba(251, 191, 36, 0.48) !important;
+}
+
+header .text-amber-400,
+header .text-amber-300,
+html.light header .text-amber-400,
+html.light header .text-amber-300 {
+  color: #FBBF24 !important;
+}
+
+/* Active language toggle pill and badge stay crisp amber in navbar */
+header .bg-amber-500,
+html.light header .bg-amber-500 {
+  background-color: #D97706 !important;
+  color: #FFFFFF !important;
+  box-shadow: none !important;
+}
+
+header span.bg-amber-500,
+html.light header span.bg-amber-500 {
+  color: #0F172A !important;
+}
+
+/* Reset border/bg inside Alerts button so it sits cleanly on navy */
+header .relative > button,
+html.light header .relative > button {
+  color: #F1F5F9 !important;
+}
+
+/* Ensure Alerts dropdown panel inside header keeps regular card surface */
+header .absolute.right-0,
+header [role="dialog"],
+html.light header .absolute.right-0,
+html.light header [role="dialog"] {
+  background-color: var(--bb-card) !important;
+  border-color: var(--bb-border) !important;
+  color: var(--bb-text) !important;
+}
+
+header .absolute.right-0 .text-white,
+header .absolute.right-0 .text-slate-100,
+header .absolute.right-0 .text-slate-200,
+html.light header .absolute.right-0 .text-white,
+html.light header .absolute.right-0 .text-slate-100,
+html.light header .absolute.right-0 .text-slate-200 {
+  color: var(--bb-text) !important;
+}
+
+header .absolute.right-0 .text-slate-300,
+header .absolute.right-0 .text-slate-400,
+html.light header .absolute.right-0 .text-slate-300,
+html.light header .absolute.right-0 .text-slate-400 {
+  color: var(--bb-text-muted) !important;
+}
+
+header .absolute.right-0 button:hover,
+html.light header .absolute.right-0 button:hover {
+  color: var(--bb-text) !important;
+}
+
+/* =====================================================================
+   Surfaces, Cards (12px radius, minimal shadow, crisp borders)
+   ===================================================================== */
+.bg-slate-950,
+.bg-slate-950\/95,
+.bg-slate-950\/90,
+.bg-slate-950\/80,
+.bg-slate-950\/70,
+.bg-slate-950\/60,
+.bg-slate-950\/40 {
+  background-color: var(--bb-surface-alt) !important;
+}
+
+.bg-slate-900,
+.bg-slate-900\/95,
+.bg-slate-900\/90,
+.bg-slate-900\/80,
+.bg-slate-900\/70,
+.bg-slate-900\/60,
+.bg-slate-900\/50 {
+  background-color: var(--bb-card) !important;
+}
+
+.rounded-2xl.bg-slate-900,
+.rounded-2xl.bg-slate-900\/95,
+.rounded-2xl.bg-slate-900\/90,
+.rounded-2xl.bg-slate-900\/80,
+.rounded-xl.bg-slate-900,
+.rounded-xl.border.bg-slate-900 {
+  border-radius: 12px !important;
+  border-color: var(--bb-border) !important;
+  box-shadow: var(--bb-shadow-card) !important;
+}
+
+.bg-slate-800,
+.bg-slate-800\/80,
+.bg-slate-800\/70,
+.bg-slate-800\/60 {
+  background-color: var(--bb-surface-alt) !important;
+}
+
+.border-slate-800,
+.border-slate-800\/70,
+.border-slate-800\/60,
+.border-slate-900,
+.border-slate-700,
+.border-slate-600 {
+  border-color: var(--bb-border) !important;
+}
+
+.divide-slate-800 > :not(:last-child),
+.divide-slate-800\/70 > :not(:last-child) {
+  border-color: var(--bb-border) !important;
+}
+
+/* =====================================================================
+   Light Mode Text Hierarchy
+   ===================================================================== */
+html.light .text-slate-100,
+html.light .text-slate-200 {
+  color: var(--bb-text) !important;
+}
+
+html.light .text-slate-300,
+html.light .text-slate-400,
+html.light .text-slate-500 {
+  color: var(--bb-text-muted) !important;
+}
+
+html.light .placeholder-slate-500::placeholder {
+  color: var(--bb-disabled-text) !important;
+}
+
+html.light .hover\:text-white:hover {
+  color: var(--bb-text) !important;
 }
 
 html.light .hover\:bg-slate-800:hover,
 html.light .hover\:bg-slate-800\/70:hover,
-html.light .hover\:bg-slate-700:hover {
-  background-color: #e2e8f0 !important;
-}
-
+html.light .hover\:bg-slate-700:hover,
 html.light .hover\:bg-slate-900:hover {
-  background-color: #f1f5f9 !important;
+  background-color: #EDF1F6 !important;
 }
 
-/* --- Light Mode Borders & Dividers --- */
-html.light .border-slate-800,
-html.light .border-slate-800\/70,
-html.light .border-slate-800\/60,
-html.light .border-slate-900 {
-  border-color: #e2e8f0 !important;
+/* =====================================================================
+   Primary Buttons (Navy in Light Mode, Refined Amber in Dark Mode)
+   No glows, no gradients, no colored shadows
+   ===================================================================== */
+main button.bg-amber-500,
+main a.bg-amber-500,
+main button.bg-blue-600,
+main a.bg-blue-600,
+main button.bg-emerald-600,
+main a.bg-emerald-600,
+[role="dialog"] button.bg-amber-500,
+[role="dialog"] button.bg-blue-600,
+[role="dialog"] button.bg-emerald-600 {
+  background-color: var(--bb-primary) !important;
+  background-image: none !important;
+  color: var(--bb-primary-text) !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
 }
 
-html.light .border-slate-700,
-html.light .border-slate-600 {
-  border-color: #cbd5e1 !important;
+main button.bg-amber-500:hover,
+main a.bg-amber-500:hover,
+main button.bg-blue-600:hover,
+main a.bg-blue-600:hover,
+main button.bg-emerald-600:hover,
+main a.bg-emerald-600:hover,
+[role="dialog"] button.bg-amber-500:hover,
+[role="dialog"] button.bg-blue-600:hover,
+[role="dialog"] button.bg-emerald-600:hover {
+  background-color: var(--bb-primary-hover) !important;
+  color: var(--bb-primary-text) !important;
 }
 
-html.light .divide-slate-800 > :not(:last-child),
-html.light .divide-slate-800\/70 > :not(:last-child) {
-  border-color: #e2e8f0 !important;
+/* Keep login/signup primary button unified with design system */
+button[type="submit"].bg-amber-500,
+button[type="submit"].bg-blue-600,
+button[type="submit"].bg-emerald-600 {
+  background-color: var(--bb-primary) !important;
+  color: var(--bb-primary-text) !important;
+  box-shadow: none !important;
 }
 
-/* --- Light Mode Soft Tinted Callout Backgrounds --- */
-html.light .bg-amber-950\/20,
-html.light .bg-amber-950\/30,
-html.light .bg-amber-950\/40,
-html.light .bg-amber-950\/50 {
-  background-color: #fffbeb !important;
+button[type="submit"].bg-amber-500:hover,
+button[type="submit"].bg-blue-600:hover,
+button[type="submit"].bg-emerald-600:hover {
+  background-color: var(--bb-primary-hover) !important;
 }
 
-html.light .bg-emerald-950\/30,
-html.light .bg-emerald-950\/40,
-html.light .bg-emerald-950\/50 {
-  background-color: #ecfdf5 !important;
+/* Outlined Destructive Buttons (Red reserved strictly for danger/errors) */
+main button.bg-red-600,
+main button.bg-red-500,
+main button.bg-red-950\/40,
+main button.bg-red-900\/40,
+[role="dialog"] button.bg-red-600 {
+  background-color: transparent !important;
+  border: 1px solid var(--bb-danger) !important;
+  color: var(--bb-danger) !important;
+  box-shadow: none !important;
 }
 
+main button.bg-red-600:hover,
+main button.bg-red-500:hover,
+main button.bg-red-950\/40:hover,
+main button.bg-red-900\/40:hover,
+[role="dialog"] button.bg-red-600:hover {
+  background-color: var(--bb-danger-bg) !important;
+  color: var(--bb-danger) !important;
+}
+
+/* Disabled Button State */
+button:disabled {
+  background-color: var(--bb-disabled-bg) !important;
+  background-image: none !important;
+  border-color: var(--bb-border) !important;
+  color: var(--bb-disabled-text) !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+}
+
+/* Light mode text safety for non-solid buttons/headings */
+html.light main .text-white:not(.bg-amber-500):not(.bg-blue-600):not(.bg-emerald-600):not(.bg-red-600) {
+  color: var(--bb-text) !important;
+}
+
+html.light main button.bg-amber-500 .text-white,
+html.light main button.bg-blue-600 .text-white,
+html.light main button.bg-emerald-600 .text-white,
+html.light main a.bg-amber-500 .text-white {
+  color: #FFFFFF !important;
+}
+
+/* =====================================================================
+   Badges & Status Pills (subtle, clean semantic accents)
+   ===================================================================== */
+.bg-emerald-500\/10,
+.bg-emerald-500\/15,
+.bg-emerald-950\/30,
+.bg-emerald-950\/40,
+.bg-emerald-950\/50 {
+  background-color: var(--bb-success-bg) !important;
+  border-color: var(--bb-success-border) !important;
+}
+
+.text-emerald-200,
+.text-emerald-300,
+.text-emerald-400 {
+  color: var(--bb-success) !important;
+}
+
+.bg-amber-500\/10,
+.bg-amber-500\/15,
+.bg-amber-950\/20,
+.bg-amber-950\/30,
+.bg-amber-950\/40,
+.bg-amber-950\/50 {
+  background-color: var(--bb-accent-subtle) !important;
+  border-color: var(--bb-accent-border) !important;
+}
+
+.text-amber-200,
+.text-amber-300,
+.text-amber-400 {
+  color: var(--bb-accent) !important;
+}
+
+.bg-red-500\/10,
+.bg-red-500\/15,
+.bg-red-950\/40,
+.bg-red-950\/50,
+.bg-red-950\/60 {
+  background-color: var(--bb-danger-bg) !important;
+  border-color: var(--bb-danger-border) !important;
+}
+
+.text-red-200,
+.text-red-300,
+.text-red-400 {
+  color: var(--bb-danger) !important;
+}
+
+html.light .bg-blue-500\/10,
+html.light .bg-blue-500\/15,
 html.light .bg-blue-950\/30,
 html.light .bg-blue-950\/40,
 html.light .bg-blue-950\/50 {
-  background-color: #eff6ff !important;
-}
-
-html.light .bg-red-950\/40,
-html.light .bg-red-950\/50,
-html.light .bg-red-950\/60 {
-  background-color: #fef2f2 !important;
-}
-
-/* --- Light Mode Text Contrast --- */
-html.light .text-slate-100,
-html.light .text-slate-200 {
-  color: #0f172a !important;
-}
-
-html.light .text-slate-300 {
-  color: #334155 !important;
-}
-
-html.light .text-slate-400 {
-  color: #475569 !important;
-}
-
-html.light .text-slate-500 {
-  color: #64748b !important;
-}
-
-html.light .placeholder-slate-500::placeholder {
-  color: #64748b !important;
-}
-
-html.light .hover\:text-white:hover {
-  color: #0f172a !important;
-}
-
-/* Keep light text readable inside solid colored buttons/badges */
-html.light .text-white:not(
-  .bg-blue-600,
-  .bg-blue-500,
-  .bg-emerald-600,
-  .bg-emerald-500,
-  .bg-red-600,
-  .bg-red-500,
-  .bg-amber-600,
-  .bg-indigo-600,
-  .bg-violet-600,
-  .bg-slate-950.text-white
-) {
-  color: #0f172a !important;
-}
-
-html.light .bg-blue-600,
-html.light .bg-blue-500,
-html.light .bg-emerald-600,
-html.light .bg-emerald-500,
-html.light .bg-red-600,
-html.light .bg-red-500,
-html.light .bg-amber-600 {
-  color: #ffffff !important;
-}
-
-html.light .bg-blue-600 .text-white,
-html.light .bg-blue-500 .text-white,
-html.light .bg-emerald-600 .text-white,
-html.light .bg-emerald-500 .text-white,
-html.light .bg-red-600 .text-white,
-html.light .bg-red-500 .text-white,
-html.light .bg-amber-600 .text-white {
-  color: #ffffff !important;
-}
-
-/* Adjust bright pastel accent text for AA contrast on light backgrounds */
-html.light .text-amber-300,
-html.light .text-amber-400 {
-  color: #b45309 !important;
-}
-
-html.light .text-amber-200 {
-  color: #92400e !important;
-}
-
-html.light .text-emerald-300,
-html.light .text-emerald-400 {
-  color: #047857 !important;
-}
-
-html.light .text-emerald-200 {
-  color: #065f46 !important;
+  background-color: #EFF6FF !important;
+  border-color: #BFDBFE !important;
 }
 
 html.light .text-blue-300,
 html.light .text-blue-400 {
-  color: #1d4ed8 !important;
+  color: #14283F !important;
 }
 
-html.light .text-red-200,
-html.light .text-red-300,
-html.light .text-red-400 {
-  color: #b91c1c !important;
+/* =====================================================================
+   Forms, Inputs & File Upload Dropzones
+   ===================================================================== */
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+select,
+textarea {
+  background-color: var(--bb-input) !important;
+  color: var(--bb-text) !important;
+  border-color: var(--bb-border) !important;
+  box-shadow: none !important;
 }
 
-/* Keep inputs & selects crisp in light mode */
-html.light input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-html.light select,
-html.light textarea {
-  background-color: #ffffff !important;
-  color: #0f172a !important;
-  border-color: #cbd5e1 !important;
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--bb-accent) !important;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bb-accent-subtle) !important;
 }
 
-html.light input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
-html.light select:focus,
-html.light textarea:focus {
-  border-color: #d97706 !important;
+input[type="file"]::file-selector-button {
+  background-color: var(--bb-card) !important;
+  color: var(--bb-text) !important;
+  border: 1px solid var(--bb-border-strong) !important;
+  border-radius: 8px !important;
+  padding: 6px 12px !important;
+  font-weight: 500 !important;
+  cursor: pointer;
 }
 
-/* Keep TopNav & Cards subtly elevated in light mode */
-html.light header,
-html.light nav[aria-label="Global"] {
-  background-color: #ffffff !important;
-  border-color: #e2e8f0 !important;
+input[type="file"]::file-selector-button:hover {
+  background-color: var(--bb-surface-alt) !important;
 }
 
+/* Neutral dashed upload zones */
+.border-dashed {
+  background-color: var(--bb-surface-alt) !important;
+  border-color: var(--bb-border-strong) !important;
+}
+
+/* =====================================================================
+   Focus, Motion & Hidden Scrollbars
+   ===================================================================== */
 :focus-visible {
   outline: 2px solid var(--bb-accent);
   outline-offset: 2px;
