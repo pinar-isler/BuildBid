@@ -185,7 +185,7 @@ export default function ComparisonMatrixPage() {
             disabled={rows.length === 0}
             className="bg-emerald-600 text-white px-4 py-2 rounded text-sm flex items-center hover:bg-emerald-700 transition disabled:opacity-50"
           >
-            <Download size={14} className="mr-2" /> Export Excel
+            <Download size={14} className="mr-2" /> {t('matrix.exportExcel')}
           </button>
           <button
             type="button"
@@ -210,7 +210,7 @@ export default function ComparisonMatrixPage() {
 
       {matrix?.has_mixed_tax && (
         <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-200">
-          Tax basis mismatch detected: some vendor lines are VAT-inclusive while others are VAT-exclusive. Compare coverage and VAT badges carefully before awarding.
+          {t('matrix.mixedTaxWarning')}
         </div>
       )}
 

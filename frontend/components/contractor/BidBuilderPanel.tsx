@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ButtonSpinner, Card } from '@/components/ui';
 import { apiRequest } from '@/lib/api';
 import { formatMoneyFromMinor } from '@/lib/format';
+import { useI18n } from '@/lib/i18n';
 import type { TenderSummary } from '@/lib/types';
 
 interface DraftLine {
@@ -27,6 +28,7 @@ export function BidBuilderPanel({
   onSubmitted,
   onNotify,
 }: BidBuilderPanelProps) {
+  const { t } = useI18n();
   const [items, setItems] = useState<DraftLine[]>([]);
   const [taxIncluded, setTaxIncluded] = useState(false);
   const [validityDays, setValidityDays] = useState(30);
@@ -82,9 +84,9 @@ export function BidBuilderPanel({
         }),
       });
       setLastSaved(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-      if (!silent) onNotify('Draft saved privately.', 'success');
+      if (!silent) onNotify(t('builder.draftSaved'), 'success');
     } catch (err) {
-      if (!silent) onNotify(err instanceof Error ? err.message : 'Failed to save draft.', 'error');
+      if (!silent) onNotify(err instanceof Error ? err.message : t('builder.draftSaveError'), 'error');
     } finally {
       setSaving(false);
     }
@@ -110,10 +112,10 @@ export function BidBuilderPanel({
   );
 
   const checklist = [
-    { ok: items.length > 0, label: 'At least one BOQ line added' },
-    { ok: items.length > 0 && items.every((it) => it.unit.trim() && it.quantity > 0 && it.quoted_unit_price > 0), label: 'All lines have unit, quantity, and price > 0' },
-    { ok: validityDays > 0, label: 'Bid validity period stated' },
-    { ok: vendorName.trim().length > 0, label: 'Company selected' },
+    { ok: items.length > 0, label: t('builder.checkOneLine') },
+    { ok: items.length > 0 && items.every((it) => it.unit.trim() && it.quantity > 0 && it.quoted_unit_price > 0), label: t('builder.checkAllFields') },
+    { ok: validityDays > 0, label: t('builder.checkValidity') },
+    { ok: vendorName.trim().length > 0, label: t('builder.checkCompany') },
   ];
   const allReady = checklist.every((c) => c.ok);
 
@@ -132,10 +134,10 @@ export function BidBuilderPanel({
         `/projects/${tender.id}/bid-draft/submit`,
         { method: 'POST' }
       );
-      onNotify('Guided bid submitted successfully!', 'success');
+      onNotify(t('builder.submitted'), 'success');
       onSubmitted(res.receipt_sha256 || '');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Failed to submit bid.', 'error');
+      onNotify(err instanceof Error ? err.message : t('builder.submitError'), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -145,10 +147,10 @@ export function BidBuilderPanel({
     <Card className="p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
         <div>
-          <h3 className="text-sm font-bold text-white">Guided Bid Builder (Private Draft)</h3>
+          <h3 className="text-sm font-bold text-white">{t('builder.title')}</h3>
           <p className="text-[11px] text-slate-400">
-            Drafts auto-save every 20s and never notify the landowner until you submit.
-            {lastSaved ? ` Last saved at ${lastSaved}.` : ''}
+            {t('builder.subtitle')}
+            {lastSaved ? ` ${t('builder.lastSaved', { time: lastSaved })}` : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -158,14 +160,14 @@ export function BidBuilderPanel({
             disabled={saving}
             className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 transition"
           >
-            {saving ? 'Saving...' : 'Save Draft'}
+            {saving ? t('common.saving') : t('builder.saveDraft')}
           </button>
           <button
             type="button"
             onClick={() => setStep(step === 'edit' ? 'preview' : 'edit')}
             className="rounded-lg bg-blue-600 hover:bg-blue-500 px-3 py-1.5 text-xs font-semibold text-white transition"
           >
-            {step === 'edit' ? 'Preview & Checklist' : 'Back to Edit'}
+            {step === 'edit' ? t('builder.previewChecklist') : t('builder.backToEdit')}
           </button>
         </div>
       </div>
@@ -179,14 +181,14 @@ export function BidBuilderPanel({
                 checked={taxIncluded}
                 onChange={(e) => setTaxIncluded(e.target.checked)}
               />
-              Prices include VAT
+              {t('builder.vatIncludedCheck')}
             </label>
             <input
               type="number"
               min={1}
               value={validityDays}
               onChange={(e) => setValidityDays(Number(e.target.value) || 30)}
-              placeholder="Validity (days)"
+              placeholder={t('builder.validityPlaceholder')}
               className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-blue-500 focus:outline-none"
             />
             <input
@@ -194,7 +196,7 @@ export function BidBuilderPanel({
               min={0}
               value={deliveryDays}
               onChange={(e) => setDeliveryDays(Number(e.target.value) || 0)}
-              placeholder="Delivery (days)"
+              placeholder={t('builder.deliveryPlaceholder')}
               className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-white focus:border-blue-500 focus:outline-none"
             />
           </div>
@@ -209,7 +211,7 @@ export function BidBuilderPanel({
                       prev.map((row, i) => (i === idx ? { ...row, item_code: e.target.value } : row))
                     )
                   }
-                  placeholder="BOQ Code"
+                  placeholder={t('builder.boqCodePlaceholder')}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                 />
                 <input
@@ -219,7 +221,7 @@ export function BidBuilderPanel({
                       prev.map((row, i) => (i === idx ? { ...row, description: e.target.value } : row))
                     )
                   }
-                  placeholder="Description *"
+                  placeholder={t('builder.descPlaceholder')}
                   className="sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                 />
                 <input
@@ -229,7 +231,7 @@ export function BidBuilderPanel({
                       prev.map((row, i) => (i === idx ? { ...row, unit: e.target.value } : row))
                     )
                   }
-                  placeholder="Unit *"
+                  placeholder={t('builder.unitPlaceholder')}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                 />
                 <input
@@ -242,7 +244,7 @@ export function BidBuilderPanel({
                       prev.map((row, i) => (i === idx ? { ...row, quantity: Number(e.target.value) || 0 } : row))
                     )
                   }
-                  placeholder="Qty"
+                  placeholder={t('builder.qtyPlaceholder')}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                 />
                 <input
@@ -259,7 +261,7 @@ export function BidBuilderPanel({
                       )
                     )
                   }
-                  placeholder="Unit price"
+                  placeholder={t('builder.unitPricePlaceholder')}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-white"
                 />
               </div>
@@ -271,24 +273,24 @@ export function BidBuilderPanel({
             onClick={handleAddLine}
             className="rounded-lg border border-dashed border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-amber-500 hover:text-amber-300 transition"
           >
-            + Add BOQ Line
+            {t('builder.addLine')}
           </button>
         </div>
       ) : (
         <div className="space-y-3 text-xs">
           <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-2">
             <div className="flex justify-between text-slate-300">
-              <span>Lines priced:</span>
+              <span>{t('builder.linesPriced')}</span>
               <span className="font-semibold text-white">{items.length}</span>
             </div>
             <div className="flex justify-between text-slate-300">
-              <span>VAT Basis:</span>
+              <span>{t('builder.vatBasis')}</span>
               <span className="font-semibold text-white">
-                {taxIncluded ? 'VAT Included' : 'VAT Excluded'}
+                {taxIncluded ? t('builder.vatIncluded') : t('builder.vatExcluded')}
               </span>
             </div>
             <div className="flex justify-between text-slate-300">
-              <span>Total Quoted:</span>
+              <span>{t('builder.totalQuoted')}</span>
               <span className="font-mono font-bold text-amber-300">
                 {formatMoneyFromMinor(totalMinor, tender.currency)}
               </span>
@@ -310,7 +312,7 @@ export function BidBuilderPanel({
               onClick={() => void handleSubmit()}
               className="inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-5 py-2 text-xs font-semibold text-white transition"
             >
-              {submitting ? <ButtonSpinner /> : 'Submit Official Bid'}
+              {submitting ? <ButtonSpinner /> : t('builder.submitBid')}
             </button>
           </div>
         </div>

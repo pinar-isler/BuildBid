@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Button, ConfirmDialog, EmptyState, StatusPill } from '@/components/ui';
 import { formatMoneyFromMinor } from '@/lib/format';
-import { REVIEW_MESSAGES } from '@/lib/messages';
+import { useI18n } from '@/lib/i18n';
 import type { MasterBOQItem, ReviewQueueItem } from '@/lib/types';
 
 export interface ReviewQueueFilters {
@@ -51,6 +51,7 @@ export function ReviewQueueTable({
   onAction,
   onBulkApprove,
 }: ReviewQueueTableProps) {
+  const { t } = useI18n();
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const [overrideOpenId, setOverrideOpenId] = useState<number | null>(null);
@@ -116,14 +117,14 @@ export function ReviewQueueTable({
       <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4 flex flex-wrap items-end gap-3 justify-between">
         <div className="flex flex-wrap items-end gap-3">
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Tender</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{t('review.tender')}</label>
             <select
-              aria-label="Filter by tender"
+              aria-label={t('review.tender')}
               value={filters.projectId}
               onChange={(e) => onFiltersChange({ ...filters, projectId: e.target.value })}
               className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             >
-              <option value="">All Tenders</option>
+              <option value="">{t('review.allTenders')}</option>
               {projects.map((p) => (
                 <option key={p.id} value={String(p.id)}>
                   {p.code} — {p.title}
@@ -133,37 +134,37 @@ export function ReviewQueueTable({
           </div>
 
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Vendor</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{t('review.vendor')}</label>
             <input
               type="text"
-              aria-label="Filter by vendor"
+              aria-label={t('review.vendor')}
               value={filters.vendor}
               onChange={(e) => onFiltersChange({ ...filters, vendor: e.target.value })}
-              placeholder="Search vendor..."
+              placeholder={t('review.searchVendor')}
               className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500"
             />
           </div>
 
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Reason</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{t('review.reason')}</label>
             <select
-              aria-label="Filter by reason"
+              aria-label={t('review.reason')}
               value={filters.reason}
               onChange={(e) => onFiltersChange({ ...filters, reason: e.target.value })}
               className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             >
-              <option value="">All Reasons</option>
-              <option value="AMBIGUOUS">Ambiguous</option>
-              <option value="LOW_CONFIDENCE">Low Confidence</option>
-              <option value="UNMATCHED">Unmatched</option>
-              <option value="MISSING_FIELDS">Missing Fields</option>
+              <option value="">{t('review.allReasons')}</option>
+              <option value="AMBIGUOUS">{t('review.reasonAmbiguous')}</option>
+              <option value="LOW_CONFIDENCE">{t('review.reasonLowConfidence')}</option>
+              <option value="UNMATCHED">{t('review.reasonUnmatched')}</option>
+              <option value="MISSING_FIELDS">{t('review.reasonMissingFields')}</option>
             </select>
           </div>
 
           <div>
-            <label className="block text-[11px] text-slate-400 mb-1">Sort</label>
+            <label className="block text-[11px] text-slate-400 mb-1">{t('review.sort')}</label>
             <select
-              aria-label="Sort order"
+              aria-label={t('review.sort')}
               value={filters.sort}
               onChange={(e) =>
                 onFiltersChange({
@@ -173,8 +174,8 @@ export function ReviewQueueTable({
               }
               className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
             >
-              <option value="oldest">Oldest First</option>
-              <option value="confidence_asc">Lowest Confidence</option>
+              <option value="oldest">{t('review.sortOldest')}</option>
+              <option value="confidence_asc">{t('review.sortLowestConf')}</option>
             </select>
           </div>
         </div>
@@ -182,7 +183,7 @@ export function ReviewQueueTable({
         <div className="flex items-center gap-2">
           {approvableIds.length > 0 && (
             <Button type="button" variant="secondary" size="sm" onClick={toggleSelectAll}>
-              {selectedApprovable.length === approvableIds.length ? 'Deselect All' : 'Select All'}
+              {selectedApprovable.length === approvableIds.length ? t('review.deselectAll') : t('review.selectAll')}
             </Button>
           )}
           <Button
@@ -192,21 +193,21 @@ export function ReviewQueueTable({
             disabled={selectedApprovable.length === 0 || busy}
             onClick={() => setBulkConfirmOpen(true)}
           >
-            Bulk Approve ({selectedApprovable.length})
+            {t('review.bulkApprove', { count: selectedApprovable.length })}
           </Button>
         </div>
       </div>
 
-      <p className="text-[11px] text-slate-500">{REVIEW_MESSAGES.shortcutsHint}</p>
+      <p className="text-[11px] text-slate-500">{t('review.shortcutsHint')}</p>
 
       {loading ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center text-sm text-slate-400">
-          Loading review queue...
+          {t('review.loading')}
         </div>
       ) : items.length === 0 ? (
         <EmptyState
-          title={REVIEW_MESSAGES.allCaughtUpTitle}
-          description={REVIEW_MESSAGES.allCaughtUpBody}
+          title={t('review.allCaughtUpTitle')}
+          description={t('review.allCaughtUpBody')}
         />
       ) : (
         <div className="space-y-3">
@@ -250,7 +251,7 @@ export function ReviewQueueTable({
                     <StatusPill status={item.reason} />
                     {item.confidence != null && (
                       <span className="text-[11px] font-mono text-slate-400">
-                        Conf: {(item.confidence <= 1 ? item.confidence * 100 : item.confidence).toFixed(0)}%
+                        {t('review.conf', { pct: (item.confidence <= 1 ? item.confidence * 100 : item.confidence).toFixed(0) })}
                       </span>
                     )}
                     {item.price_diff_percent != null && (
@@ -263,9 +264,12 @@ export function ReviewQueueTable({
                             : 'text-slate-300'
                         }`}
                       >
-                        {item.price_diff_percent > 0
-                          ? `+${item.price_diff_percent.toFixed(1)}% vs BOQ`
-                          : `${item.price_diff_percent.toFixed(1)}% vs BOQ`}
+                        {t('review.vsBoq', {
+                          pct:
+                            item.price_diff_percent > 0
+                              ? `+${item.price_diff_percent.toFixed(1)}`
+                              : item.price_diff_percent.toFixed(1),
+                        })}
                       </span>
                     )}
                   </div>
@@ -276,7 +280,7 @@ export function ReviewQueueTable({
                         href={`/workspace/${item.project.id}`}
                         className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20"
                       >
-                        Inspect Quotation
+                        {t('review.inspectQuotation')}
                       </Link>
                     ) : recId !== null ? (
                       <>
@@ -288,7 +292,7 @@ export function ReviewQueueTable({
                             disabled={busy}
                             onClick={() => void onAction(recId, 'approve')}
                           >
-                            Approve
+                            {t('review.approve')}
                           </Button>
                         )}
                         <Button
@@ -303,7 +307,7 @@ export function ReviewQueueTable({
                             setBoqSearch('');
                           }}
                         >
-                          Override
+                          {t('review.override')}
                         </Button>
                         <Button
                           type="button"
@@ -312,7 +316,7 @@ export function ReviewQueueTable({
                           disabled={busy}
                           onClick={() => void onAction(recId, 'discard')}
                         >
-                          Discard
+                          {t('review.discard')}
                         </Button>
                       </>
                     ) : (
@@ -320,7 +324,7 @@ export function ReviewQueueTable({
                         href={`/reconcile/${item.quotation.id}`}
                         className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
                       >
-                        Run Matcher
+                        {t('review.runMatcher')}
                       </Link>
                     )}
                   </div>
@@ -328,7 +332,7 @@ export function ReviewQueueTable({
 
                 {item.kind === 'EXTRACTION_REVIEW' ? (
                   <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 p-3 text-xs text-amber-200">
-                    Extraction needs manual review. Unavailable fields:{' '}
+                    {t('review.extractionNotice')}{' '}
                     <span className="font-mono">
                       {(item.unavailable_fields || ['line_items_or_totals']).join(', ')}
                     </span>
@@ -337,13 +341,13 @@ export function ReviewQueueTable({
                   <div className="grid gap-3 md:grid-cols-2">
                     <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        Vendor Line
+                        {t('review.vendorLine')}
                       </div>
                       <p className="text-sm font-medium text-white">
                         {item.vendor_line?.description}
                       </p>
                       <p className="text-xs text-slate-400 font-mono">
-                        Qty: {item.vendor_line?.quantity} {item.vendor_line?.unit} • Unit Price:{' '}
+                        {t('review.qtyLabel')}: {item.vendor_line?.quantity} {item.vendor_line?.unit} • {t('review.unitPriceLabel')}:{' '}
                         {formatMoneyFromMinor(
                           item.vendor_line?.unit_price_minor ?? 0,
                           item.quotation.currency
@@ -353,7 +357,7 @@ export function ReviewQueueTable({
 
                     <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-1">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        Suggested Master BOQ Item
+                        {t('review.suggestedBoq')}
                       </div>
                       {item.suggested_boq ? (
                         <>
@@ -362,7 +366,7 @@ export function ReviewQueueTable({
                             {item.suggested_boq.description}
                           </p>
                           <p className="text-xs text-slate-400 font-mono">
-                            Unit: {item.suggested_boq.unit} • Est. Price:{' '}
+                            {t('review.unitLabel')}: {item.suggested_boq.unit} • {t('review.estPriceLabel')}:{' '}
                             {formatMoneyFromMinor(
                               item.suggested_boq.estimated_unit_price_minor,
                               item.quotation.currency
@@ -371,7 +375,7 @@ export function ReviewQueueTable({
                         </>
                       ) : (
                         <p className="text-xs text-slate-500 italic">
-                          No suggested Master BOQ item. Use Override or Run Matcher.
+                          {t('review.noSuggestion')}
                         </p>
                       )}
                     </div>
@@ -384,7 +388,7 @@ export function ReviewQueueTable({
                       type="text"
                       value={boqSearch}
                       onChange={(e) => setBoqSearch(e.target.value)}
-                      placeholder="Search Master BOQ items by code or description..."
+                      placeholder={t('review.searchBoqPlaceholder')}
                       className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
                     />
                     <div className="flex flex-wrap items-center gap-2">
@@ -393,7 +397,7 @@ export function ReviewQueueTable({
                         onChange={(e) => setSelectedBoqId(Number(e.target.value))}
                         className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
                       >
-                        <option value={0}>Select Master BOQ item...</option>
+                        <option value={0}>{t('review.selectBoqPlaceholder')}</option>
                         {filteredBoq.map((b) => (
                           <option key={b.id} value={b.id}>
                             {b.item_code} — {b.description} ({b.unit_of_measure})
@@ -410,7 +414,7 @@ export function ReviewQueueTable({
                           setOverrideOpenId(null);
                         }}
                       >
-                        Apply Override
+                        {t('review.applyOverride')}
                       </Button>
                     </div>
                   </div>
@@ -424,7 +428,7 @@ export function ReviewQueueTable({
       {totalPages > 1 && (
         <div className="flex items-center justify-between pt-2 text-xs text-slate-400">
           <span>
-            Page {page} of {totalPages} ({total} total items)
+            {t('review.pageOf', { page, totalPages, total })}
           </span>
           <div className="flex gap-2">
             <Button
@@ -434,7 +438,7 @@ export function ReviewQueueTable({
               disabled={page <= 1}
               onClick={() => onPageChange(page - 1)}
             >
-              Previous
+              {t('review.previous')}
             </Button>
             <Button
               type="button"
@@ -443,7 +447,7 @@ export function ReviewQueueTable({
               disabled={page >= totalPages}
               onClick={() => onPageChange(page + 1)}
             >
-              Next
+              {t('review.next')}
             </Button>
           </div>
         </div>
@@ -451,9 +455,9 @@ export function ReviewQueueTable({
 
       <ConfirmDialog
         open={bulkConfirmOpen}
-        title={REVIEW_MESSAGES.bulkApproveTitle}
-        description={`Approve ${selectedApprovable.length} selected match suggestion(s)?`}
-        confirmLabel={`Approve ${selectedApprovable.length}`}
+        title={t('review.bulkApproveTitle')}
+        description={t('review.bulkApproveDesc', { count: selectedApprovable.length })}
+        confirmLabel={t('review.bulkApproveConfirm', { count: selectedApprovable.length })}
         busy={busy}
         onConfirm={async () => {
           await onBulkApprove(selectedApprovable);

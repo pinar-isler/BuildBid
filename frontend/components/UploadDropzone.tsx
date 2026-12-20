@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useI18n } from '@/lib/i18n';
 import {
   ALLOWED_QUOTATION_EXTENSIONS,
   MAX_UPLOAD_BYTES,
@@ -26,12 +27,14 @@ export function UploadDropzone({
   multiple = true,
   allowedExtensions = ALLOWED_QUOTATION_EXTENSIONS,
   maxBytes = MAX_UPLOAD_BYTES,
-  label = 'Upload files',
+  label,
   helperText,
   accept,
   disabled = false,
   onValidationError,
 }: UploadDropzoneProps) {
+  const { t } = useI18n();
+  const effectiveLabel = label ?? t('dropzone.defaultLabel');
   const [error, setError] = useState<string | null>(null);
 
   const handleFileList = (list: FileList | null) => {
@@ -57,7 +60,7 @@ export function UploadDropzone({
 
   return (
     <div className="space-y-2">
-      <label className="block text-xs font-medium text-slate-300">{label}</label>
+      <label className="block text-xs font-medium text-slate-300">{effectiveLabel}</label>
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -76,7 +79,7 @@ export function UploadDropzone({
           disabled={disabled}
           accept={accept ?? allowedExtensions.join(',')}
           onChange={(e) => handleFileList(e.target.files)}
-          aria-label={label}
+          aria-label={effectiveLabel}
           className="block w-full text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-500/15 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-300 hover:file:bg-amber-500/25"
         />
         {helperText && <p className="mt-2 text-[11px] text-slate-500">{helperText}</p>}

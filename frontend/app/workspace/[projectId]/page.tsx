@@ -519,7 +519,7 @@ export default function ProjectWorkspacePage() {
                 aria-busy={smartMatchingAll || undefined}
                 className="inline-flex items-center justify-center shrink-0 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-3.5 py-2 text-xs font-semibold text-white transition"
               >
-                {smartMatchingAll ? <ButtonSpinner /> : 'Smart Match All'}
+                {smartMatchingAll ? <ButtonSpinner /> : t('ws.smartMatchAll')}
               </button>
             ) : null
           }
@@ -537,9 +537,9 @@ export default function ProjectWorkspacePage() {
 
       <ConfirmDialog
         open={confirmDeleteOpen}
-        title="Delete Tender"
-        description={`Delete tender "${project.title}" (${project.project_id}) and all its BOQ items, quotations, and Tapu records?`}
-        confirmLabel="Delete Tender"
+        title={t('ws.deleteTender')}
+        description={t('ws.deleteTenderDesc', { title: project.title, code: project.project_id })}
+        confirmLabel={t('ws.deleteTender')}
         busy={deleting}
         onConfirm={handleDeleteProject}
         onCancel={() => setConfirmDeleteOpen(false)}

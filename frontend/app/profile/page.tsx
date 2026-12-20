@@ -335,7 +335,7 @@ export default function ProfilePage() {
                       type="button"
                       onClick={() => void handleDeleteCompany(c.id)}
                       className="rounded-lg border border-red-900/50 bg-red-950/40 hover:bg-red-900/50 p-1.5 text-red-300"
-                      title="Remove company"
+                      title={t('profile.removeCompany')}
                     >
                       <Trash2 size={13} />
                     </button>

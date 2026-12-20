@@ -142,7 +142,7 @@ export function ContractorInventoryPanel({
           type="text"
           value={invCode}
           onChange={(e) => setInvCode(e.target.value)}
-          placeholder="Code (optional)"
+          placeholder={t('contractor.codePlaceholder')}
           className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
         />
         <input
@@ -158,7 +158,7 @@ export function ContractorInventoryPanel({
           required
           value={invUnit}
           onChange={(e) => setInvUnit(e.target.value)}
-          placeholder="Unit * (m2, kg, pcs)"
+          placeholder={t('contractor.unitPlaceholder')}
           className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
         />
         <input
@@ -176,7 +176,7 @@ export function ContractorInventoryPanel({
           aria-busy={saving || undefined}
           className="inline-flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
         >
-          {saving ? <ButtonSpinner /> : 'Add Material'}
+          {saving ? <ButtonSpinner /> : t('contractor.addMaterial')}
         </button>
         <input
           type="number"
@@ -184,28 +184,28 @@ export function ContractorInventoryPanel({
           min="0"
           value={invPrice}
           onChange={(e) => setInvPrice(e.target.value)}
-          placeholder="Unit price (optional)"
+          placeholder={`${t('common.price')} (${t('common.optional')})`}
           className="sm:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
         />
       </form>
 
       {loading ? (
-        <p className="text-xs text-slate-400 py-3">Loading inventory...</p>
+        <p className="text-xs text-slate-400 py-3">{t('common.loading')}</p>
       ) : inventory.length === 0 ? (
         <p className="text-xs text-slate-500 py-3">
-          Your warehouse table is empty. Add materials manually above or import a CSV file.
+          {t('contractor.inventorySubtitle')}
         </p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-slate-800 text-slate-400">
-                <th className="py-2 pr-3 font-medium">Code</th>
-                <th className="py-2 pr-3 font-medium">Material</th>
-                <th className="py-2 pr-3 font-medium">Unit</th>
-                <th className="py-2 pr-3 font-medium">Stock</th>
-                <th className="py-2 pr-3 font-medium">Unit Price</th>
-                <th className="py-2 pr-3 font-medium text-right">Action</th>
+                <th className="py-2 pr-3 font-medium">{t('common.code')}</th>
+                <th className="py-2 pr-3 font-medium">{t('common.description')}</th>
+                <th className="py-2 pr-3 font-medium">{t('common.unit')}</th>
+                <th className="py-2 pr-3 font-medium">{t('contractor.stockQty')}</th>
+                <th className="py-2 pr-3 font-medium">{t('common.price')}</th>
+                <th className="py-2 pr-3 font-medium text-right">{t('common.actions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
@@ -225,7 +225,7 @@ export function ContractorInventoryPanel({
                       onClick={() => void handleDeleteItem(it.id)}
                       className="text-red-300 hover:text-red-200 text-[11px] hover:underline disabled:opacity-50"
                     >
-                      {deletingId === it.id ? 'Removing...' : 'Remove'}
+                      {deletingId === it.id ? t('common.loading') : t('common.remove')}
                     </button>
                   </td>
                 </tr>

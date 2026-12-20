@@ -91,7 +91,7 @@ export default function AdminPage() {
       if (!res.ok) {
         setError(json?.error?.message || 'Failed to update role.');
       } else {
-        setMessage('User role updated.');
+        setMessage(tr('admin.roleUpdated'));
         await loadData();
       }
     } finally {
@@ -114,7 +114,7 @@ export default function AdminPage() {
       if (!res.ok) {
         setError(json?.error?.message || 'Failed to update account status.');
       } else {
-        setMessage('User status updated.');
+        setMessage(tr('admin.statusUpdated'));
         await loadData();
       }
     } finally {
@@ -135,7 +135,7 @@ export default function AdminPage() {
       if (!res.ok) {
         setError(json?.error?.message || 'Failed to delete user.');
       } else {
-        setMessage('User removed.');
+        setMessage(tr('admin.userRemoved'));
         await loadData();
       }
     } finally {
@@ -156,7 +156,7 @@ export default function AdminPage() {
       if (!res.ok) {
         setError(json?.error?.message || 'Failed to delete tender.');
       } else {
-        setMessage('Tender deleted.');
+        setMessage(tr('admin.tenderDeleted'));
         await loadData();
       }
     } finally {
@@ -215,7 +215,7 @@ export default function AdminPage() {
               <option value="ALL">{tr('common.all')}</option>
               <option value="ADMIN">{tr('role.ADMIN')}</option>
               <option value="LANDOWNER">{tr('role.LANDOWNER')}</option>
-              <option value="CONTRACTOR">CONTRACTOR</option>
+              <option value="CONTRACTOR">{tr('chat.roleContractor')}</option>
             </select>
           </div>
 
@@ -223,11 +223,11 @@ export default function AdminPage() {
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
                 <tr>
-                  <th className="px-4 py-3">User</th>
-                  <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Role</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-4 py-3">{tr('admin.colUser')}</th>
+                  <th className="px-4 py-3">{tr('admin.colEmail')}</th>
+                  <th className="px-4 py-3">{tr('admin.colRole')}</th>
+                  <th className="px-4 py-3">{tr('admin.colStatus')}</th>
+                  <th className="px-4 py-3 text-right">{tr('admin.colActions')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
@@ -242,9 +242,9 @@ export default function AdminPage() {
                         onChange={(e) => void handleRoleChange(u.id, e.target.value)}
                         className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white"
                       >
-                        <option value="ADMIN">ADMIN</option>
-                        <option value="LANDOWNER">LANDOWNER</option>
-                        <option value="CONTRACTOR">CONTRACTOR</option>
+                        <option value="ADMIN">{tr('role.ADMIN')}</option>
+                        <option value="LANDOWNER">{tr('role.LANDOWNER')}</option>
+                        <option value="CONTRACTOR">{tr('chat.roleContractor')}</option>
                       </select>
                     </td>
                     <td className="px-4 py-3">
@@ -253,7 +253,7 @@ export default function AdminPage() {
                           u.is_active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
                         }`}
                       >
-                        {u.is_active ? 'Active' : 'Inactive'}
+                        {u.is_active ? tr('admin.active') : tr('admin.inactive')}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right space-x-2">
@@ -262,14 +262,14 @@ export default function AdminPage() {
                         onClick={() => void handleStatusToggle(u.id, u.is_active)}
                         className="rounded border border-slate-700 px-2.5 py-1 text-xs hover:bg-slate-800 disabled:opacity-50"
                       >
-                        {u.is_active ? 'Deactivate' : 'Activate'}
+                        {u.is_active ? tr('admin.deactivate') : tr('admin.activate')}
                       </button>
                       <button
                         disabled={busy}
                         onClick={() => void handleDeleteUser(u.id)}
                         className="rounded border border-rose-500/40 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
                       >
-                        Delete
+                        {tr('common.delete')}
                       </button>
                     </td>
                   </tr>
@@ -285,11 +285,11 @@ export default function AdminPage() {
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
-                <th className="px-4 py-3">Code</th>
-                <th className="px-4 py-3">Title</th>
-                <th className="px-4 py-3">Client</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
+                <th className="px-4 py-3">{tr('admin.colCode')}</th>
+                <th className="px-4 py-3">{tr('admin.colTitle')}</th>
+                <th className="px-4 py-3">{tr('admin.colClient')}</th>
+                <th className="px-4 py-3">{tr('admin.colStatus')}</th>
+                <th className="px-4 py-3 text-right">{tr('admin.colActions')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
@@ -305,7 +305,7 @@ export default function AdminPage() {
                       onClick={() => void handleDeleteTender(t.id)}
                       className="rounded border border-rose-500/40 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
                     >
-                      Delete Tender
+                      {tr('admin.deleteTender')}
                     </button>
                   </td>
                 </tr>
@@ -318,23 +318,23 @@ export default function AdminPage() {
       {tab === 'system' && stats && (
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-xs text-slate-400">Total Users</div>
+            <div className="text-xs text-slate-400">{tr('admin.statTotalUsers')}</div>
             <div className="mt-1 text-2xl font-bold text-white">{stats.total_users}</div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-xs text-slate-400">Active Users</div>
+            <div className="text-xs text-slate-400">{tr('admin.statActiveUsers')}</div>
             <div className="mt-1 text-2xl font-bold text-emerald-400">{stats.active_users}</div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-xs text-slate-400">Tenders</div>
+            <div className="text-xs text-slate-400">{tr('admin.statTenders')}</div>
             <div className="mt-1 text-2xl font-bold text-amber-400">{stats.total_tenders}</div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-xs text-slate-400">Quotations</div>
+            <div className="text-xs text-slate-400">{tr('admin.statQuotations')}</div>
             <div className="mt-1 text-2xl font-bold text-blue-400">{stats.total_quotations}</div>
           </div>
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-            <div className="text-xs text-slate-400">Reconciliations</div>
+            <div className="text-xs text-slate-400">{tr('admin.statReconciliations')}</div>
             <div className="mt-1 text-2xl font-bold text-white">{stats.total_reconciliations}</div>
           </div>
         </section>

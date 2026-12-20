@@ -1,3 +1,7 @@
+'use client';
+
+import { useI18n, type TranslationKey } from '@/lib/i18n';
+
 interface StatusPillProps {
   status: string;
   className?: string;
@@ -33,11 +37,39 @@ function formatStatusLabel(raw: string): string {
   return raw;
 }
 
+const STATUS_KEY_MAP: Record<string, TranslationKey> = {
+  OPEN: 'status.OPEN',
+  READY: 'status.OPEN',
+  NEEDSVERIFICATION: 'status.OPEN',
+  DRAFT: 'status.DRAFT',
+  CLOSED: 'status.CLOSED',
+  AWARDED: 'status.AWARDED',
+  COMPLETED: 'status.COMPLETED',
+  SUBMITTED: 'status.SUBMITTED',
+  UNDERREVIEW: 'status.UNDER_REVIEW',
+  NOTSELECTED: 'status.NOT_SELECTED',
+  NEEDSREVIEW: 'status.NEEDS_REVIEW',
+  PENDINGREVIEW: 'status.PENDING_REVIEW',
+  AUTOMATCHED: 'status.AUTO_MATCHED',
+  DISCARDEDORUNCATALOGED: 'status.DISCARDED',
+  CANCELLED: 'status.CANCELLED',
+  CANCELED: 'status.CANCELLED',
+  EXTRACTIONREVIEW: 'status.EXTRACTION_REVIEW',
+  RECONCILIATIONREVIEW: 'status.RECONCILIATION_REVIEW',
+  AMBIGUOUS: 'status.AMBIGUOUS',
+  LOWCONFIDENCE: 'status.LOW_CONFIDENCE',
+  UNMATCHED: 'status.UNMATCHED',
+  MISSINGFIELDS: 'status.MISSING_FIELDS',
+};
+
 export function StatusPill({ status, className = '' }: StatusPillProps) {
-  const displayLabel = formatStatusLabel(status);
-  const key = String(displayLabel || '').replace(/[\s_-]+/g, '').toUpperCase();
+  const { t } = useI18n();
+  const rawLabel = formatStatusLabel(status);
+  const key = String(rawLabel || '').replace(/[\s_-]+/g, '').toUpperCase();
+  const translationKey = STATUS_KEY_MAP[key];
+  const displayLabel = translationKey ? t(translationKey) : rawLabel;
   const style =
-    STATUS_STYLE[String(displayLabel || '').trim().toUpperCase()] ||
+    STATUS_STYLE[String(rawLabel || '').trim().toUpperCase()] ||
     STATUS_STYLE[key] ||
     'bg-slate-800 text-slate-300 border-slate-700';
 

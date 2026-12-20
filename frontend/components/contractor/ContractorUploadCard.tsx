@@ -7,6 +7,7 @@ import { ButtonSpinner, Card, StatusPill } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { useCountdown } from '@/hooks/useCountdown';
 import { apiRequest } from '@/lib/api';
+import { useI18n } from '@/lib/i18n';
 import { ALLOWED_QUOTATION_EXTENSIONS, TENDER_MESSAGES } from '@/lib/messages';
 import type { TenderSummary } from '@/lib/types';
 
@@ -55,6 +56,7 @@ export function ContractorUploadCard({
   onSubmit,
   onValidationError,
 }: ContractorUploadCardProps) {
+  const { t } = useI18n();
   const [quoteFiles, setQuoteFiles] = useState<File[]>([]);
   const [prechecking, setPrechecking] = useState(false);
   const [precheckResult, setPrecheckResult] = useState<PrecheckResult | null>(null);
@@ -102,7 +104,7 @@ export function ContractorUploadCard({
         <div className="border-b border-slate-800 pb-4 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold text-white">
-              Upload Quotation — {selectedTender.title}
+              {t('upload.title')} — {selectedTender.title}
             </h2>
             <div className="flex items-center gap-2">
               <StatusPill status={selectedTender.status} />
@@ -122,7 +124,7 @@ export function ContractorUploadCard({
               rel="noopener noreferrer"
               className="text-xs font-medium text-amber-400 hover:text-amber-300 underline"
             >
-              Download Template CSV
+              {t('upload.templateCsv')}
             </a>
           </div>
         </div>
@@ -136,13 +138,13 @@ export function ContractorUploadCard({
         <div>
           <div className="flex items-center justify-between mb-1">
             <label htmlFor="contractor-company-select" className="block text-xs font-medium text-slate-400">
-              Contractor / Company Name
+              {t('contractor.companyLabel')}
             </label>
             <Link
               href="/profile"
               className="text-[11px] text-amber-400 hover:text-amber-300 transition"
             >
-              Manage Companies &amp; Logo
+              {t('upload.manageCompanies')}
             </Link>
           </div>
           <select
@@ -154,12 +156,12 @@ export function ContractorUploadCard({
             className="w-full rounded-xl border border-slate-700 bg-slate-950 disabled:opacity-60 px-4 py-2.5 text-sm text-white focus:border-blue-500 focus:outline-none"
           >
             {companies.length === 0 ? (
-              <option value="">No company configured — add one in Profile</option>
+              <option value="">{t('upload.noCompany')}</option>
             ) : (
               companies.map((c) => (
                 <option key={`${c.id}-${c.name}`} value={c.name}>
                   {c.name}
-                  {c.is_default ? ' (Default)' : ''}
+                  {c.is_default ? ` (${t('profile.defaultBadge')})` : ''}
                 </option>
               ))
             )}
@@ -175,8 +177,8 @@ export function ContractorUploadCard({
           multiple
           disabled={submissionsDisabled}
           allowedExtensions={ALLOWED_QUOTATION_EXTENSIONS}
-          label="Quotation Documents (.pdf, .png, .jpg, .jpeg, or .csv — select one or multiple)"
-          helperText="Up to 20 files, 25 MB each"
+          label={t('upload.docsLabel')}
+          helperText={t('dropzone.maxHelper')}
           onValidationError={onValidationError}
         />
 
@@ -185,10 +187,10 @@ export function ContractorUploadCard({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-semibold text-white">
-                  Warehouse Pre-Check ({inventoryCount} item{inventoryCount === 1 ? '' : 's'} in your inventory)
+                  {t('upload.precheckCount', { count: inventoryCount })}
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  Optional check of your first selected file against your material inventory before submitting.
+                  {t('upload.precheckHint')}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -198,7 +200,7 @@ export function ContractorUploadCard({
                   disabled={prechecking || submissionsDisabled}
                   className="inline-flex items-center justify-center rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-50 px-3.5 py-1.5 text-xs font-semibold text-white transition"
                 >
-                  {prechecking ? <ButtonSpinner /> : 'Check Against My Inventory'}
+                  {prechecking ? <ButtonSpinner /> : t('contractor.checkInventory')}
                 </button>
                 <button
                   type="button"
@@ -208,7 +210,7 @@ export function ContractorUploadCard({
                   }}
                   className="text-xs text-red-300 hover:underline px-2"
                 >
-                  Clear all
+                  {t('upload.clearAll')}
                 </button>
               </div>
             </div>
@@ -223,8 +225,12 @@ export function ContractorUploadCard({
                   }`}
                 >
                   {precheckResult.can_submit
-                    ? `All ${precheckResult.total_items} item(s) found in your warehouse table. Ready to submit!`
-                    : `${precheckResult.matched_count} of ${precheckResult.total_items} item(s) matched; ${precheckResult.missing_count} missing from your inventory.`}
+                    ? t('upload.precheckOk', { total: precheckResult.total_items })
+                    : t('upload.precheckPartial', {
+                        matched: precheckResult.matched_count,
+                        total: precheckResult.total_items,
+                        missing: precheckResult.missing_count,
+                      })}
                 </div>
                 {precheckResult.items.length > 0 && (
                   <div className="max-h-40 overflow-y-auto divide-y divide-slate-800 text-[11px]">
@@ -233,11 +239,11 @@ export function ContractorUploadCard({
                         <span className="text-slate-200 truncate">{item.raw_description}</span>
                         {item.in_inventory ? (
                           <span className="shrink-0 rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-emerald-300">
-                            In stock{item.matched_item_name ? ` (${item.matched_item_name})` : ''}
+                            {t('contractor.inStock')}{item.matched_item_name ? ` (${item.matched_item_name})` : ''}
                           </span>
                         ) : (
                           <span className="shrink-0 rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-amber-300">
-                            Missing
+                            {t('contractor.missing')}
                           </span>
                         )}
                       </div>
@@ -259,9 +265,9 @@ export function ContractorUploadCard({
             {submitting ? (
               <ButtonSpinner />
             ) : quoteFiles.length > 1 ? (
-              `Upload ${quoteFiles.length} Quotations`
+              t('quote.uploadMany', { count: quoteFiles.length })
             ) : (
-              'Upload Quotation Document'
+              t('upload.submitOne')
             )}
           </button>
         </div>

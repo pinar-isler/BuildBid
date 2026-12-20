@@ -124,16 +124,16 @@ export function QuotationListSection({
                     {reconcilingId === q.id ? (
                       <ButtonSpinner />
                     ) : isMatched ? (
-                      'Re-run Smart Match'
+                      t('ws.rerunSmartMatch')
                     ) : (
-                      'Run Smart Match'
+                      t('quote.runSmartMatch')
                     )}
                   </button>
                   <Link
                     href={`/reconcile/${q.id}`}
                     className="rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition"
                   >
-                    Inspect
+                    {t('common.inspect')}
                   </Link>
                   {confirmDeleteQuoteId === q.id ? (
                     <div className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-950/60 px-2.5 py-1.5">
@@ -147,7 +147,7 @@ export function QuotationListSection({
                         aria-busy={deletingQuoteId === q.id || undefined}
                         className="inline-flex items-center justify-center rounded-lg bg-red-600 hover:bg-red-500 disabled:opacity-50 px-2.5 py-1 text-[11px] font-semibold text-white"
                       >
-                        {deletingQuoteId === q.id ? <ButtonSpinner className="h-3 w-3" /> : 'Confirm'}
+                        {deletingQuoteId === q.id ? <ButtonSpinner className="h-3 w-3" /> : t('lifecycle.confirm')}
                       </button>
                       <button
                         type="button"
@@ -155,7 +155,7 @@ export function QuotationListSection({
                         disabled={deletingQuoteId === q.id}
                         className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[11px] text-slate-200"
                       >
-                        Cancel
+                        {t('common.cancel')}
                       </button>
                     </div>
                   ) : (
@@ -164,7 +164,7 @@ export function QuotationListSection({
                       onClick={() => setConfirmDeleteQuoteId(q.id)}
                       className="rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 px-3 py-2 text-xs font-semibold text-red-200 transition"
                     >
-                      Remove
+                      {t('common.remove')}
                     </button>
                   )}
                 </div>

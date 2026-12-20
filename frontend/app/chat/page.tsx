@@ -599,8 +599,8 @@ export default function ChatPage() {
             <div className="flex-1 flex items-center justify-center">
               <EmptyState
                 icon={<MessageSquare size={32} />}
-                title="Select a tender conversation"
-                description="Choose a thread on the left to message directly with the landowner or contractor for that tender."
+                title={tr('chat.selectPrompt')}
+                description={tr('chat.selectHint')}
               />
             </div>
           ) : (
@@ -618,11 +618,15 @@ export default function ChatPage() {
                           : 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
                       }`}
                     >
-                      {selectedThread.peer_role}
+                      {selectedThread.peer_role === 'LANDOWNER'
+                        ? tr('chat.roleLandowner')
+                        : selectedThread.peer_role === 'CONTRACTOR'
+                          ? tr('chat.roleContractor')
+                          : selectedThread.peer_role}
                     </span>
                     {selectedThread.is_archived && (
                       <span className="rounded px-2 py-0.5 text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 uppercase">
-                        Read-only
+                        {tr('chat.readOnly')}
                       </span>
                     )}
                   </div>
@@ -638,8 +642,8 @@ export default function ChatPage() {
                       type="text"
                       value={msgSearch}
                       onChange={(e) => setMsgSearch(e.target.value)}
-                      placeholder="Filter thread..."
-                      aria-label="Filter messages in thread"
+                      placeholder={tr('chat.filterThread')}
+                      aria-label={tr('chat.filterThread')}
                       className="w-28 bg-transparent text-[11px] text-white placeholder-slate-500 focus:outline-none"
                     />
                   </div>
@@ -647,8 +651,8 @@ export default function ChatPage() {
                     type="button"
                     onClick={() => void handleToggleMute()}
                     disabled={muting}
-                    aria-label={selectedThread.is_muted ? 'Unmute thread' : 'Mute thread'}
-                    title={selectedThread.is_muted ? 'Unmute notifications' : 'Mute notifications'}
+                    aria-label={selectedThread.is_muted ? tr('chat.unmute') : tr('chat.mute')}
+                    title={selectedThread.is_muted ? tr('chat.unmute') : tr('chat.mute')}
                     className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 p-1.5 text-slate-200 transition"
                   >
                     {selectedThread.is_muted ? <BellOff size={13} /> : <Bell size={13} />}
@@ -656,8 +660,8 @@ export default function ChatPage() {
                   <button
                     type="button"
                     onClick={() => void handleReportThread()}
-                    aria-label="Report conversation"
-                    title="Report conversation"
+                    aria-label={tr('chat.report')}
+                    title={tr('chat.report')}
                     className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 p-1.5 text-slate-300 transition"
                   >
                     <Flag size={13} />
@@ -667,15 +671,15 @@ export default function ChatPage() {
                     onClick={() => void handleToggleArchive()}
                     disabled={archiving}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition"
-                    title={selectedThread.is_archived ? 'Unarchive chat' : 'Archive chat'}
+                    title={selectedThread.is_archived ? tr('chat.unarchive') : tr('chat.archive')}
                   >
                     {selectedThread.is_archived ? (
                       <>
-                        <ArchiveRestore size={13} /> Unarchive
+                        <ArchiveRestore size={13} /> {tr('chat.unarchive')}
                       </>
                     ) : (
                       <>
-                        <Archive size={13} /> Archive
+                        <Archive size={13} /> {tr('chat.archive')}
                       </>
                     )}
                   </button>
@@ -684,9 +688,9 @@ export default function ChatPage() {
                     onClick={() => setConfirmDeleteOpen(true)}
                     disabled={deleting}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 disabled:opacity-50 px-2.5 py-1.5 text-xs font-medium text-red-200 transition"
-                    title="Delete chat history"
+                    title={tr('chat.deleteHistoryTitle')}
                   >
-                    <Trash2 size={13} /> Delete
+                    <Trash2 size={13} /> {tr('chat.delete')}
                   </button>
                 </div>
               </div>
@@ -708,16 +712,16 @@ export default function ChatPage() {
               >
                 {loadingOlder && (
                   <div className="flex justify-center pb-2">
-                    <Spinner label="Loading older messages..." />
+                    <Spinner label={tr('chat.loadingOlder')} />
                   </div>
                 )}
                 {loadingMessages ? (
                   <div className="flex justify-center py-8">
-                    <Spinner label="Loading messages..." />
+                    <Spinner label={tr('chat.loadingMessages')} />
                   </div>
                 ) : messages.length === 0 ? (
                   <p className="text-xs text-slate-500 text-center py-8">
-                    No messages yet. Say hello to start the conversation.
+                    {tr('chat.noMessages')}
                   </p>
                 ) : (
                   (() => {
@@ -767,20 +771,20 @@ export default function ChatPage() {
                           <div className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
                             <div className="flex items-center gap-1.5 mb-1 px-1">
                               <span className="text-[11px] font-medium text-slate-400">
-                                {isMine ? 'You' : m.sender_name}
+                                {isMine ? tr('chat.you') : m.sender_name}
                               </span>
                               <span className="text-[10px] text-slate-500">
                                 {formatTime(m.created_at)}
                               </span>
                               {m.edited_at && !m.deleted_at && (
-                                <span className="text-[10px] italic text-slate-500">edited</span>
+                                <span className="text-[10px] italic text-slate-500">{tr('chat.edited')}</span>
                               )}
                               {!m.deleted_at && (
                                 <span className="hidden group-hover:inline-flex items-center gap-1 ml-1">
                                   <button
                                     type="button"
                                     onClick={() => setReplyTo(m)}
-                                    title="Reply"
+                                    title={tr('chat.reply')}
                                     className="text-slate-500 hover:text-amber-300"
                                   >
                                     <Reply size={11} />
@@ -792,7 +796,7 @@ export default function ChatPage() {
                                         setEditingMsg(m);
                                         setDraft(m.body);
                                       }}
-                                      title="Edit message"
+                                      title={tr('chat.editMsg')}
                                       className="text-slate-500 hover:text-amber-300"
                                     >
                                       <Pencil size={11} />
@@ -802,7 +806,7 @@ export default function ChatPage() {
                                     <button
                                       type="button"
                                       onClick={() => void handleDeleteMessage(m)}
-                                      title="Delete message"
+                                      title={tr('chat.deleteMsg')}
                                       className="text-slate-500 hover:text-red-400"
                                     >
                                       <Trash2 size={11} />
@@ -825,7 +829,7 @@ export default function ChatPage() {
                                   {parent.sender_name}: {parent.body}
                                 </div>
                               )}
-                              {m.deleted_at ? 'This message was deleted' : renderSafeMessageText(m.body)}
+                              {m.deleted_at ? tr('chat.deletedPlaceholder') : renderSafeMessageText(m.body)}
                               {Array.isArray(m.attachments) && m.attachments.length > 0 && (
                                 <div className="mt-2 flex flex-wrap gap-1.5">
                                   {m.attachments.map((att) => (
@@ -851,7 +855,7 @@ export default function ChatPage() {
                 )}
                 {peerTyping && (
                   <div className="text-[11px] italic text-slate-400 px-1">
-                    {selectedThread.peer_name} is typing...
+                    {tr('chat.isTyping', { name: selectedThread.peer_name })}
                   </div>
                 )}
                 <div ref={bottomRef} />
@@ -859,7 +863,7 @@ export default function ChatPage() {
 
               {selectedThread.is_archived && (
                 <div className="mx-5 mt-3 rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 py-2 text-xs text-slate-300">
-                  This conversation is archived and read-only. You can still review history or delete it.
+                  {tr('chat.readOnlyNotice')}
                 </div>
               )}
 
@@ -868,17 +872,17 @@ export default function ChatPage() {
                   <div className="flex items-center gap-2 min-w-0">
                     {editingMsg && (
                       <span className="text-amber-300 font-medium truncate">
-                        Editing message: {editingMsg.body}
+                        {tr('chat.editingPrefix')} {editingMsg.body}
                       </span>
                     )}
                     {replyTo && !editingMsg && (
                       <span className="truncate">
-                        Replying to <strong className="text-amber-300">{replyTo.sender_name}</strong>: {replyTo.body}
+                        {tr('chat.replyingTo')} <strong className="text-amber-300">{replyTo.sender_name}</strong>: {replyTo.body}
                       </span>
                     )}
                     {attachments.length > 0 && (
                       <span className="text-emerald-300">
-                        {attachments.length} file(s) attached
+                        {tr('chat.filesAttached', { count: attachments.length })}
                       </span>
                     )}
                   </div>
@@ -890,7 +894,7 @@ export default function ChatPage() {
                       setAttachments([]);
                     }}
                     className="text-slate-400 hover:text-white"
-                    aria-label="Cancel reply or edit"
+                    aria-label={tr('chat.cancelReply')}
                   >
                     <X size={13} />
                   </button>
@@ -902,7 +906,7 @@ export default function ChatPage() {
                 className="p-4 border-t border-slate-800 bg-slate-900 flex items-end gap-2.5"
               >
                 <label
-                  title="Attach up to 3 files (PDF, PNG, JPG, CSV)"
+                  title={tr('chat.attachTitle')}
                   className="inline-flex items-center justify-center rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 p-2.5 text-slate-300 cursor-pointer transition"
                 >
                   <Paperclip size={14} />
@@ -935,8 +939,8 @@ export default function ChatPage() {
                   }}
                   placeholder={
                     selectedThread.is_archived
-                      ? 'Archived conversation (read-only)'
-                      : 'Write a message... (Enter to send, Shift+Enter for newline)'
+                      ? tr('chat.archivedPlaceholder')
+                      : tr('chat.messagePlaceholder')
                   }
                   className="flex-1 resize-none rounded-xl border border-slate-700 bg-slate-950 disabled:opacity-50 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
                 />
@@ -950,7 +954,7 @@ export default function ChatPage() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 px-4 py-2.5 text-xs font-semibold text-slate-950 transition"
                 >
                   <Send size={13} />
-                  {sending ? 'Sending...' : editingMsg ? 'Save' : 'Send'}
+                  {sending ? tr('common.sending') : editingMsg ? tr('common.save') : tr('common.send')}
                 </button>
               </form>
             </>
@@ -960,13 +964,13 @@ export default function ChatPage() {
 
       <ConfirmDialog
         open={confirmDeleteOpen}
-        title="Delete Chat"
+        title={tr('chat.deleteTitle')}
         description={
           selectedThread
-            ? `Permanently delete all messages in "${selectedThread.project_title}" with ${selectedThread.peer_name}?`
-            : 'Permanently delete all messages in this conversation?'
+            ? tr('chat.deleteDesc', { title: selectedThread.project_title, peer: selectedThread.peer_name })
+            : tr('chat.deleteDescFallback')
         }
-        confirmLabel="Delete Chat"
+        confirmLabel={tr('chat.deleteTitle')}
         busy={deleting}
         onConfirm={() => void handleDeleteChat()}
         onCancel={() => setConfirmDeleteOpen(false)}
