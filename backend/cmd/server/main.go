@@ -136,9 +136,11 @@ func main() {
 	}
 
 	config.ConnectDatabase()
-	services.MigrateExtractionCache(config.DB)
-	services.SeedInitialAdmin(config.DB)
-	services.SeedSampleTenders(config.DB)
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_STARTUP_MIGRATIONS")), "true") {
+		services.MigrateExtractionCache(config.DB)
+		services.SeedInitialAdmin(config.DB)
+		services.SeedSampleTenders(config.DB)
+	}
 
 	app := fiber.New(fiber.Config{
 		AppName:      "BuildBid API",

@@ -124,6 +124,13 @@ func ConnectDatabase() {
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
 
+	skipMigrations := strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_STARTUP_MIGRATIONS")), "true")
+	if skipMigrations {
+		DB = db
+		log.Println("Database connected (SKIP_STARTUP_MIGRATIONS=true; skipped AutoMigrate and index checks)")
+		return
+	}
+
 	hadEmailVerifiedCol := db.Migrator().HasColumn(&models.User{}, "email_verified_at")
 
 	if err := db.AutoMigrate(
