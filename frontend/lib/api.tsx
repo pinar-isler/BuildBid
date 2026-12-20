@@ -70,9 +70,23 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     let targetUrl = url;
     const extraHeaders: Record<string, string> = {};
 
-    // Bypass Vercel's 4.5 MB proxy limit for multipart uploads by sending directly to the backend
-    // with a short-lived bearer token obtained via the same-origin httpOnly cookie.
-    if (isFormData && DIRECT_API_BASE && typeof window !== 'undefined') {
+    // Bypass Vercel's 4.5 MB proxy limit only for large multipart uploads (> 4 MB)
+    // by sending directly to the backend with a short-lived bearer token obtained via the same-origin cookie.
+    let formDataBytes = 0;
+    if (isFormData && options?.body instanceof FormData) {
+      for (const value of options.body.values()) {
+        if (value instanceof Blob) {
+          formDataBytes += value.size;
+        }
+      }
+    }
+    const shouldDirectUpload =
+      isFormData &&
+      DIRECT_API_BASE &&
+      typeof window !== 'undefined' &&
+      formDataBytes > 4 * 1024 * 1024;
+
+    if (shouldDirectUpload) {
       try {
         const tokenRes = await fetch(`${API_BASE}/auth/upload-token`, {
           method: 'GET',
