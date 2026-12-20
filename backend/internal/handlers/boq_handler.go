@@ -16,6 +16,7 @@ import (
 	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm/clause"
 )
 
 // CreateBOQItemRequest defines the input payload for adding a single Master BOQ item.
@@ -63,6 +64,10 @@ func CreateBOQItem(c *fiber.Ctx) error {
 	}
 
 	if err := config.DB.Create(&item).Error; err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate") ||
+			strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return apperrors.Conflict("A BOQ item with this item code already exists in this tender.")
+		}
 		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
 	services.InvalidateMatrixCache(project.ID)
@@ -176,7 +181,25 @@ func UploadBOQCSV(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrValidationFailed)
 	}
 
-	if err := config.DB.Create(&items).Error; err != nil {
+	// Deduplicate by item_code within the same CSV so Postgres ON CONFLICT never updates a row twice.
+	deduped := make([]models.MasterBOQItem, 0, len(items))
+	idxByCode := make(map[string]int, len(items))
+	for _, it := range items {
+		if idx, exists := idxByCode[it.ItemCode]; exists {
+			deduped[idx] = it
+		} else {
+			idxByCode[it.ItemCode] = len(deduped)
+			deduped = append(deduped, it)
+		}
+	}
+	items = deduped
+
+	if err := config.DB.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "procurement_project_id"}, {Name: "item_code"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"description", "unit_of_measure", "estimated_quantity", "estimated_unit_price", "deleted_at", "updated_at",
+		}),
+	}).Create(&items).Error; err != nil {
 		return apperrors.Internal(messages.ErrBOQUploadFailed, err)
 	}
 	services.InvalidateMatrixCache(project.ID)
