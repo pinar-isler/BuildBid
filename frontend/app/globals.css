@@ -181,6 +181,12 @@ html.light header [role="dialog"] {
   color: var(--bb-text) !important;
 }
 
+header .absolute.right-0 .border-b.border-slate-800,
+html.light header .absolute.right-0 .border-b.border-slate-800 {
+  background-color: transparent !important;
+  border-color: var(--bb-border) !important;
+}
+
 header .absolute.right-0 .text-white,
 header .absolute.right-0 .text-slate-100,
 header .absolute.right-0 .text-slate-200,

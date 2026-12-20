@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import type { NotificationItem } from '@/lib/types';
 import { useI18n } from '@/lib/i18n';
 
@@ -16,6 +17,7 @@ interface NotificationBellProps {
   unreadCount: number;
   open: boolean;
   onToggle: () => void;
+  onClose?: () => void;
   onMarkRead: (id: number) => void;
   onMarkAllRead: () => void;
   onNavigate: (link: string) => void;
@@ -26,13 +28,38 @@ export function NotificationBell({
   unreadCount,
   open,
   onToggle,
+  onClose,
   onMarkRead,
   onMarkAllRead,
   onNavigate,
 }: NotificationBellProps) {
   const { t } = useI18n();
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open || !onClose) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open, onClose]);
+
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       <button
         type="button"
         onClick={onToggle}

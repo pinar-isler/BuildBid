@@ -299,6 +299,7 @@ export default function TopNav() {
                   unreadCount={unreadCount}
                   open={notifOpen}
                   onToggle={() => setNotifOpen((prev) => !prev)}
+                  onClose={() => setNotifOpen(false)}
                   onMarkRead={markRead}
                   onMarkAllRead={markAllRead}
                   onNavigate={(link) => {
