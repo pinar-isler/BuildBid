@@ -331,7 +331,7 @@ export default function ProjectWorkspacePage() {
   if (loading) {
     return (
       <main className="max-w-7xl mx-auto px-6 py-12 text-slate-400 text-sm">
-        Loading project workspace...
+        {t('loading.project')}
       </main>
     );
   }
@@ -340,7 +340,7 @@ export default function ProjectWorkspacePage() {
     return (
       <main className="max-w-7xl mx-auto px-6 py-12 space-y-4">
         <div className="rounded-xl border border-red-500/40 bg-red-950/50 p-4 text-sm text-red-200">
-          {toast?.message || 'Project not found'}
+          {toast?.message || t('ws.notFound')}
         </div>
         <Link href="/" className="text-sm text-amber-400 hover:underline">
           &larr; Back to Tenders

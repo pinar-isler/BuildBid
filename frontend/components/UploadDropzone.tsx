@@ -1,11 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useI18n } from '@/lib/i18n';
 import {
   ALLOWED_QUOTATION_EXTENSIONS,
   MAX_UPLOAD_BYTES,
-  validateUploadFile,
 } from '@/lib/messages';
 
 interface UploadDropzoneProps {
@@ -34,8 +33,30 @@ export function UploadDropzone({
   onValidationError,
 }: UploadDropzoneProps) {
   const { t } = useI18n();
+  const inputId = useId();
   const effectiveLabel = label ?? t('dropzone.defaultLabel');
   const [error, setError] = useState<string | null>(null);
+
+  const validateFile = (file: File): string | null => {
+    if (!file || file.size <= 0) {
+      return t('dropzone.errEmpty', { name: file?.name || 'file' });
+    }
+    if (file.size > maxBytes) {
+      return t('dropzone.errMaxSize', {
+        name: file.name,
+        mb: Math.round(maxBytes / (1024 * 1024)),
+      });
+    }
+    const lower = file.name.toLowerCase();
+    const hasAllowedExt = allowedExtensions.some((ext) => lower.endsWith(ext));
+    if (!hasAllowedExt) {
+      return t('dropzone.errFormat', {
+        name: file.name,
+        exts: allowedExtensions.join(', '),
+      });
+    }
+    return null;
+  };
 
   const handleFileList = (list: FileList | null) => {
     if (disabled) return;
@@ -44,7 +65,7 @@ export function UploadDropzone({
 
     const valid: File[] = [];
     for (const file of incoming) {
-      const msg = validateUploadFile(file, allowedExtensions, maxBytes);
+      const msg = validateFile(file);
       if (msg) {
         setError(msg);
         onValidationError?.(msg);
@@ -58,9 +79,18 @@ export function UploadDropzone({
     onFilesChange(multiple ? valid : valid.slice(0, 1));
   };
 
+  const selectionSummary =
+    files.length === 0
+      ? t('dropzone.noFileChosen')
+      : files.length === 1
+        ? files[0].name
+        : t('dropzone.filesSelected', { count: files.length });
+
   return (
     <div className="space-y-2">
-      <label className="block text-xs font-medium text-slate-300">{effectiveLabel}</label>
+      <label htmlFor={inputId} className="block text-xs font-medium text-slate-300">
+        {effectiveLabel}
+      </label>
       <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
@@ -74,15 +104,33 @@ export function UploadDropzone({
         }`}
       >
         <input
+          id={inputId}
           type="file"
           multiple={multiple}
           disabled={disabled}
           accept={accept ?? allowedExtensions.join(',')}
           onChange={(e) => handleFileList(e.target.files)}
           aria-label={effectiveLabel}
-          className="block w-full text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-500/15 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-300 hover:file:bg-amber-500/25"
+          className="sr-only"
         />
-        {helperText && <p className="mt-2 text-[11px] text-slate-500">{helperText}</p>}
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <label
+            htmlFor={inputId}
+            className={`inline-flex items-center rounded-lg bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-300 transition ${
+              disabled
+                ? 'cursor-not-allowed opacity-60'
+                : 'cursor-pointer hover:bg-amber-500/25'
+            }`}
+          >
+            {multiple ? t('dropzone.chooseFiles') : t('dropzone.chooseFile')}
+          </label>
+          <span className="max-w-full truncate text-xs text-slate-300">
+            {selectionSummary}
+          </span>
+        </div>
+        <p className="mt-2 text-[11px] text-slate-500">
+          {helperText ? `${helperText} • ${t('dropzone.dragHint')}` : t('dropzone.dragHint')}
+        </p>
       </div>
 
       {error && (

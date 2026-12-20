@@ -8,7 +8,7 @@ import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { useCountdown } from '@/hooks/useCountdown';
 import { apiRequest } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
-import { ALLOWED_QUOTATION_EXTENSIONS, TENDER_MESSAGES } from '@/lib/messages';
+import { ALLOWED_QUOTATION_EXTENSIONS } from '@/lib/messages';
 import type { TenderSummary } from '@/lib/types';
 
 interface PrecheckResult {
@@ -131,7 +131,7 @@ export function ContractorUploadCard({
 
         {submissionsDisabled && (
           <div className="rounded-xl border border-red-500/40 bg-red-950/50 px-4 py-3 text-xs text-red-200">
-            {TENDER_MESSAGES.submissionClosedOrExpired}
+            {t('lifecycle.submissionClosed')}
           </div>
         )}
 

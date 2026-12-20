@@ -131,14 +131,25 @@ export default function TitleDeedAnalysisPage() {
         onSubmit={handleUploadTapu}
         className="rounded-2xl border border-slate-800 bg-slate-900 p-6 flex flex-col sm:flex-row gap-3 items-center"
       >
-        <input
-          id="tapu-doc-file"
-          type="file"
-          required
-          accept=".pdf,.png,.jpg,.jpeg"
-          onChange={(e) => setTapuFile(e.target.files?.[0] || null)}
-          className="flex-1 w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-slate-300 file:mr-4 file:rounded-lg file:border-0 file:bg-amber-500 file:px-3 file:py-1.5 file:text-xs file:font-bold file:text-slate-950 hover:file:bg-amber-400"
-        />
+        <div className="flex-1 w-full rounded-xl border border-dashed border-slate-700 bg-slate-950 px-3 py-2 flex items-center gap-3 min-w-0">
+          <input
+            id="tapu-doc-file"
+            type="file"
+            required
+            accept=".pdf,.png,.jpg,.jpeg"
+            onChange={(e) => setTapuFile(e.target.files?.[0] || null)}
+            className="sr-only"
+          />
+          <label
+            htmlFor="tapu-doc-file"
+            className="shrink-0 cursor-pointer rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition"
+          >
+            {t('dropzone.chooseFile')}
+          </label>
+          <span className="truncate text-sm text-slate-300">
+            {tapuFile ? tapuFile.name : t('dropzone.noFileChosen')}
+          </span>
+        </div>
         <button
           type="submit"
           disabled={uploading || !tapuFile}

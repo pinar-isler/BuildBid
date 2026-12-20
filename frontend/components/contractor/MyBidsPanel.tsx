@@ -6,7 +6,6 @@ import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { apiRequest } from '@/lib/api';
 import { formatMoneyFromMinor } from '@/lib/format';
 import { useI18n, type TranslationKey } from '@/lib/i18n';
-import { TENDER_MESSAGES } from '@/lib/messages';
 import type { MyBidItem } from '@/lib/types';
 
 const STATE_FILTERS: Array<{ value: string; labelKey: TranslationKey }> = [
@@ -115,7 +114,7 @@ export function MyBidsPanel() {
       {receiptInfo && (
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-100 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="font-semibold">Receipt: {receiptInfo.quotation_id} ({receiptInfo.line_count} lines)</p>
+            <p className="font-semibold">{t('bids.receiptSummary', { id: receiptInfo.quotation_id, count: receiptInfo.line_count })}</p>
             <p className="font-mono text-[10px] text-emerald-300 break-all">
               SHA-256: {receiptInfo.receipt_sha256}
             </p>
@@ -125,7 +124,7 @@ export function MyBidsPanel() {
             onClick={() => setReceiptInfo(null)}
             className="text-emerald-300 hover:text-white underline text-[11px]"
           >
-            Dismiss
+            {t('bids.dismiss')}
           </button>
         </div>
       )}
@@ -133,7 +132,7 @@ export function MyBidsPanel() {
       {loading ? (
         <p className="text-xs text-slate-400">{t('bids.loading')}</p>
       ) : bids.length === 0 ? (
-        <EmptyState title={t('bids.empty')} description={TENDER_MESSAGES.myBidsEmpty} />
+        <EmptyState title={t('bids.empty')} description={t('bids.emptyDesc')} />
       ) : (
         <div className="space-y-3">
           {bids.map((b) => (
