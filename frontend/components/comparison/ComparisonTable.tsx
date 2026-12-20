@@ -156,8 +156,8 @@ export function ComparisonTable({
               <th className="px-6 py-3">{t('matrix.colBoq')}</th>
               <th className="px-6 py-3">{t('matrix.colQtyUnit')}</th>
               <th className="px-6 py-3">{t('matrix.colBaseline')}</th>
-              {vendorNames.map((vendor) => (
-                <th key={vendor} className="px-6 py-3">
+              {vendorNames.map((vendor, vIdx) => (
+                <th key={`${vendor}-${vIdx}`} className="px-6 py-3">
                   {vendor}
                 </th>
               ))}
@@ -180,24 +180,25 @@ export function ComparisonTable({
                     maximumFractionDigits: 2,
                   })}
                 </td>
-                {vendorNames.map((vendor) => {
+                {vendorNames.map((vendor, vIdx) => {
+                  const colKey = `${vendor}-${vIdx}`;
                   const cell = row.vendor_bids.find((v) => v.vendor_name === vendor);
                   if (cell?.is_pending || cell?.status === 'pending') {
                     return (
-                      <td key={vendor} className="px-6 py-4 font-mono font-semibold text-amber-600">
+                      <td key={colKey} className="px-6 py-4 font-mono font-semibold text-amber-600">
                         {t('matrix.cellPending')}
                       </td>
                     );
                   }
                   if (!cell || cell.is_omitted) {
                     return (
-                      <td key={vendor} className="px-6 py-4 font-mono font-semibold text-red-600">
+                      <td key={colKey} className="px-6 py-4 font-mono font-semibold text-red-600">
                         {t('matrix.cellOmitted')}
                       </td>
                     );
                   }
                   return (
-                    <td key={vendor} className="px-6 py-4 font-mono text-gray-900">
+                    <td key={colKey} className="px-6 py-4 font-mono text-gray-900">
                       <span className="font-semibold text-gray-900">
                         {currencySymbol}
                         {cell.quoted_unit_price.toLocaleString(undefined, {
