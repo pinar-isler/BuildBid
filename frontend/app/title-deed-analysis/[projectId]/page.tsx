@@ -27,6 +27,13 @@ interface TitleDeedRecord {
   sheet_no: string;
   total_area_m2: number;
   land_use_type: string;
+  extraction_status?: string;
+  ownership_status?: string;
+  allocated_pct?: number;
+  unallocated_area_m2?: number;
+  is_human_verified?: boolean;
+  validation_warnings?: string;
+  revision_number?: number;
   shareholder_equities?: ShareholderEquity[];
 }
 
@@ -161,20 +168,93 @@ export default function TitleDeedAnalysisPage() {
       </form>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+      {record && (() => {
+        const shares = record.shareholder_equities || [];
+        let fallbackPct = 0;
+        for (const sh of shares) {
+          const parts = String(sh.share_fraction || '').split('/');
+          if (parts.length === 2) {
+            const n = Number(parts[0]);
+            const d = Number(parts[1]);
+            if (Number.isFinite(n) && Number.isFinite(d) && d > 0) {
+              fallbackPct += (n / d) * 100;
+            }
+          }
+        }
+        const allocatedPct =
+          typeof record.allocated_pct === 'number' && record.allocated_pct > 0
+            ? record.allocated_pct
+            : Math.round(fallbackPct * 100) / 100;
+        const ownershipStatus =
+          record.ownership_status && record.ownership_status !== 'UNKNOWN'
+            ? record.ownership_status
+            : shares.length === 0
+              ? 'UNALLOCATED'
+              : Math.abs(allocatedPct - 100) < 0.01
+                ? 'COMPLETE'
+                : 'INCOMPLETE';
+        const unallocatedArea =
+          typeof record.unallocated_area_m2 === 'number' && record.ownership_status
+            ? record.unallocated_area_m2
+            : Math.max(0, Math.round(Number(record.total_area_m2 || 0) * (1 - allocatedPct / 100) * 100) / 100);
+        const isCleanComplete =
+          ownershipStatus === 'COMPLETE' &&
+          !record.validation_warnings &&
+          record.extraction_status !== 'NeedsReview';
+
+        return (
+          <div
+            className={`rounded-xl border px-4 py-3 text-xs space-y-1 ${
+              isCleanComplete
+                ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
+                : 'border-amber-500/40 bg-amber-950/40 text-amber-200'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2 font-semibold">
+              <span>Status: {record.extraction_status || 'Extracted'}</span>
+              <span>•</span>
+              <span>
+                Ownership: {ownershipStatus} ({allocatedPct.toFixed(2)}% allocated)
+              </span>
+              {unallocatedArea > 0 && (
+                <>
+                  <span>•</span>
+                  <span>Unallocated: {unallocatedArea.toLocaleString()} m²</span>
+                </>
+              )}
+              <span>•</span>
+              <span>{record.is_human_verified ? 'Human Verified' : 'AI Extracted (Pending Verification)'}</span>
+              {record.revision_number ? <span>• Rev #{record.revision_number}</span> : null}
+            </div>
+            {record.validation_warnings && <p>{record.validation_warnings}</p>}
+          </div>
+        );
+      })()}
+
+      <div className="grid grid-cols-2 sm:grid-cols-6 gap-4">
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-[11px] uppercase text-slate-400">{t('tapu.cityDistrict')}</p>
           <p className="text-base font-bold text-white mt-1">
             {record ? `${record.province} / ${record.district}` : '-'}
           </p>
+          {record?.neighborhood && (
+            <p className="text-xs text-slate-400 mt-0.5">{record.neighborhood}</p>
+          )}
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-[11px] uppercase text-slate-400">{t('tapu.block')}</p>
-          <p className="text-base font-bold text-white mt-1">{record?.block_no || '-'}</p>
+          <p className="text-base font-bold text-white mt-1 font-mono">{record?.block_no || '-'}</p>
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-[11px] uppercase text-slate-400">{t('tapu.parcel')}</p>
-          <p className="text-base font-bold text-white mt-1">{record?.parcel_no || '-'}</p>
+          <p className="text-base font-bold text-white mt-1 font-mono">{record?.parcel_no || '-'}</p>
+        </div>
+        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+          <p className="text-[11px] uppercase text-slate-400">Sheet / Land Use</p>
+          <p className="text-base font-bold text-white mt-1 font-mono">{record?.sheet_no || '-'}</p>
+          {record?.land_use_type && (
+            <p className="text-xs text-slate-400 mt-0.5">{record.land_use_type}</p>
+          )}
         </div>
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-[11px] uppercase text-slate-400">{t('tapu.totalArea')}</p>

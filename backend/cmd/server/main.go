@@ -131,8 +131,14 @@ func main() {
 	if _, err := services.GetJWTSecret(); err != nil {
 		log.Fatalf("Startup failed: %v", err)
 	}
+	if err := services.ValidateDeploymentConfig(); err != nil {
+		log.Fatalf("Startup failed: %v", err)
+	}
 	if err := services.ValidateSMTPConfig(); err != nil {
 		log.Fatalf("Startup failed: %v", err)
+	}
+	if err := services.ValidateAIProviderConfig(); err != nil {
+		log.Printf("Startup notice: AI extraction provider not active (%v). Manual entry and CSV uploads remain available.", err)
 	}
 
 	config.ConnectDatabase()

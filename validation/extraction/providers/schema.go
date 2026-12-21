@@ -64,7 +64,9 @@ func allowUnavailable(schema schemaMembers, nullable bool) (json.RawMessage, err
 		if err != nil {
 			return nil, err
 		}
+		propNames := make([]string, 0, len(properties))
 		for i := range properties {
+			propNames = append(propNames, properties[i].name)
 			member, err := readMembers(properties[i].value)
 			if err != nil {
 				return nil, err
@@ -75,6 +77,14 @@ func allowUnavailable(schema schemaMembers, nullable bool) (json.RawMessage, err
 			}
 		}
 		schema.setValue("properties", properties.encode())
+		// Ensure nullable optional fields like nationalId are still emitted by structured-output decoders
+		// (as string or null) rather than silently skipped by Gemini/OpenAI.
+		if schema.value("required") != nil && slices.Contains(propNames, "nationalId") {
+			reqBytes, reqErr := json.Marshal(propNames)
+			if reqErr == nil {
+				schema.setValue("required", reqBytes)
+			}
+		}
 	case "array":
 		items, err := readMembers(schema.value("items"))
 		if err != nil {

@@ -213,6 +213,16 @@ export default function ComparisonMatrixPage() {
           {t('matrix.mixedTaxWarning')}
         </div>
       )}
+      {matrix?.has_currency_mismatch && (
+        <div className="rounded-xl border border-red-500/40 bg-red-950/40 px-4 py-2.5 text-xs text-red-200">
+          One or more vendor quotations use a different or unknown currency than the tender currency ({matrix.currency}). Cross-currency bids are excluded from lowest-price rankings.
+        </div>
+      )}
+      {matrix?.has_uncomparable_tax && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-2.5 text-xs text-amber-200">
+          One or more VAT-inclusive bids do not specify a VAT rate and are flagged as not directly comparable.
+        </div>
+      )}
 
       <ComparisonTable
         projectId={projectId}

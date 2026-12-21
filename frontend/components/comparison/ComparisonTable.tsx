@@ -52,27 +52,71 @@ export function VendorSummaryCards({
                   {t('matrix.coverage', { pct: s.coverage_pct.toFixed(0) })}
                 </span>
               )}
+              {typeof s.quantity_coverage_pct === 'number' && (
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-semibold ${
+                    s.quantity_coverage_pct < 99.5
+                      ? 'border-amber-500/40 bg-amber-950/50 text-amber-300'
+                      : 'border-slate-700 bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  Qty: {s.quantity_coverage_pct.toFixed(0)}%
+                </span>
+              )}
               {s.tax_mode && s.tax_mode !== 'none' && (
                 <span
                   className={`rounded border px-1.5 py-0.5 font-semibold ${
-                    s.tax_mode === 'mixed'
+                    s.tax_mode === 'mixed' || s.tax_comparable === false
                       ? 'border-amber-500/40 bg-amber-950/50 text-amber-300'
                       : 'border-slate-700 bg-slate-800 text-slate-300'
                   }`}
                 >
                   {s.tax_mode === 'included'
-                    ? t('matrix.vatIncl')
+                    ? s.tax_comparable === false
+                      ? 'VAT Incl. (Rate Unknown)'
+                      : t('matrix.vatIncl')
                     : s.tax_mode === 'excluded'
                       ? t('matrix.vatExcl')
                       : t('matrix.mixedVat')}
                 </span>
               )}
-              {s.currency_mismatch && (
+              {(s.currency_mismatch || s.currency_unknown) && (
                 <span className="rounded border border-red-500/40 bg-red-950/50 px-1.5 py-0.5 text-red-300 font-semibold">
-                  {t('matrix.currencyMismatch', { currency: s.currency || '' })}
+                  {s.currency_unknown
+                    ? 'Currency Unknown'
+                    : t('matrix.currencyMismatch', { currency: s.currency || '' })}
+                </span>
+              )}
+              {(s.incompatible_unit_count ?? 0) > 0 && (
+                <span className="rounded border border-red-500/40 bg-red-950/50 px-1.5 py-0.5 text-red-300 font-semibold">
+                  {s.incompatible_unit_count} unit mismatch
+                </span>
+              )}
+              {s.is_comparable_rankable === false && (
+                <span className="rounded border border-amber-500/40 bg-amber-950/50 px-1.5 py-0.5 text-amber-200 font-semibold">
+                  Not directly comparable
                 </span>
               )}
             </div>
+            {typeof s.normalized_scope_total === 'number' &&
+              s.normalized_scope_total > 0 &&
+              Math.abs(s.normalized_scope_total - (s.total_evaluated_amount ?? 0)) > 0.5 && (
+                <div className="text-[11px] text-slate-400">
+                  Full-BOQ Scope Est.:{' '}
+                  <span className="font-mono text-slate-200">
+                    {currencySymbol}
+                    {s.normalized_scope_total.toLocaleString(undefined, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                </div>
+              )}
+            {s.financial_warning && (
+              <div className="rounded border border-amber-500/40 bg-amber-950/40 px-2 py-1 text-[11px] text-amber-200">
+                {s.financial_warning}
+              </div>
+            )}
             <div className="flex items-center justify-between text-xs gap-2">
               <span
                 className={
@@ -197,27 +241,63 @@ export function ComparisonTable({
                       </td>
                     );
                   }
+                  const displayPrice =
+                    typeof cell.normalized_unit_price_excl_vat === 'number' &&
+                    cell.normalized_unit_price_excl_vat > 0 &&
+                    cell.tax_comparable !== false
+                      ? cell.normalized_unit_price_excl_vat
+                      : cell.quoted_unit_price;
                   return (
                     <td key={colKey} className="px-6 py-4 font-mono text-gray-900">
-                      <span className="font-semibold text-gray-900">
-                        {currencySymbol}
-                        {cell.quoted_unit_price.toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </span>
-                      <span className="text-xs text-gray-500 ml-1">
-                        (
-                        {cell.variance_percent > 0
-                          ? `+${cell.variance_percent.toFixed(1)}%`
-                          : `${cell.variance_percent.toFixed(1)}%`}
-                        )
-                      </span>
-                      {cell.is_lowest && (
-                        <span className="text-xs text-emerald-600 ml-2 font-bold inline-flex items-center">
-                          <Star size={12} className="fill-emerald-600 mr-0.5" /> {t('matrix.cellLowest')}
+                      <div>
+                        <span className="font-semibold text-gray-900">
+                          {currencySymbol}
+                          {displayPrice.toLocaleString(undefined, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
                         </span>
-                      )}
+                        <span className="text-xs text-gray-500 ml-1">
+                          (
+                          {cell.variance_percent > 0
+                            ? `+${cell.variance_percent.toFixed(1)}%`
+                            : `${cell.variance_percent.toFixed(1)}%`}
+                          )
+                        </span>
+                        {cell.is_lowest && (
+                          <span className="text-xs text-emerald-600 ml-2 font-bold inline-flex items-center">
+                            <Star size={12} className="fill-emerald-600 mr-0.5" /> {t('matrix.cellLowest')}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1 mt-1 text-[10px]">
+                        {cell.is_tax_included && cell.tax_comparable !== false && (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">
+                            Excl. VAT (quoted {currencySymbol}
+                            {cell.quoted_unit_price.toFixed(2)})
+                          </span>
+                        )}
+                        {cell.tax_comparable === false && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800 font-semibold">
+                            VAT rate unknown
+                          </span>
+                        )}
+                        {cell.is_partially_quoted && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800 font-semibold">
+                            Qty {cell.quantity_coverage_pct?.toFixed(0)}% (missing {cell.missing_quantity?.toFixed(1)})
+                          </span>
+                        )}
+                        {cell.unit_incompatible && (
+                          <span className="rounded bg-red-100 px-1.5 py-0.5 text-red-700 font-semibold">
+                            Unit incompatible
+                          </span>
+                        )}
+                        {cell.has_duplicate_lines && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">
+                            Duplicate lines
+                          </span>
+                        )}
+                      </div>
                     </td>
                   );
                 })}

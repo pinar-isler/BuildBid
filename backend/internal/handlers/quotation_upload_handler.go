@@ -52,6 +52,9 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrFileRequired)
 	}
 
+	enforceInventory := strings.EqualFold(strings.TrimSpace(c.FormValue("enforce_inventory")), "true") ||
+		strings.EqualFold(strings.TrimSpace(c.Query("enforce_inventory")), "true")
+
 	res, appErr := processSingleQuotationUpload(
 		c.UserContext(),
 		config.DB,
@@ -61,6 +64,7 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 		fileHeader,
 		c.FormValue("vendor_name"),
 		c.FormValue("submission_date"),
+		enforceInventory,
 	)
 	if appErr != nil {
 		return appErr
@@ -68,15 +72,17 @@ func UploadQuotationFile(c *fiber.Ctx) error {
 
 	if res.Cached {
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{
-			"cached":    true,
-			"quotation": res.Quotation,
+			"cached":               true,
+			"quotation":            res.Quotation,
+			"inventory_validation": res.InventoryValidation,
 		})
 	}
 
 	return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-		"cached":          false,
-		"auto_reconciled": res.AutoReconciled,
-		"quotation":       res.Quotation,
+		"cached":               false,
+		"auto_reconciled":      res.AutoReconciled,
+		"quotation":            res.Quotation,
+		"inventory_validation": res.InventoryValidation,
 	})
 }
 
@@ -89,6 +95,7 @@ func processSingleQuotationUpload(
 	fileHeader *multipart.FileHeader,
 	requestedVendorName string,
 	submissionDateRaw string,
+	enforceInventory bool,
 ) (*BatchQuotationFileResult, *apperrors.AppError) {
 	if fileHeader == nil || fileHeader.Size <= 0 || fileHeader.Size > defaultUploadMaxBytes {
 		return nil, apperrors.BadRequest("Uploaded file size is invalid or exceeds limit")
@@ -112,12 +119,18 @@ func processSingleQuotationUpload(
 
 	fileHash := validated.SHA256
 
-	// Return cached quotation if identical document was already uploaded to this project,
-	// while backfilling a missing owner notification if none exists yet.
+	// Return cached quotation ONLY if the SAME submitter already uploaded this identical document
+	// to this project (and did not withdraw it), preventing cross-contractor data leaks (TEN-03).
 	var existingQuotation models.VendorQuotation
-	if err := db.Preload("QuotationItems").
-		Where("procurement_project_id = ? AND document_hash_sha256 = ?", project.ID, fileHash).
-		First(&existingQuotation).Error; err == nil {
+	dupQuery := db.Preload("QuotationItems").
+		Where("procurement_project_id = ? AND document_hash_sha256 = ? AND COALESCE(UPPER(bid_status), '') <> ?",
+			project.ID, fileHash, models.QuotationStatusWithdrawn)
+	if role == models.RoleContractor {
+		dupQuery = dupQuery.Where("contractor_id = ? OR submitted_by_user_id = ?", userID, userID)
+	} else {
+		dupQuery = dupQuery.Where("submitted_by_user_id = ?", userID)
+	}
+	if err := dupQuery.First(&existingQuotation).Error; err == nil {
 		if notifyErr := ensureOwnerNotificationForQuotation(project, &existingQuotation); notifyErr != nil {
 			return nil, apperrors.Internal("Failed to deliver quotation notification", notifyErr)
 		}
@@ -154,6 +167,14 @@ func processSingleQuotationUpload(
 	}
 
 	var totalAmount int64
+	var calcSubtotal int64
+	var calcGrandTotal int64
+	var printedSubtotal, vatMinor, printedGrand *int64
+	var discountMinor int64
+	var discountPct, taxRatePct *float64
+	var finDiscrepancy int64
+	var finWarning string
+	var quoteCurrency string
 	var qItems []models.QuotationItem
 	extractionStatus := "Completed"
 	subDate := parseSubmissionTime(submissionDate)
@@ -170,15 +191,42 @@ func processSingleQuotationUpload(
 			return nil, parseErr.ToAppError()
 		}
 		qItems = make([]models.QuotationItem, 0, len(parsedItems))
+		finLines := make([]services.FinancialLineInput, 0, len(parsedItems))
 		for _, p := range parsedItems {
-			totalAmount += services.LineTotalMinor(p.Quantity, p.UnitPrice)
+			if quoteCurrency == "" && p.Currency != "" {
+				quoteCurrency = p.Currency
+			}
+			if taxRatePct == nil && p.TaxRatePct != nil {
+				taxRatePct = p.TaxRatePct
+			}
 			qItems = append(qItems, models.QuotationItem{
-				RawDescription:  p.Description,
-				Quantity:        p.Quantity,
-				UnitOfMeasure:   p.Unit,
-				QuotedUnitPrice: p.UnitPrice,
-				IsTaxIncluded:   p.IsTaxIncluded,
+				RawDescription:          p.Description,
+				Quantity:                p.Quantity,
+				UnitOfMeasure:           p.Unit,
+				QuotedUnitPrice:         p.UnitPrice,
+				ExtractedLineTotalMinor: p.ExtractedLineTotalMinor,
+				IsTaxIncluded:           p.IsTaxIncluded,
+				TaxRatePct:              p.TaxRatePct,
 			})
+			finLines = append(finLines, services.FinancialLineInput{
+				Description:             p.Description,
+				Quantity:                p.Quantity,
+				UnitPriceMinor:          p.UnitPrice,
+				ExtractedLineTotalMinor: p.ExtractedLineTotalMinor,
+				IsTaxIncluded:           p.IsTaxIncluded,
+			})
+		}
+		finRes := services.ReconcileQuotationFinancials(services.FinancialReconciliationInput{
+			Lines:      finLines,
+			TaxRatePct: taxRatePct,
+		})
+		calcSubtotal = finRes.CalculatedSubtotalMinor
+		calcGrandTotal = finRes.CalculatedGrandTotalMinor
+		totalAmount = calcSubtotal
+		finDiscrepancy = finRes.DiscrepancyMinor
+		finWarning = strings.Join(finRes.Warnings, "; ")
+		if finRes.NeedsReview {
+			extractionStatus = "NeedsReview"
 		}
 
 	case ".pdf", ".png", ".jpeg":
@@ -199,15 +247,28 @@ func processSingleQuotationUpload(
 			subDate = extracted.QuotationDate
 		}
 		extractionStatus = normalizeExtractionStatus(extracted.Status)
+		quoteCurrency = strings.ToUpper(strings.TrimSpace(extracted.Currency))
+		taxRatePct = extracted.TaxRatePct
+		printedSubtotal = extracted.PrintedSubtotalMinor
+		calcSubtotal = extracted.CalculatedSubtotalMinor
+		discountMinor = extracted.DiscountMinor
+		discountPct = extracted.DiscountPct
+		vatMinor = extracted.VATAmountMinor
+		printedGrand = extracted.PrintedGrandTotalMinor
+		calcGrandTotal = extracted.CalculatedGrandTotalMinor
+		finDiscrepancy = extracted.FinancialDiscrepancyMinor
+		finWarning = extracted.FinancialWarning
 		totalAmount = extracted.TotalMinor
 		qItems = make([]models.QuotationItem, 0, len(extracted.Items))
 		for _, it := range extracted.Items {
 			qItems = append(qItems, models.QuotationItem{
-				RawDescription:  services.NeutralizeSpreadsheetCell(it.RawDescription),
-				Quantity:        it.Quantity,
-				UnitOfMeasure:   services.NeutralizeSpreadsheetCell(it.UnitOfMeasure),
-				QuotedUnitPrice: it.QuotedUnitPriceMinor,
-				IsTaxIncluded:   it.IsTaxIncluded,
+				RawDescription:          services.NeutralizeSpreadsheetCell(it.RawDescription),
+				Quantity:                it.Quantity,
+				UnitOfMeasure:           services.NeutralizeSpreadsheetCell(it.UnitOfMeasure),
+				QuotedUnitPrice:         it.QuotedUnitPriceMinor,
+				ExtractedLineTotalMinor: it.ExtractedLineTotalMinor,
+				IsTaxIncluded:           it.IsTaxIncluded,
+				TaxRatePct:              it.TaxRatePct,
 			})
 		}
 
@@ -215,10 +276,23 @@ func processSingleQuotationUpload(
 		_ = os.Remove(storedPath)
 		return nil, apperrors.BadRequest("Unsupported file format. Please upload a .pdf, .png, .jpg, or .csv vendor quotation")
 	}
+	if quoteCurrency == "" {
+		quoteCurrency = strings.ToUpper(strings.TrimSpace(project.Currency))
+	}
 
 	if vendorName == "" {
 		_ = os.Remove(storedPath)
 		return nil, apperrors.BadRequest("vendor_name is required")
+	}
+
+	var invReport *services.InventoryValidationReport
+	if role == models.RoleContractor {
+		var invErr *apperrors.AppError
+		invReport, invErr = evaluateContractorInventoryForSubmission(db, userID, qItems, enforceInventory)
+		if invErr != nil {
+			_ = os.Remove(storedPath)
+			return nil, invErr
+		}
 	}
 
 	submitterID := userID
@@ -232,18 +306,44 @@ func processSingleQuotationUpload(
 	autoReconciledCount := 0
 	var createdQuotation models.VendorQuotation
 	txErr := db.Transaction(func(tx *gorm.DB) error {
+		// TEN-02: re-check tender status & deadline atomically inside the transaction before accepting.
+		var freshProject models.ProcurementProject
+		if err := tx.First(&freshProject, project.ID).Error; err != nil {
+			return err
+		}
+		if appErr := enforceTenderAcceptsSubmissions(&freshProject, time.Now().UTC()); appErr != nil {
+			return appErr
+		}
+
+		// Unique quotation_id per submitter+hash so two contractors uploading identical files never collide (TEN-03).
+		qidSuffix := fileHash[:8]
+		if role == models.RoleContractor {
+			qidSuffix = fmt.Sprintf("%s-U%d", fileHash[:8], userID)
+		}
 		createdQuotation = models.VendorQuotation{
-			ProcurementProjectID: project.ID,
-			ContractorID:         contractorID,
-			SubmittedByUserID:    &submitterID,
-			SubmittedByRole:      role,
-			SubmittedByUsername:  submitterUsername,
-			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, fileHash[:8]),
-			VendorName:           services.NeutralizeSpreadsheetCell(vendorName),
-			DocumentHashSHA256:   fileHash,
-			SubmissionDate:       subDate,
-			TotalQuotedAmount:    totalAmount,
-			ExtractionStatus:     extractionStatus,
+			ProcurementProjectID:      project.ID,
+			ContractorID:              contractorID,
+			SubmittedByUserID:         &submitterID,
+			SubmittedByRole:           role,
+			SubmittedByUsername:       submitterUsername,
+			QuotationID:               fmt.Sprintf("QUO-P%d-%s", project.ID, qidSuffix),
+			VendorName:                services.NeutralizeSpreadsheetCell(vendorName),
+			DocumentHashSHA256:        fileHash,
+			StoredFilePath:            storedPath,
+			SubmissionDate:            subDate,
+			Currency:                  quoteCurrency,
+			TaxRatePct:                taxRatePct,
+			TotalQuotedAmount:         totalAmount,
+			PrintedSubtotalMinor:      printedSubtotal,
+			CalculatedSubtotalMinor:   calcSubtotal,
+			DiscountMinor:             discountMinor,
+			DiscountPct:               discountPct,
+			VATAmountMinor:            vatMinor,
+			PrintedGrandTotalMinor:    printedGrand,
+			CalculatedGrandTotalMinor: calcGrandTotal,
+			FinancialDiscrepancyMinor: finDiscrepancy,
+			FinancialWarning:          finWarning,
+			ExtractionStatus:          extractionStatus,
 		}
 
 		if err := tx.Create(&createdQuotation).Error; err != nil {
@@ -272,6 +372,9 @@ func processSingleQuotationUpload(
 
 	if txErr != nil {
 		_ = os.Remove(storedPath)
+		if appErr, ok := txErr.(*apperrors.AppError); ok {
+			return nil, appErr
+		}
 		return nil, apperrors.Internal("Failed to save uploaded vendor quotation", txErr)
 	}
 	services.InvalidateMatrixCache(project.ID)
@@ -280,9 +383,10 @@ func processSingleQuotationUpload(
 
 	PublishQuotationNotifications(project, &createdQuotation)
 	return &BatchQuotationFileResult{
-		Filename:       validated.SanitizedName,
-		Cached:         false,
-		AutoReconciled: autoReconciledCount > 0,
-		Quotation:      &createdQuotation,
+		Filename:            validated.SanitizedName,
+		Cached:              false,
+		AutoReconciled:      autoReconciledCount > 0,
+		Quotation:           &createdQuotation,
+		InventoryValidation: invReport,
 	}, nil
 }

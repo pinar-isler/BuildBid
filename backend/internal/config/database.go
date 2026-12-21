@@ -61,6 +61,40 @@ func MigrateDraftTendersWithQuotations(db *gorm.DB) error {
 	`, models.ProjectStatusOpen, models.ProjectStatusDraft).Error
 }
 
+// MigrateContractorInventoryIdentity idempotently migrates legacy name-only uniqueness
+// to stable identity_key uniqueness (code or name+unit+spec) without deleting existing data.
+func MigrateContractorInventoryIdentity(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	if db.Dialector.Name() == "postgres" {
+		_ = db.Exec(`DROP INDEX IF EXISTS idx_contractor_inv_norm`).Error
+		// TEN-03: drop legacy unique index on (procurement_project_id, document_hash_sha256)
+		// so independent contractors uploading identical documents never collide.
+		_ = db.Exec(`DROP INDEX IF EXISTS idx_project_doc_hash`).Error
+		_ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_project_doc_hash ON vendor_quotations (procurement_project_id, document_hash_sha256)`).Error
+	}
+	var legacy []models.ContractorInventoryItem
+	if err := db.Where("identity_key = '' OR identity_key IS NULL").Find(&legacy).Error; err != nil {
+		return err
+	}
+	for _, it := range legacy {
+		key := "name:" + strings.TrimSpace(it.NormalizedName) + "|u:" + strings.ToLower(strings.TrimSpace(it.Unit))
+		if code := strings.ToLower(strings.TrimSpace(it.ItemCode)); code != "" {
+			key = "code:" + code
+		}
+		if err := db.Model(&models.ContractorInventoryItem{}).
+			Where("id = ?", it.ID).
+			Update("identity_key", key).Error; err != nil {
+			// Fallback to include row ID on pre-existing collision so no data is ever lost.
+			_ = db.Model(&models.ContractorInventoryItem{}).
+				Where("id = ?", it.ID).
+				Update("identity_key", key+"|id:"+strings.TrimSpace(time.Now().UTC().Format("150405"))).Error
+		}
+	}
+	return nil
+}
+
 // EnsurePerfIndexes creates composite indexes idempotently for hot filter and sort paths.
 func EnsurePerfIndexes(db *gorm.DB) error {
 	if db == nil {
@@ -126,8 +160,11 @@ func ConnectDatabase() {
 
 	skipMigrations := strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_STARTUP_MIGRATIONS")), "true")
 	if skipMigrations {
+		if err := EnsureRemediationSchema(db); err != nil {
+			log.Printf("Warning: fast remediation schema check failed: %v", err)
+		}
 		DB = db
-		log.Println("Database connected (SKIP_STARTUP_MIGRATIONS=true; skipped AutoMigrate and index checks)")
+		log.Println("Database connected (SKIP_STARTUP_MIGRATIONS=true; applied fast idempotent schema guards)")
 		return
 	}
 
@@ -140,6 +177,7 @@ func ConnectDatabase() {
 		&models.ProcurementProject{},
 		&models.ProjectParticipant{},
 		&models.TitleDeedRecord{},
+		&models.TitleDeedRevision{},
 		&models.MasterBOQItem{},
 		&models.VendorQuotation{},
 		&models.ShareholderEquity{},
@@ -192,10 +230,86 @@ func ConnectDatabase() {
 	if err := MigrateDraftTendersWithQuotations(db); err != nil {
 		log.Printf("Warning: draft tender migration failed: %v", err)
 	}
+	if err := MigrateContractorInventoryIdentity(db); err != nil {
+		log.Printf("Warning: contractor inventory identity migration failed: %v", err)
+	}
+	if err := EnsureRemediationSchema(db); err != nil {
+		log.Printf("Warning: remediation schema check failed: %v", err)
+	}
 	if err := EnsurePerfIndexes(db); err != nil {
 		log.Printf("Warning: performance index creation failed: %v", err)
 	}
 
 	DB = db
 	log.Println("Database connection and migrations completed successfully")
+}
+
+// EnsureRemediationSchema applies lightweight, idempotent DDL guards for newly added columns and tables
+// on PostgreSQL so servers running with SKIP_STARTUP_MIGRATIONS=true never 500.
+// Each statement runs individually without PrepareStmt so it works cleanly with pgx and Supabase poolers.
+func EnsureRemediationSchema(db *gorm.DB) error {
+	if db == nil || db.Dialector.Name() != "postgres" {
+		return nil
+	}
+	noPrep := db.Session(&gorm.Session{PrepareStmt: false})
+	stmts := []string{
+		`ALTER TABLE IF EXISTS title_deed_records
+			ADD COLUMN IF NOT EXISTS extraction_status varchar(30) NOT NULL DEFAULT 'Manual',
+			ADD COLUMN IF NOT EXISTS ownership_status varchar(30) NOT NULL DEFAULT 'UNALLOCATED',
+			ADD COLUMN IF NOT EXISTS allocated_pct decimal(6,2) NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS unallocated_area_m2 decimal(15,2) NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS is_human_verified boolean NOT NULL DEFAULT false,
+			ADD COLUMN IF NOT EXISTS verified_by_user_id bigint,
+			ADD COLUMN IF NOT EXISTS verified_at timestamptz,
+			ADD COLUMN IF NOT EXISTS source_document_sha256 varchar(64) DEFAULT '',
+			ADD COLUMN IF NOT EXISTS unavailable_fields text DEFAULT '',
+			ADD COLUMN IF NOT EXISTS validation_warnings text DEFAULT '',
+			ADD COLUMN IF NOT EXISTS revision_number integer NOT NULL DEFAULT 1`,
+		`ALTER TABLE IF EXISTS shareholder_equities
+			ALTER COLUMN masked_national_id TYPE varchar(50)`,
+		`CREATE TABLE IF NOT EXISTS title_deed_revisions (
+			id bigserial PRIMARY KEY,
+			created_at timestamptz,
+			procurement_project_id bigint NOT NULL,
+			title_deed_record_id bigint NOT NULL,
+			revision_number integer NOT NULL,
+			change_source varchar(40) NOT NULL,
+			actor_user_id bigint NOT NULL,
+			source_document_sha256 varchar(64) DEFAULT '',
+			extraction_status varchar(30) NOT NULL,
+			ownership_status varchar(30) NOT NULL,
+			is_human_verified boolean NOT NULL DEFAULT false,
+			snapshot_json text NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_title_deed_revisions_project ON title_deed_revisions (procurement_project_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_title_deed_revisions_record ON title_deed_revisions (title_deed_record_id)`,
+		`ALTER TABLE IF EXISTS vendor_quotations
+			ADD COLUMN IF NOT EXISTS stored_file_path text DEFAULT '',
+			ADD COLUMN IF NOT EXISTS currency varchar(10) NOT NULL DEFAULT '',
+			ADD COLUMN IF NOT EXISTS tax_rate_pct decimal(6,2),
+			ADD COLUMN IF NOT EXISTS printed_subtotal_minor bigint,
+			ADD COLUMN IF NOT EXISTS calculated_subtotal_minor bigint NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS discount_minor bigint NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS discount_pct decimal(6,2),
+			ADD COLUMN IF NOT EXISTS vat_amount_minor bigint,
+			ADD COLUMN IF NOT EXISTS printed_grand_total_minor bigint,
+			ADD COLUMN IF NOT EXISTS calculated_grand_total_minor bigint NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS financial_discrepancy_minor bigint NOT NULL DEFAULT 0,
+			ADD COLUMN IF NOT EXISTS financial_warning text DEFAULT ''`,
+		`ALTER TABLE IF EXISTS quotation_items
+			ADD COLUMN IF NOT EXISTS extracted_line_total_minor bigint,
+			ADD COLUMN IF NOT EXISTS tax_rate_pct decimal(6,2)`,
+		`ALTER TABLE IF EXISTS contractor_inventory_items
+			ADD COLUMN IF NOT EXISTS identity_key varchar(320) NOT NULL DEFAULT ''`,
+	}
+	var firstErr error
+	for _, stmt := range stmts {
+		if err := noPrep.Exec(stmt).Error; err != nil {
+			log.Printf("Warning: EnsureRemediationSchema statement failed: %v", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }

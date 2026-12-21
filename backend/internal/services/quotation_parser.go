@@ -12,12 +12,15 @@ import (
 )
 
 type ParsedQuotationLine struct {
-	ItemCode      string
-	Description   string
-	Unit          string
-	Quantity      float64
-	UnitPrice     int64 // minor units (kurus)
-	IsTaxIncluded bool
+	ItemCode                string
+	Description             string
+	Unit                    string
+	Quantity                float64
+	UnitPrice               int64 // minor units (kurus)
+	ExtractedLineTotalMinor *int64
+	IsTaxIncluded           bool
+	TaxRatePct              *float64
+	Currency                string
 }
 
 type ParseErrorDetail struct {
@@ -85,6 +88,12 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 			colIdx["unit_price"] = i
 		case "is_tax_included", "tax_included", "kdv", "kdv_dahil":
 			colIdx["is_tax_included"] = i
+		case "tax_rate", "tax_rate_pct", "vat_rate", "vat_rate_pct", "kdv_orani", "kdv_oranı":
+			colIdx["tax_rate"] = i
+		case "currency", "para_birimi":
+			colIdx["currency"] = i
+		case "line_total", "total", "tutar", "toplam":
+			colIdx["line_total"] = i
 		}
 	}
 
@@ -99,15 +108,37 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 
 	var lines []ParsedQuotationLine
 	var badRows []ParseErrorDetail
-	rowNum := 1
 
+	type csvRecord struct {
+		row    int
+		fields []string
+		err    error
+	}
+	var records []csvRecord
+	var numericCells []string
+	rowCounter := 1
 	for {
 		rec, err := r.Read()
 		if err == io.EOF {
 			break
 		}
-		rowNum++
-		if err != nil {
+		rowCounter++
+		records = append(records, csvRecord{row: rowCounter, fields: rec, err: err})
+		if err == nil {
+			for _, key := range []string{"quantity", "unit_price"} {
+				if idx, ok := colIdx[key]; ok && idx < len(rec) {
+					numericCells = append(numericCells, rec[idx])
+				}
+			}
+		}
+	}
+	// Ambiguous values such as "1.250" are resolved with locale evidence from the same document.
+	locale := InferNumberLocale(numericCells)
+
+	for _, record := range records {
+		rowNum := record.row
+		rec := record.fields
+		if record.err != nil {
 			badRows = append(badRows, ParseErrorDetail{Row: rowNum, Reason: "malformed CSV row"})
 			continue
 		}
@@ -137,14 +168,18 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 			reasons = append(reasons, "empty unit")
 		}
 
-		qty, qErr := ParseFlexibleFloat(qtyStr)
-		if qErr != nil || math.IsNaN(qty) || math.IsInf(qty, 0) || qty <= 0 {
-			reasons = append(reasons, "invalid quantity")
+		qty, qErr := ParseDecimalStrict(qtyStr, locale)
+		if qErr != nil {
+			reasons = append(reasons, "invalid quantity: "+DescribeNumberError(qErr))
+		} else if math.IsNaN(qty) || math.IsInf(qty, 0) || qty <= 0 {
+			reasons = append(reasons, "invalid quantity: must be greater than zero")
 		}
 
-		priceMajor, pErr := ParseFlexibleFloat(priceStr)
-		if pErr != nil || math.IsNaN(priceMajor) || math.IsInf(priceMajor, 0) || priceMajor < 0 {
-			reasons = append(reasons, "invalid unit_price")
+		priceMinor, pErr := ParseMinorUnits(priceStr, locale)
+		if pErr != nil {
+			reasons = append(reasons, "invalid unit_price: "+DescribeNumberError(pErr))
+		} else if priceMinor < 0 {
+			reasons = append(reasons, "invalid unit_price: must not be negative")
 		}
 
 		if len(reasons) > 0 {
@@ -160,13 +195,29 @@ func ParseQuotationCSV(data []byte) ([]ParsedQuotationLine, *QuotationParseFailu
 		taxVal := strings.ToLower(get("is_tax_included"))
 		taxIncluded := taxVal == "true" || taxVal == "1" || taxVal == "yes" || taxVal == "evet" || taxVal == "dahil"
 
+		var taxRatePtr *float64
+		if trRaw := strings.TrimSuffix(get("tax_rate"), "%"); trRaw != "" {
+			if trVal, trErr := ParseDecimalStrict(trRaw, locale); trErr == nil && trVal >= 0 && trVal <= 100 {
+				taxRatePtr = &trVal
+			}
+		}
+		var lineTotalPtr *int64
+		if ltRaw := get("line_total"); ltRaw != "" {
+			if ltMinor, ltErr := ParseMinorUnits(ltRaw, locale); ltErr == nil && ltMinor >= 0 {
+				lineTotalPtr = &ltMinor
+			}
+		}
+
 		lines = append(lines, ParsedQuotationLine{
-			ItemCode:      itemCode,
-			Description:   desc,
-			Unit:          unit,
-			Quantity:      qty,
-			UnitPrice:     ToMinorUnits(priceMajor),
-			IsTaxIncluded: taxIncluded,
+			ItemCode:                itemCode,
+			Description:             desc,
+			Unit:                    unit,
+			Quantity:                qty,
+			UnitPrice:               priceMinor,
+			ExtractedLineTotalMinor: lineTotalPtr,
+			IsTaxIncluded:           taxIncluded,
+			TaxRatePct:              taxRatePtr,
+			Currency:                strings.ToUpper(get("currency")),
 		})
 	}
 

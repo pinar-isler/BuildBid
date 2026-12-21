@@ -13,19 +13,32 @@ import type { TenderSummary } from '@/lib/types';
 
 interface PrecheckResult {
   filename: string;
+  filenames?: string[];
   extraction_source: string;
   inventory_size: number;
   total_items: number;
   matched_count: number;
+  insufficient_count?: number;
+  out_of_stock_count?: number;
   missing_count: number;
+  needs_review_count?: number;
   can_submit: boolean;
   requires_inventory: boolean;
   items: {
     raw_description: string;
     unit: string;
+    quantity?: number;
     in_inventory: boolean;
+    status?: string;
     match_type: string;
+    match_confidence?: number;
     matched_item_name?: string;
+    normalized_unit?: string;
+    required_quantity?: number;
+    combined_required_quantity?: number;
+    available_quantity?: number;
+    shortage_quantity?: number;
+    review_reason?: string;
   }[];
 }
 
@@ -40,6 +53,7 @@ interface ContractorUploadCardProps {
   vendorName: string;
   companies?: ContractorCompanyOption[];
   inventoryCount?: number;
+  inventoryVersion?: number;
   onVendorNameChange: (val: string) => void;
   submitting: boolean;
   onSubmit: (files: File[]) => Promise<boolean>;
@@ -51,6 +65,7 @@ export function ContractorUploadCard({
   vendorName,
   companies = [],
   inventoryCount = 0,
+  inventoryVersion = 0,
   onVendorNameChange,
   submitting,
   onSubmit,
@@ -59,28 +74,39 @@ export function ContractorUploadCard({
   const { t } = useI18n();
   const [quoteFiles, setQuoteFiles] = useState<File[]>([]);
   const [prechecking, setPrechecking] = useState(false);
-  const [precheckResult, setPrecheckResult] = useState<PrecheckResult | null>(null);
+  const [precheckState, setPrecheckState] = useState<{
+    scopeKey: string;
+    result: PrecheckResult;
+  } | null>(null);
   const { isExpired } = useCountdown(selectedTender.submission_deadline);
   const normStatus = String(selectedTender.status || '').trim().toUpperCase();
   const isOpenStatus =
     normStatus === 'OPEN' || normStatus === 'READY' || normStatus === 'NEEDS_VERIFICATION';
   const submissionsDisabled = !isOpenStatus || isExpired;
+  // Automatically invalidate outdated pre-check whenever inventory, tender, or files change (INV-05).
+  const currentScopeKey = `${selectedTender.id}:${inventoryVersion}:${quoteFiles
+    .map((f) => `${f.name}:${f.size}:${f.lastModified}`)
+    .join('|')}`;
+  const precheckResult =
+    precheckState && precheckState.scopeKey === currentScopeKey ? precheckState.result : null;
   const blockedByPrecheck =
     inventoryCount > 0 && precheckResult !== null && !precheckResult.can_submit;
 
   const handlePrecheck = async () => {
     if (quoteFiles.length === 0) return;
     setPrechecking(true);
-    setPrecheckResult(null);
+    setPrecheckState(null);
     onValidationError(null);
     try {
       const fd = new FormData();
-      fd.append('file', quoteFiles[0]);
+      for (const f of quoteFiles) {
+        fd.append('files', f);
+      }
       const res = await apiRequest<PrecheckResult>('/contractor/inventory/precheck', {
         method: 'POST',
         body: fd,
       });
-      setPrecheckResult(res);
+      setPrecheckState({ scopeKey: currentScopeKey, result: res });
     } catch (err) {
       onValidationError(err instanceof Error ? err.message : 'Inventory pre-check failed.');
     } finally {
@@ -94,7 +120,7 @@ export function ContractorUploadCard({
     const ok = await onSubmit(quoteFiles);
     if (ok) {
       setQuoteFiles([]);
-      setPrecheckResult(null);
+      setPrecheckState(null);
     }
   };
 
@@ -172,7 +198,7 @@ export function ContractorUploadCard({
           files={quoteFiles}
           onFilesChange={(files) => {
             setQuoteFiles(files.slice(0, 20));
-            setPrecheckResult(null);
+            setPrecheckState(null);
           }}
           multiple
           disabled={submissionsDisabled}
@@ -206,7 +232,7 @@ export function ContractorUploadCard({
                   type="button"
                   onClick={() => {
                     setQuoteFiles([]);
-                    setPrecheckResult(null);
+                    setPrecheckState(null);
                   }}
                   className="text-xs text-red-300 hover:underline px-2"
                 >
@@ -226,28 +252,40 @@ export function ContractorUploadCard({
                 >
                   {precheckResult.can_submit
                     ? t('upload.precheckOk', { total: precheckResult.total_items })
-                    : t('upload.precheckPartial', {
-                        matched: precheckResult.matched_count,
-                        total: precheckResult.total_items,
-                        missing: precheckResult.missing_count,
-                      })}
+                    : `Validation issues across ${precheckResult.total_items} item(s): ${precheckResult.matched_count} matched, ${precheckResult.insufficient_count ?? 0} insufficient stock, ${precheckResult.out_of_stock_count ?? 0} out of stock, ${precheckResult.missing_count} missing, ${precheckResult.needs_review_count ?? 0} needs review.`}
                 </div>
                 {precheckResult.items.length > 0 && (
-                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-800 text-[11px]">
-                    {precheckResult.items.map((item, idx) => (
-                      <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
-                        <span className="text-slate-200 truncate">{item.raw_description}</span>
-                        {item.in_inventory ? (
-                          <span className="shrink-0 rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-emerald-300">
-                            {t('contractor.inStock')}{item.matched_item_name ? ` (${item.matched_item_name})` : ''}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-amber-300">
-                            {t('contractor.missing')}
-                          </span>
-                        )}
-                      </div>
-                    ))}
+                  <div className="max-h-48 overflow-y-auto divide-y divide-slate-800 text-[11px]">
+                    {precheckResult.items.map((item, idx) => {
+                      const status = item.status || (item.in_inventory ? 'MATCHED' : 'MISSING');
+                      const unitLabel = item.normalized_unit || item.unit || '';
+                      return (
+                        <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
+                          <span className="text-slate-200 truncate">{item.raw_description}</span>
+                          {status === 'MATCHED' ? (
+                            <span className="shrink-0 rounded bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-emerald-300">
+                              {t('contractor.inStock')} ({item.available_quantity ?? 0} {unitLabel} avail)
+                            </span>
+                          ) : status === 'INSUFFICIENT_STOCK' ? (
+                            <span className="shrink-0 rounded bg-red-500/15 border border-red-500/35 px-2 py-0.5 text-red-300">
+                              Insufficient stock (need {item.combined_required_quantity ?? item.required_quantity ?? 0}, avail {item.available_quantity ?? 0}, short {item.shortage_quantity ?? 0} {unitLabel})
+                            </span>
+                          ) : status === 'OUT_OF_STOCK' ? (
+                            <span className="shrink-0 rounded bg-red-500/20 border border-red-500/40 px-2 py-0.5 text-red-300">
+                              Out of stock (0 avail, need {item.combined_required_quantity ?? item.required_quantity ?? 0} {unitLabel})
+                            </span>
+                          ) : status === 'NEEDS_REVIEW' ? (
+                            <span className="shrink-0 rounded bg-amber-500/15 border border-amber-500/35 px-2 py-0.5 text-amber-300">
+                              Needs review{item.review_reason ? ` (${item.review_reason})` : ''}
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 text-amber-300">
+                              {t('contractor.missing')}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

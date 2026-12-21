@@ -155,3 +155,45 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
 
   return exec();
 }
+
+export interface PaginatedResponse<T> {
+  data: T[];
+  meta: {
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages?: number;
+  };
+}
+
+export async function apiRequestList<T>(path: string, options?: RequestInit): Promise<PaginatedResponse<T>> {
+  const url = `${API_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
+  const res = await fetch(url, {
+    ...options,
+    cache: options?.cache ?? 'no-store',
+    credentials: options?.credentials ?? 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...options?.headers,
+    },
+  });
+  if (!res.ok) {
+    const raw = await res.text();
+    const err = new Error(extractErrorMessage(raw, res.status)) as ApiError;
+    err.status = res.status;
+    throw err;
+  }
+  const json = (await res.json()) as {
+    data?: T[];
+    meta?: { total?: number; page?: number; page_size?: number; total_pages?: number };
+  };
+  const data = Array.isArray(json?.data) ? json.data : [];
+  const total = Number(json?.meta?.total ?? data.length);
+  const page = Number(json?.meta?.page ?? 1);
+  const pageSize = Number(json?.meta?.page_size ?? (data.length || 50));
+  const totalPages = Number(json?.meta?.total_pages ?? Math.max(1, Math.ceil(total / Math.max(1, pageSize))));
+  return {
+    data,
+    meta: { total, page, page_size: pageSize, total_pages: totalPages },
+  };
+}

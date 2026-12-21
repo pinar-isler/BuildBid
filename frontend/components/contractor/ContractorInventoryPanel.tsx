@@ -21,6 +21,12 @@ export interface InventoryItem {
 
 interface ContractorInventoryPanelProps {
   inventory: InventoryItem[];
+  totalCount?: number;
+  page?: number;
+  totalPages?: number;
+  searchQuery?: string;
+  onSearchChange?: (q: string) => void;
+  onPageChange?: (page: number) => void;
   loading: boolean;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, variant?: 'success' | 'error' | 'info') => void;
@@ -28,6 +34,12 @@ interface ContractorInventoryPanelProps {
 
 export function ContractorInventoryPanel({
   inventory,
+  totalCount,
+  page = 1,
+  totalPages = 1,
+  searchQuery = '',
+  onSearchChange,
+  onPageChange,
   loading,
   onRefresh,
   onNotify,
@@ -123,17 +135,13 @@ export function ContractorInventoryPanel({
     setEditSavingId(item.id);
     try {
       await apiRequest<InventoryItem>(`/contractor/inventory/${item.id}`, {
-        method: 'PUT',
+        method: 'PATCH',
         body: JSON.stringify({
           item_code: editCode.trim(),
           item_name: editName.trim(),
-          description: item.description || '',
-          category: item.category || '',
           unit: editUnit.trim(),
           stock_quantity: parsedStock,
           unit_price: parsedPrice,
-          currency: item.currency || 'TRY',
-          is_available: item.is_available,
         }),
       });
       setEditingId(null);
@@ -151,17 +159,9 @@ export function ContractorInventoryPanel({
     setAdjustingId(item.id);
     try {
       await apiRequest<InventoryItem>(`/contractor/inventory/${item.id}`, {
-        method: 'PUT',
+        method: 'PATCH',
         body: JSON.stringify({
-          item_code: item.item_code || '',
-          item_name: item.item_name,
-          description: item.description || '',
-          category: item.category || '',
-          unit: item.unit,
           stock_quantity: nextQty,
-          unit_price_minor: item.unit_price ?? 0,
-          currency: item.currency || 'TRY',
-          is_available: item.is_available,
         }),
       });
       await onRefresh();
@@ -193,11 +193,21 @@ export function ContractorInventoryPanel({
     try {
       const fd = new FormData();
       fd.append('file', file);
-      const res = await apiRequest<{ imported: number }>('/contractor/inventory/upload-csv', {
+      const res = await apiRequest<{
+        imported: number;
+        created_count?: number;
+        updated_count?: number;
+        duplicate_count?: number;
+      }>('/contractor/inventory/upload-csv', {
         method: 'POST',
         body: fd,
       });
-      onNotify(`Imported ${res.imported} material row(s) from ${file.name}.`, 'success');
+      const details: string[] = [];
+      if (typeof res.created_count === 'number') details.push(`${res.created_count} new`);
+      if (typeof res.updated_count === 'number' && res.updated_count > 0) details.push(`${res.updated_count} updated`);
+      if (typeof res.duplicate_count === 'number' && res.duplicate_count > 0) details.push(`${res.duplicate_count} duplicate(s) merged`);
+      const suffix = details.length > 0 ? ` (${details.join(', ')})` : '';
+      onNotify(`Imported ${res.imported} material row(s) from ${file.name}${suffix}.`, 'success');
       await onRefresh();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to import CSV.', 'error');
@@ -211,22 +221,34 @@ export function ContractorInventoryPanel({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
         <div>
           <h2 className="text-lg font-bold text-white">
-            {t('contractor.inventory')} ({inventory.length})
+            {t('contractor.inventory')} ({totalCount ?? inventory.length})
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
             {t('contractor.inventorySubtitle')}
           </p>
         </div>
-        <label className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer transition">
-          {importing ? <ButtonSpinner /> : t('common.importCsv')}
-          <input
-            type="file"
-            accept=".csv"
-            disabled={importing}
-            onChange={(e) => void handleUploadCSV(e)}
-            className="hidden"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          {onSearchChange && (
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Search all warehouse items..."
+              aria-label="Search warehouse inventory"
+              className="w-56 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-blue-500 focus:outline-none"
+            />
+          )}
+          <label className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer transition">
+            {importing ? <ButtonSpinner /> : t('common.importCsv')}
+            <input
+              type="file"
+              accept=".csv"
+              disabled={importing}
+              onChange={(e) => void handleUploadCSV(e)}
+              className="hidden"
+            />
+          </label>
+        </div>
       </div>
 
       <form onSubmit={handleAddItem} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -431,6 +453,31 @@ export function ContractorInventoryPanel({
               })}
             </tbody>
           </table>
+          {onPageChange && totalPages > 1 && (
+            <div className="mt-4 flex items-center justify-between border-t border-slate-800 pt-3 text-xs text-slate-400">
+              <span>
+                Page {page} of {totalPages} ({totalCount ?? inventory.length} total items)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1 || loading}
+                  onClick={() => onPageChange(page - 1)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-3 py-1 text-xs font-medium text-slate-200 transition"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => onPageChange(page + 1)}
+                  className="rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 px-3 py-1 text-xs font-medium text-slate-200 transition"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </Card>

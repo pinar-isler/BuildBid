@@ -194,11 +194,23 @@ func SubmitBidDraft(c *fiber.Ctx) error {
 	}
 
 	var totalMinor int64
+	previewItems := make([]models.QuotationItem, 0, len(items))
 	for i, it := range items {
 		if strings.TrimSpace(it.Description) == "" || strings.TrimSpace(it.Unit) == "" || math.IsNaN(it.Quantity) || it.Quantity <= 0 || it.QuotedUnitPrice < 0 {
 			return apperrors.BadRequest(fmt.Sprintf("Line item %d is missing required description, unit, positive quantity, or valid price.", i+1))
 		}
 		totalMinor += services.LineTotalMinor(it.Quantity, it.QuotedUnitPrice)
+		previewItems = append(previewItems, models.QuotationItem{
+			RawDescription: strings.TrimSpace(it.Description),
+			Quantity:       it.Quantity,
+			UnitOfMeasure:  strings.TrimSpace(it.Unit),
+		})
+	}
+
+	enforceInv := strings.EqualFold(strings.TrimSpace(c.Query("enforce_inventory")), "true")
+	invReport, invErr := evaluateContractorInventoryForSubmission(config.DB, userID, previewItems, enforceInv)
+	if invErr != nil {
+		return invErr
 	}
 
 	vendorName := resolveContractorVendorName(config.DB, userID, draft.VendorName)
@@ -212,29 +224,46 @@ func SubmitBidDraft(c *fiber.Ctx) error {
 	submitterName := resolveSubmitterUsername(config.DB, userID)
 
 	var created models.VendorQuotation
+	var atomicErr *apperrors.AppError
+	draftCurrency := strings.ToUpper(strings.TrimSpace(draft.Currency))
+	if draftCurrency == "" {
+		draftCurrency = strings.ToUpper(strings.TrimSpace(project.Currency))
+	}
 	txErr := config.DB.Transaction(func(tx *gorm.DB) error {
+		var freshProject models.ProcurementProject
+		if err := tx.First(&freshProject, project.ID).Error; err != nil {
+			return err
+		}
+		if appErr := enforceTenderAcceptsSubmissions(&freshProject, time.Now().UTC()); appErr != nil {
+			atomicErr = appErr
+			return appErr
+		}
 		var version int64
 		tx.Model(&models.VendorQuotation{}).
 			Where("procurement_project_id = ? AND contractor_id = ?", project.ID, userID).
 			Count(&version)
 
+		calcTotal := totalMinor
 		created = models.VendorQuotation{
-			ProcurementProjectID: project.ID,
-			ContractorID:         &cid,
-			SubmittedByUserID:    &cid,
-			SubmittedByRole:      role,
-			SubmittedByUsername:  submitterName,
-			QuotationID:          fmt.Sprintf("QUO-P%d-%s", project.ID, docHash[:8]),
-			VendorName:           services.NeutralizeSpreadsheetCell(vendorName),
-			DocumentHashSHA256:   docHash,
-			ReceiptSHA256:        docHash,
-			SubmissionDate:       now,
-			TotalQuotedAmount:    totalMinor,
-			ExtractionStatus:     "Completed",
-			Version:              int(version) + 1,
-			BidStatus:            models.QuotationStatusSubmitted,
-			ValidityDays:         draft.ValidityDays,
-			DeliveryDays:         draft.DeliveryDays,
+			ProcurementProjectID:      project.ID,
+			ContractorID:              &cid,
+			SubmittedByUserID:         &cid,
+			SubmittedByRole:           role,
+			SubmittedByUsername:       submitterName,
+			QuotationID:               fmt.Sprintf("QUO-P%d-%s-U%d", project.ID, docHash[:8], userID),
+			VendorName:                services.NeutralizeSpreadsheetCell(vendorName),
+			Currency:                  draftCurrency,
+			DocumentHashSHA256:        docHash,
+			ReceiptSHA256:             docHash,
+			SubmissionDate:            now,
+			TotalQuotedAmount:         totalMinor,
+			CalculatedSubtotalMinor:   calcTotal,
+			CalculatedGrandTotalMinor: calcTotal,
+			ExtractionStatus:          "Completed",
+			Version:                   int(version) + 1,
+			BidStatus:                 models.QuotationStatusSubmitted,
+			ValidityDays:              draft.ValidityDays,
+			DeliveryDays:              draft.DeliveryDays,
 		}
 		if err := tx.Create(&created).Error; err != nil {
 			return err
@@ -283,6 +312,9 @@ func SubmitBidDraft(c *fiber.Ctx) error {
 		tx.Where("id = ?", draft.ID).Delete(&models.BidDraft{})
 		return CreateQuotationNotificationsInTx(tx, project, &created)
 	})
+	if atomicErr != nil {
+		return atomicErr
+	}
 	if txErr != nil {
 		return apperrors.Internal("Failed to submit bid draft.", txErr)
 	}
@@ -291,8 +323,9 @@ func SubmitBidDraft(c *fiber.Ctx) error {
 		fmt.Sprintf("Submitted guided bid %s (%d lines).", created.QuotationID, len(created.QuotationItems)))
 	PublishQuotationNotifications(project, &created)
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, fiber.Map{
-		"quotation":      created,
-		"receipt_sha256": docHash,
+		"quotation":            created,
+		"receipt_sha256":       docHash,
+		"inventory_validation": invReport,
 	}, "Bid submitted successfully.")
 }
 
@@ -321,19 +354,28 @@ func WithdrawQuotation(c *fiber.Ctx) error {
 		return apperrors.BadRequest("Quotation is already withdrawn.")
 	}
 	var createdNotif *models.Notification
+	var withdrawAtomicErr *apperrors.AppError
 	txErr := config.DB.Transaction(func(tx *gorm.DB) error {
+		var freshProj models.ProcurementProject
+		if err := tx.First(&freshProj, proj.ID).Error; err != nil {
+			return err
+		}
+		if appErr := enforceTenderAcceptsSubmissions(&freshProj, time.Now().UTC()); appErr != nil {
+			withdrawAtomicErr = appErr
+			return appErr
+		}
 		if err := tx.Model(&q).Update("bid_status", models.QuotationStatusWithdrawn).Error; err != nil {
 			return err
 		}
-		if proj.OwnerID != nil && *proj.OwnerID != 0 {
+		if freshProj.OwnerID != nil && *freshProj.OwnerID != 0 {
 			n := models.Notification{
-				UserID:      *proj.OwnerID,
-				ProjectID:   &proj.ID,
+				UserID:      *freshProj.OwnerID,
+				ProjectID:   &freshProj.ID,
 				QuotationID: &q.ID,
 				Type:        "QUOTATION_WITHDRAWN",
-				Title:       fmt.Sprintf("Bid withdrawn in %s", projectLabel(&proj)),
+				Title:       fmt.Sprintf("Bid withdrawn in %s", projectLabel(&freshProj)),
 				Body:        fmt.Sprintf("%s withdrew quotation %s.", q.VendorName, q.QuotationID),
-				Link:        fmt.Sprintf("/workspace/%d", proj.ID),
+				Link:        fmt.Sprintf("/workspace/%d", freshProj.ID),
 			}
 			if err := tx.Create(&n).Error; err == nil {
 				createdNotif = &n
@@ -341,6 +383,9 @@ func WithdrawQuotation(c *fiber.Ctx) error {
 		}
 		return nil
 	})
+	if withdrawAtomicErr != nil {
+		return withdrawAtomicErr
+	}
 	if txErr != nil {
 		return apperrors.Internal("Failed to withdraw quotation.", txErr)
 	}

@@ -156,6 +156,7 @@ func SetupRoutes(app *fiber.App) {
 	projects.Post("/:projectId/smart-match", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.RunProjectSmartMatch)
 	projects.Get("/:projectId/activity", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetProjectActivity)
 	projects.Get("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetTitleDeedByProject)
+	projects.Get("/:projectId/title-deed/revisions", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetTitleDeedRevisions)
 	projects.Post("/:projectId/title-deed", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UpsertTitleDeedByProject)
 	projects.Post("/:projectId/title-deed/upload", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.UploadTitleDeedFile)
 
@@ -165,9 +166,11 @@ func SetupRoutes(app *fiber.App) {
 	contractorInv.Post("/upload-csv", handlers.UploadContractorInventoryCSV)
 	contractorInv.Post("/precheck", handlers.PrecheckQuotationAgainstInventory)
 	contractorInv.Patch("/:id", handlers.UpdateContractorInventoryItem)
+	contractorInv.Put("/:id", handlers.UpdateContractorInventoryItem)
 	contractorInv.Delete("/:id", handlers.DeleteContractorInventoryItem)
 
 	protected.Get("/quotations/:id", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.GetQuotationByID)
+	protected.Get("/quotations/:id/document", middleware.RequireRole(models.RoleContractor, models.RoleLandowner, models.RoleAdmin), handlers.DownloadQuotationDocument)
 	protected.Delete("/quotations/:id", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.DeleteQuotation)
 	protected.Get("/quotations/:id/reconciliations", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.GetReconciliationsByQuotation)
 	protected.Post("/quotations/:id/reconcile", middleware.RequireRole(models.RoleLandowner, models.RoleAdmin), handlers.RunReconciliation)

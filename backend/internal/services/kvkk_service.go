@@ -67,7 +67,9 @@ var maskedTCKNRe = regexp.MustCompile(`^[1-9][0-9]{1,2}\*{6,7}[0-9]{2}$`)
 
 func isAlreadyMaskedTCKN(s string) bool {
 	trimmed := strings.TrimSpace(s)
-	return maskedTCKNRe.MatchString(trimmed) || strings.Contains(trimmed, "***")
+	return maskedTCKNRe.MatchString(trimmed) ||
+		strings.Contains(trimmed, "**") ||
+		strings.Contains(strings.ToUpper(trimmed), "XXX")
 }
 
 // MaskNationalID masks an 11-digit TCKN (validated via IsValidTCKN) or synthetic identifier,

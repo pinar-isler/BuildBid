@@ -2,14 +2,27 @@ export interface VendorBidCell {
   quotation_id: number;
   vendor_name: string;
   quoted_unit_price: number;
+  normalized_unit_price_excl_vat?: number;
   quantity: number;
+  normalized_quantity?: number;
+  quantity_coverage_pct?: number;
+  missing_quantity?: number;
+  excess_quantity?: number;
+  is_partially_quoted?: boolean;
+  unit_incompatible?: boolean;
+  unit_mismatch_reason?: string;
   line_total: number;
+  normalized_scope_line_total?: number;
   variance_percent: number;
   is_lowest: boolean;
   is_omitted: boolean;
   is_pending?: boolean;
   is_tax_included?: boolean;
+  tax_rate_pct?: number | null;
+  tax_comparable?: boolean;
+  not_comparable_reason?: string;
   has_mixed_tax?: boolean;
+  has_duplicate_lines?: boolean;
   status?: 'matched' | 'pending' | 'omitted';
 }
 
@@ -28,14 +41,24 @@ export interface VendorSummary {
   quotation_id: number;
   vendor_name: string;
   total_evaluated_amount: number;
+  submitted_total_excl_vat?: number;
+  normalized_scope_total?: number;
   variance_percent: number;
   omitted_item_count: number;
   pending_item_count?: number;
   matched_item_count?: number;
+  partially_quoted_count?: number;
+  incompatible_unit_count?: number;
   coverage_pct?: number;
+  quantity_coverage_pct?: number;
   tax_mode?: 'included' | 'excluded' | 'mixed' | 'none';
+  tax_comparable?: boolean;
   currency?: string;
   currency_mismatch?: boolean;
+  currency_unknown?: boolean;
+  is_comparable_rankable?: boolean;
+  financial_discrepancy_minor?: number;
+  financial_warning?: string;
 }
 
 export interface ComparisonMatrixResponse {
@@ -43,6 +66,8 @@ export interface ComparisonMatrixResponse {
   project_title: string;
   currency: string;
   has_mixed_tax?: boolean;
+  has_currency_mismatch?: boolean;
+  has_uncomparable_tax?: boolean;
   total_boq_items?: number;
   baseline_total: number;
   rows: ComparisonRow[];

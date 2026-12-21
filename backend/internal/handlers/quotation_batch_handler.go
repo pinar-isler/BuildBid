@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"mime/multipart"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,12 +19,13 @@ import (
 )
 
 type BatchQuotationFileResult struct {
-	Filename       string                  `json:"filename"`
-	Cached         bool                    `json:"cached"`
-	AutoReconciled bool                    `json:"auto_reconciled"`
-	Quotation      *models.VendorQuotation `json:"quotation,omitempty"`
-	Error          string                  `json:"error,omitempty"`
-	Code           string                  `json:"code,omitempty"`
+	Filename            string                              `json:"filename"`
+	Cached              bool                                `json:"cached"`
+	AutoReconciled      bool                                `json:"auto_reconciled"`
+	Quotation           *models.VendorQuotation             `json:"quotation,omitempty"`
+	InventoryValidation *services.InventoryValidationReport `json:"inventory_validation,omitempty"`
+	Error               string                              `json:"error,omitempty"`
+	Code                string                              `json:"code,omitempty"`
 }
 
 // UploadQuotationBatch validates and processes multiple quotation files in a single request.
@@ -66,6 +68,8 @@ func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 	requestedVendor := c.FormValue("vendor_name")
 	submissionDate := c.FormValue("submission_date")
+	enforceInventory := strings.EqualFold(strings.TrimSpace(c.FormValue("enforce_inventory")), "true") ||
+		strings.EqualFold(strings.TrimSpace(c.Query("enforce_inventory")), "true")
 
 	results := make([]BatchQuotationFileResult, len(files))
 	maxWorkers := 3
@@ -92,6 +96,7 @@ func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
 				fh,
 				requestedVendor,
 				submissionDate,
+				enforceInventory,
 			)
 			if appErr != nil {
 				results[idx] = BatchQuotationFileResult{

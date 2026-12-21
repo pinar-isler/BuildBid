@@ -7,10 +7,11 @@ import (
 	"io"
 	"log"
 	"math"
+	"mime/multipart"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"buildbid/backend/internal/config"
 	apperrors "buildbid/backend/internal/errors"
@@ -19,10 +20,12 @@ import (
 	"buildbid/backend/internal/services"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-type UpsertInventoryItemRequest struct {
+// CreateInventoryItemRequest defines the payload for creating a material warehouse item.
+type CreateInventoryItemRequest struct {
 	ItemCode       string  `json:"item_code"`
 	ItemName       string  `json:"item_name"`
 	Description    string  `json:"description"`
@@ -35,114 +38,23 @@ type UpsertInventoryItemRequest struct {
 	IsAvailable    *bool   `json:"is_available"`
 }
 
-func normalizeInventoryText(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	replacer := strings.NewReplacer(
-		"ı", "i", "İ", "i", "ğ", "g", "ü", "u", "ş", "s", "ö", "o", "ç", "c",
-		"-", " ", "_", " ", "/", " ", "(", " ", ")", " ", ",", " ", ".", " ",
-	)
-	s = replacer.Replace(s)
-	var b strings.Builder
-	lastSpace := false
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			b.WriteRune(r)
-			lastSpace = false
-		} else if unicode.IsSpace(r) && !lastSpace && b.Len() > 0 {
-			b.WriteByte(' ')
-			lastSpace = true
-		}
-	}
-	return strings.TrimSpace(b.String())
+// PatchInventoryItemRequest uses pointer fields so omitted fields never reset existing
+// stock quantities, prices, or text columns to zero/empty (INV-09).
+type PatchInventoryItemRequest struct {
+	ItemCode       *string  `json:"item_code"`
+	ItemName       *string  `json:"item_name"`
+	Description    *string  `json:"description"`
+	Category       *string  `json:"category"`
+	Unit           *string  `json:"unit"`
+	StockQuantity  *float64 `json:"stock_quantity"`
+	UnitPrice      *float64 `json:"unit_price"`
+	UnitPriceMinor *int64   `json:"unit_price_minor"`
+	Currency       *string  `json:"currency"`
+	IsAvailable    *bool    `json:"is_available"`
 }
 
-func tokensOf(norm string) map[string]struct{} {
-	out := make(map[string]struct{})
-	for _, tok := range strings.Fields(norm) {
-		if len(tok) >= 2 {
-			out[tok] = struct{}{}
-		}
-	}
-	return out
-}
-
-func matchInventoryItem(rawDesc string, inventory []models.ContractorInventoryItem) (*models.ContractorInventoryItem, string) {
-	normQuery := normalizeInventoryText(rawDesc)
-	if normQuery == "" || len(inventory) == 0 {
-		return nil, "none"
-	}
-
-	// 1. Exact normalized name or item code match.
-	for i := range inventory {
-		it := &inventory[i]
-		if !it.IsAvailable {
-			continue
-		}
-		if it.NormalizedName == normQuery {
-			return it, "exact"
-		}
-		if codeNorm := normalizeInventoryText(it.ItemCode); codeNorm != "" && codeNorm == normQuery {
-			return it, "code"
-		}
-	}
-
-	// 2. Substring match.
-	for i := range inventory {
-		it := &inventory[i]
-		if !it.IsAvailable {
-			continue
-		}
-		if it.NormalizedName != "" && (strings.Contains(normQuery, it.NormalizedName) || strings.Contains(it.NormalizedName, normQuery)) {
-			return it, "partial"
-		}
-		if codeNorm := normalizeInventoryText(it.ItemCode); len(codeNorm) >= 3 && strings.Contains(normQuery, codeNorm) {
-			return it, "code"
-		}
-	}
-
-	// 3. Token overlap (at least 50% of inventory item tokens or query tokens match, min 2 shared tokens or 100% of 1-word item).
-	queryTokens := tokensOf(normQuery)
-	if len(queryTokens) == 0 {
-		return nil, "none"
-	}
-	var best *models.ContractorInventoryItem
-	bestScore := 0.0
-	for i := range inventory {
-		it := &inventory[i]
-		if !it.IsAvailable {
-			continue
-		}
-		itemTokens := tokensOf(it.NormalizedName + " " + normalizeInventoryText(it.Description))
-		if len(itemTokens) == 0 {
-			continue
-		}
-		shared := 0
-		for t := range queryTokens {
-			if _, ok := itemTokens[t]; ok {
-				shared++
-			}
-		}
-		if shared == 0 {
-			continue
-		}
-		qRatio := float64(shared) / float64(len(queryTokens))
-		iRatio := float64(shared) / float64(len(itemTokens))
-		score := qRatio
-		if iRatio > score {
-			score = iRatio
-		}
-		if score >= 0.5 && score > bestScore {
-			bestScore = score
-			best = it
-		}
-	}
-	if best != nil {
-		return best, "fuzzy"
-	}
-	return nil, "none"
-}
-
-// ListContractorInventory returns the authenticated contractor's own material warehouse table.
+// ListContractorInventory returns the authenticated contractor's own material warehouse table
+// with server-side search (?q=) and pagination (?page=&page_size=) covering the full dataset (INV-08).
 func ListContractorInventory(c *fiber.Ctx) error {
 	userID, _ := currentActor(c)
 	if userID == 0 {
@@ -153,7 +65,7 @@ func ListContractorInventory(c *fiber.Ctx) error {
 	if p, err := strconv.Atoi(strings.TrimSpace(c.Query("page"))); err == nil && p > 0 {
 		page = p
 	}
-	pageSize := 100
+	pageSize := 50
 	if ps, err := strconv.Atoi(strings.TrimSpace(c.Query("page_size"))); err == nil && ps > 0 {
 		if ps > 100 {
 			ps = 100
@@ -162,6 +74,14 @@ func ListContractorInventory(c *fiber.Ctx) error {
 	}
 
 	base := config.DB.Model(&models.ContractorInventoryItem{}).Where("contractor_id = ?", userID)
+	if q := strings.ToLower(strings.TrimSpace(c.Query("q"))); q != "" {
+		like := "%" + q + "%"
+		base = base.Where(
+			"LOWER(item_code) LIKE ? OR LOWER(item_name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(category) LIKE ?",
+			like, like, like, like,
+		)
+	}
+
 	var total int64
 	if err := base.Count(&total).Error; err != nil {
 		return apperrors.Internal("Failed to count contractor inventory.", err)
@@ -175,21 +95,28 @@ func ListContractorInventory(c *fiber.Ctx) error {
 		Find(&items).Error; err != nil {
 		return apperrors.Internal("Failed to load contractor inventory.", err)
 	}
+
+	totalPages := int((total + int64(pageSize) - 1) / int64(pageSize))
+	if totalPages < 1 {
+		totalPages = 1
+	}
+
 	return apperrors.WriteList(c, fiber.StatusOK, items, fiber.Map{
-		"total":     total,
-		"page":      page,
-		"page_size": pageSize,
+		"total":       total,
+		"page":        page,
+		"page_size":   pageSize,
+		"total_pages": totalPages,
 	}, "Inventory retrieved.")
 }
 
-// CreateContractorInventoryItem adds a material row to the caller's inventory table.
+// CreateContractorInventoryItem adds or updates a material row by stable identity key (INV-06).
 func CreateContractorInventoryItem(c *fiber.Ctx) error {
 	userID, _ := currentActor(c)
 	if userID == 0 {
 		return apperrors.New(fiber.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
 	}
 
-	var req UpsertInventoryItemRequest
+	var req CreateInventoryItemRequest
 	if err := c.BodyParser(&req); err != nil {
 		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
@@ -197,7 +124,7 @@ func CreateContractorInventoryItem(c *fiber.Ctx) error {
 	if name == "" {
 		return apperrors.BadRequest("item_name is required.")
 	}
-	norm := normalizeInventoryText(name)
+	norm := services.NormalizeInventoryName(name)
 	if norm == "" {
 		return apperrors.BadRequest("item_name must contain letters or digits.")
 	}
@@ -205,12 +132,12 @@ func CreateContractorInventoryItem(c *fiber.Ctx) error {
 	if unit == "" {
 		return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit", Message: "unit is required."})
 	}
-	if math.IsNaN(req.StockQuantity) || math.IsInf(req.StockQuantity, 0) || req.StockQuantity < 0 {
+	if math.IsNaN(req.StockQuantity) || math.IsInf(req.StockQuantity, 0) || req.StockQuantity < 0 || req.StockQuantity > services.MaxSupportedAmount {
 		return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "stock_quantity", Message: "stock_quantity must be a non-negative number."})
 	}
 	var unitPriceMinor int64
 	if req.UnitPriceMinor != nil {
-		if *req.UnitPriceMinor < 0 {
+		if *req.UnitPriceMinor < 0 || *req.UnitPriceMinor > services.MaxMinorUnits {
 			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit_price_minor", Message: "unit_price_minor must be non-negative."})
 		}
 		unitPriceMinor = *req.UnitPriceMinor
@@ -218,7 +145,11 @@ func CreateContractorInventoryItem(c *fiber.Ctx) error {
 		if math.IsNaN(req.UnitPrice) || math.IsInf(req.UnitPrice, 0) || req.UnitPrice < 0 {
 			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit_price", Message: "unit_price must be a non-negative number."})
 		}
-		unitPriceMinor = services.ToMinorUnits(req.UnitPrice)
+		var pErr error
+		unitPriceMinor, pErr = services.ToMinorUnitsChecked(req.UnitPrice)
+		if pErr != nil {
+			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit_price", Message: "unit_price is outside supported range."})
+		}
 	}
 	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
 	if currency == "" {
@@ -229,12 +160,17 @@ func CreateContractorInventoryItem(c *fiber.Ctx) error {
 		available = *req.IsAvailable
 	}
 
+	code := services.NeutralizeSpreadsheetCell(strings.TrimSpace(req.ItemCode))
+	desc := services.NeutralizeSpreadsheetCell(strings.TrimSpace(req.Description))
+	identityKey := services.BuildInventoryIdentityKey(code, name, desc, unit)
+
 	item := models.ContractorInventoryItem{
 		ContractorID:   userID,
-		ItemCode:       services.NeutralizeSpreadsheetCell(strings.TrimSpace(req.ItemCode)),
+		IdentityKey:    identityKey,
+		ItemCode:       code,
 		ItemName:       services.NeutralizeSpreadsheetCell(name),
 		NormalizedName: norm,
-		Description:    services.NeutralizeSpreadsheetCell(strings.TrimSpace(req.Description)),
+		Description:    desc,
 		Category:       services.NeutralizeSpreadsheetCell(strings.TrimSpace(req.Category)),
 		Unit:           services.NeutralizeSpreadsheetCell(unit),
 		StockQuantity:  req.StockQuantity,
@@ -244,20 +180,20 @@ func CreateContractorInventoryItem(c *fiber.Ctx) error {
 	}
 
 	if err := config.DB.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "contractor_id"}, {Name: "normalized_name"}},
+		Columns: []clause.Column{{Name: "contractor_id"}, {Name: "identity_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"item_code", "item_name", "description", "category", "unit", "stock_quantity", "unit_price", "currency", "is_available", "updated_at",
+			"item_code", "item_name", "normalized_name", "description", "category", "unit", "stock_quantity", "unit_price", "currency", "is_available", "updated_at",
 		}),
 	}).Create(&item).Error; err != nil {
 		return apperrors.Internal("Failed to save inventory item.", err)
 	}
 
-	// Re-fetch to return accurate ID on upsert.
-	_ = config.DB.Where("contractor_id = ? AND normalized_name = ?", userID, norm).First(&item).Error
+	_ = config.DB.Where("contractor_id = ? AND identity_key = ?", userID, identityKey).First(&item).Error
 	return apperrors.WriteSuccess(c, fiber.StatusCreated, item, "Inventory item saved.")
 }
 
-// UpdateContractorInventoryItem updates an existing material row owned by the caller.
+// UpdateContractorInventoryItem partially or fully updates an existing material row owned by the caller.
+// Omitted fields are preserved; explicit zero or empty values are honored where allowed (INV-09).
 func UpdateContractorInventoryItem(c *fiber.Ctx) error {
 	userID, _ := currentActor(c)
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
@@ -270,49 +206,88 @@ func UpdateContractorInventoryItem(c *fiber.Ctx) error {
 		return apperrors.NotFound("Inventory item not found.")
 	}
 
-	var req UpsertInventoryItemRequest
+	var req PatchInventoryItemRequest
 	if err := c.BodyParser(&req); err != nil {
 		return apperrors.BadRequest(messages.ErrInvalidJSON)
 	}
 
-	if name := strings.TrimSpace(req.ItemName); name != "" {
-		item.ItemName = name
-		item.NormalizedName = normalizeInventoryText(name)
+	identityChanged := false
+
+	if req.ItemName != nil {
+		name := strings.TrimSpace(*req.ItemName)
+		if name == "" {
+			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "item_name", Message: "item_name cannot be empty."})
+		}
+		norm := services.NormalizeInventoryName(name)
+		if norm == "" {
+			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "item_name", Message: "item_name must contain letters or digits."})
+		}
+		item.ItemName = services.NeutralizeSpreadsheetCell(name)
+		item.NormalizedName = norm
+		identityChanged = true
 	}
-	if req.ItemCode != "" {
-		item.ItemCode = strings.TrimSpace(req.ItemCode)
+	if req.ItemCode != nil {
+		// Explicitly clearing item_code ("" passed) is allowed.
+		item.ItemCode = services.NeutralizeSpreadsheetCell(strings.TrimSpace(*req.ItemCode))
+		identityChanged = true
 	}
-	item.Description = strings.TrimSpace(req.Description)
-	item.Category = strings.TrimSpace(req.Category)
-	if u := strings.TrimSpace(req.Unit); u != "" {
+	if req.Description != nil {
+		item.Description = services.NeutralizeSpreadsheetCell(strings.TrimSpace(*req.Description))
+		identityChanged = true
+	}
+	if req.Category != nil {
+		item.Category = services.NeutralizeSpreadsheetCell(strings.TrimSpace(*req.Category))
+	}
+	if req.Unit != nil {
+		u := strings.TrimSpace(*req.Unit)
+		if u == "" {
+			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit", Message: "unit cannot be empty."})
+		}
 		item.Unit = services.NeutralizeSpreadsheetCell(u)
+		identityChanged = true
 	}
-	if math.IsNaN(req.StockQuantity) || math.IsInf(req.StockQuantity, 0) || req.StockQuantity < 0 {
-		return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "stock_quantity", Message: "stock_quantity must be a non-negative number."})
+	if req.StockQuantity != nil {
+		qty := *req.StockQuantity
+		if math.IsNaN(qty) || math.IsInf(qty, 0) || qty < 0 || qty > services.MaxSupportedAmount {
+			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "stock_quantity", Message: "stock_quantity must be a non-negative number."})
+		}
+		item.StockQuantity = qty
 	}
-	item.StockQuantity = req.StockQuantity
 	if req.UnitPriceMinor != nil {
-		if *req.UnitPriceMinor < 0 {
+		if *req.UnitPriceMinor < 0 || *req.UnitPriceMinor > services.MaxMinorUnits {
 			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit_price_minor", Message: "unit_price_minor must be non-negative."})
 		}
 		item.UnitPrice = *req.UnitPriceMinor
-	} else {
-		if math.IsNaN(req.UnitPrice) || math.IsInf(req.UnitPrice, 0) || req.UnitPrice < 0 {
+	} else if req.UnitPrice != nil {
+		price := *req.UnitPrice
+		if math.IsNaN(price) || math.IsInf(price, 0) || price < 0 {
 			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit_price", Message: "unit_price must be a non-negative number."})
 		}
-		item.UnitPrice = services.ToMinorUnits(req.UnitPrice)
+		minor, pErr := services.ToMinorUnitsChecked(price)
+		if pErr != nil {
+			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "unit_price", Message: "unit_price is outside supported range."})
+		}
+		item.UnitPrice = minor
 	}
-	if cur := strings.ToUpper(strings.TrimSpace(req.Currency)); cur != "" {
+	if req.Currency != nil {
+		cur := strings.ToUpper(strings.TrimSpace(*req.Currency))
+		if cur == "" {
+			return apperrors.BadRequest(messages.ErrValidationFailed, apperrors.FieldDetail{Field: "currency", Message: "currency cannot be empty."})
+		}
 		item.Currency = cur
 	}
 	if req.IsAvailable != nil {
 		item.IsAvailable = *req.IsAvailable
 	}
 
+	if identityChanged || item.IdentityKey == "" {
+		item.IdentityKey = services.BuildInventoryIdentityKey(item.ItemCode, item.ItemName, item.Description, item.Unit)
+	}
+
 	if err := config.DB.Save(&item).Error; err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "duplicate") ||
 			strings.Contains(strings.ToLower(err.Error()), "unique") {
-			return apperrors.Conflict("Another inventory item with this name already exists.")
+			return apperrors.Conflict("Another inventory item with this code or specification already exists.")
 		}
 		return apperrors.Internal("Failed to update inventory item.", err)
 	}
@@ -338,6 +313,8 @@ func DeleteContractorInventoryItem(c *fiber.Ctx) error {
 }
 
 // UploadContractorInventoryCSV bulk-imports material items from a CSV file into the contractor's table.
+// Supports UTF-8 / UTF-8 BOM, Turkish characters, comma and semicolon delimiters, quoted commas,
+// strict locale-aware numeric parsing, and explicit created/updated/duplicate/rejected counts (INV-06, INV-07).
 func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 	userID, _ := currentActor(c)
 	if userID == 0 {
@@ -349,7 +326,7 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 		return apperrors.BadRequest("CSV file is required.")
 	}
 	if fh.Size <= 0 || fh.Size > services.MaxUploadBytes {
-		return apperrors.BadRequest("File exceeds maximum allowed size.")
+		return apperrors.New(fiber.StatusRequestEntityTooLarge, apperrors.CodeFileTooLarge, messages.ErrFileTooLarge)
 	}
 	f, err := fh.Open()
 	if err != nil {
@@ -361,11 +338,26 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 		return apperrors.Internal("Failed to read uploaded CSV.", err)
 	}
 
-	reader := csv.NewReader(bytes.NewReader(raw))
+	validated, appErr := services.ValidateUpload(fh.Filename, raw, services.PurposeBOQ)
+	if appErr != nil {
+		return appErr
+	}
+
+	text := string(bytes.TrimPrefix(validated.Bytes, []byte{0xEF, 0xBB, 0xBF}))
+	comma := ','
+	if first := strings.SplitN(text, "\n", 2)[0]; strings.Count(first, ";") > strings.Count(first, ",") {
+		comma = ';'
+	}
+
+	reader := csv.NewReader(strings.NewReader(text))
+	reader.Comma = comma
 	reader.FieldsPerRecord = -1
 	rows, err := reader.ReadAll()
 	if err != nil || len(rows) < 2 {
 		return apperrors.BadRequest("CSV must contain a header row and at least one material row.")
+	}
+	if len(rows) > services.MaxCSVRows {
+		return apperrors.New(fiber.StatusUnprocessableEntity, apperrors.CodeValidationFailed, fmt.Sprintf("CSV exceeds maximum allowed row count (%d).", services.MaxCSVRows))
 	}
 
 	header := make(map[string]int)
@@ -387,80 +379,134 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 		return ""
 	}
 
+	// Infer numeric locale across quantity and price columns so TR ("1.250,50") and EN ("1,250.50") parse cleanly.
+	var numericSamples []string
+	for _, r := range rows[1:] {
+		if len(r) == 0 {
+			continue
+		}
+		if q := col(r, "stock_quantity", "stock_qty", "stock", "quantity", "qty", "estimated_quantity", "est_qty", "est_quantity", "available_qty", "available_quantity", "in_stock", "amount", "stok", "miktar"); q != "" {
+			numericSamples = append(numericSamples, q)
+		}
+		if p := col(r, "unit_price", "price", "estimated_unit_price", "est_unit_price", "quoted_unit_price", "unit_cost", "fiyat", "birim_fiyat"); p != "" {
+			numericSamples = append(numericSamples, p)
+		}
+	}
+	locale := services.InferNumberLocale(numericSamples)
+
 	var batch []models.ContractorInventoryItem
 	var rowErrors []apperrors.FieldDetail
-	seen := make(map[string]struct{})
+	seenKeys := make(map[string]int)
+	duplicateCount := 0
+
 	for rowIdx, r := range rows[1:] {
 		lineNum := rowIdx + 2
 		if len(r) == 0 {
 			continue
 		}
+		allEmpty := true
+		for _, cell := range r {
+			if strings.TrimSpace(cell) != "" {
+				allEmpty = false
+				break
+			}
+		}
+		if allEmpty {
+			continue
+		}
+		if len(r) > services.MaxCSVColumns {
+			rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d", lineNum), Message: fmt.Sprintf("Row exceeds maximum column count (%d).", services.MaxCSVColumns)})
+			continue
+		}
+
 		name := col(r, "item_name", "name", "material", "material_name", "description", "raw_description", "item_description", "malzeme", "kalem")
 		if name == "" && len(r) > 0 {
 			name = strings.TrimSpace(r[0])
 		}
-		norm := normalizeInventoryText(name)
+		norm := services.NormalizeInventoryName(name)
 		if norm == "" {
 			rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d.item_name", lineNum), Message: "Material name is required."})
 			continue
 		}
-		if _, dup := seen[norm]; dup {
-			continue
-		}
-		seen[norm] = struct{}{}
 
 		unit := col(r, "unit", "uom", "unit_of_measure", "birim")
 		if unit == "" {
 			rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d.unit", lineNum), Message: "Unit is required."})
 			continue
 		}
-		qtyStr := strings.ReplaceAll(col(r,
+
+		qtyStr := col(r,
 			"stock_quantity", "stock_qty", "stock",
 			"quantity", "qty",
 			"estimated_quantity", "est_qty", "est_quantity",
 			"available_qty", "available_quantity", "in_stock", "amount",
 			"stok", "miktar",
-		), ",", ".")
+		)
 		var qty float64
 		if qtyStr != "" {
-			parsedQty, qErr := strconv.ParseFloat(qtyStr, 64)
+			parsedQty, qErr := services.ParseDecimalStrict(qtyStr, locale)
 			if qErr != nil || math.IsNaN(parsedQty) || math.IsInf(parsedQty, 0) || parsedQty < 0 {
-				rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d.stock_quantity", lineNum), Message: "Stock quantity must be a non-negative number."})
+				reason := "Stock quantity must be a non-negative number."
+				if qErr != nil {
+					reason = "Invalid stock quantity: " + services.DescribeNumberError(qErr)
+				}
+				rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d.stock_quantity", lineNum), Message: reason})
 				continue
 			}
 			qty = parsedQty
 		}
-		priceStr := strings.ReplaceAll(col(r,
+
+		priceStr := col(r,
 			"unit_price", "price", "estimated_unit_price", "est_unit_price", "quoted_unit_price", "unit_cost",
 			"fiyat", "birim_fiyat",
-		), ",", ".")
+		)
 		var priceMinor int64
 		if priceStr != "" {
-			parsedPrice, pErr := strconv.ParseFloat(priceStr, 64)
-			if pErr != nil || math.IsNaN(parsedPrice) || math.IsInf(parsedPrice, 0) || parsedPrice < 0 {
-				rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d.unit_price", lineNum), Message: "Unit price must be a non-negative number."})
+			parsedMinor, pErr := services.ParseMinorUnits(priceStr, locale)
+			if pErr != nil || parsedMinor < 0 {
+				reason := "Unit price must be a non-negative number."
+				if pErr != nil {
+					reason = "Invalid unit price: " + services.DescribeNumberError(pErr)
+				}
+				rowErrors = append(rowErrors, apperrors.FieldDetail{Field: fmt.Sprintf("row_%d.unit_price", lineNum), Message: reason})
 				continue
 			}
-			priceMinor = services.ToMinorUnits(parsedPrice)
+			priceMinor = parsedMinor
 		}
+
 		currency := strings.ToUpper(col(r, "currency", "para_birimi"))
 		if currency == "" {
 			currency = "TRY"
 		}
-		batch = append(batch, models.ContractorInventoryItem{
+
+		code := services.NeutralizeSpreadsheetCell(col(r, "item_code", "code", "sku", "kod"))
+		desc := services.NeutralizeSpreadsheetCell(col(r, "description", "desc", "aciklama"))
+		identityKey := services.BuildInventoryIdentityKey(code, name, desc, unit)
+
+		item := models.ContractorInventoryItem{
 			ContractorID:   userID,
-			ItemCode:       services.NeutralizeSpreadsheetCell(col(r, "item_code", "code", "sku", "kod")),
+			IdentityKey:    identityKey,
+			ItemCode:       code,
 			ItemName:       services.NeutralizeSpreadsheetCell(name),
 			NormalizedName: norm,
-			Description:    services.NeutralizeSpreadsheetCell(col(r, "description", "desc", "aciklama")),
+			Description:    desc,
 			Category:       services.NeutralizeSpreadsheetCell(col(r, "category", "kategori")),
 			Unit:           services.NeutralizeSpreadsheetCell(unit),
 			StockQuantity:  qty,
 			UnitPrice:      priceMinor,
 			Currency:       currency,
 			IsAvailable:    true,
-		})
+		}
+
+		if existingIdx, dup := seenKeys[identityKey]; dup {
+			duplicateCount++
+			batch[existingIdx] = item
+			continue
+		}
+		seenKeys[identityKey] = len(batch)
+		batch = append(batch, item)
 	}
+
 	if len(rowErrors) > 0 {
 		return apperrors.BadRequest("Inventory CSV contains invalid rows.", rowErrors...)
 	}
@@ -468,133 +514,237 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 		return apperrors.BadRequest("No valid material rows found in CSV.")
 	}
 
+	// Count how many incoming identity keys already exist so created vs updated counts are exact.
+	incomingKeys := make([]string, len(batch))
+	for i, it := range batch {
+		incomingKeys[i] = it.IdentityKey
+	}
+	existingKeySet := make(map[string]struct{})
+	const chunkSize = 400
+	for start := 0; start < len(incomingKeys); start += chunkSize {
+		end := start + chunkSize
+		if end > len(incomingKeys) {
+			end = len(incomingKeys)
+		}
+		var keys []string
+		if err := config.DB.Model(&models.ContractorInventoryItem{}).
+			Where("contractor_id = ? AND identity_key IN ?", userID, incomingKeys[start:end]).
+			Pluck("identity_key", &keys).Error; err == nil {
+			for _, k := range keys {
+				existingKeySet[k] = struct{}{}
+			}
+		}
+	}
+
+	updatedCount := 0
+	createdCount := 0
+	for _, it := range batch {
+		if _, exists := existingKeySet[it.IdentityKey]; exists {
+			updatedCount++
+		} else {
+			createdCount++
+		}
+	}
+
 	if err := config.DB.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "contractor_id"}, {Name: "normalized_name"}},
+		Columns: []clause.Column{{Name: "contractor_id"}, {Name: "identity_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{
-			"item_code", "item_name", "description", "category", "unit", "stock_quantity", "unit_price", "currency", "is_available", "updated_at",
+			"item_code", "item_name", "normalized_name", "description", "category", "unit", "stock_quantity", "unit_price", "currency", "is_available", "updated_at",
 		}),
 	}).CreateInBatches(&batch, 100).Error; err != nil {
 		return apperrors.Internal("Failed to import inventory CSV.", err)
 	}
 
-	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"imported": len(batch)}, "Inventory CSV imported.")
+	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
+		"imported":        len(batch),
+		"created_count":   createdCount,
+		"updated_count":   updatedCount,
+		"duplicate_count": duplicateCount,
+		"rejected_count":  0,
+		"errors":          []apperrors.FieldDetail{},
+	}, "Inventory CSV imported.")
 }
 
-type InventoryPrecheckLineResult struct {
-	RawDescription  string  `json:"raw_description"`
-	Quantity        float64 `json:"quantity"`
-	Unit            string  `json:"unit"`
-	InInventory     bool    `json:"in_inventory"`
-	MatchType       string  `json:"match_type"`
-	MatchedItemID   *uint   `json:"matched_item_id,omitempty"`
-	MatchedItemName string  `json:"matched_item_name,omitempty"`
-	StockQuantity   float64 `json:"stock_quantity,omitempty"`
+// loadAllContractorInventory fetches every inventory item owned by contractorID (no pagination cap)
+// so stock validation always checks the full warehouse dataset (INV-08).
+func loadAllContractorInventory(db *gorm.DB, contractorID uint) ([]models.ContractorInventoryItem, error) {
+	var inventory []models.ContractorInventoryItem
+	if err := db.Where("contractor_id = ?", contractorID).Order("id ASC").Find(&inventory).Error; err != nil {
+		return nil, err
+	}
+	return inventory, nil
 }
 
-// PrecheckQuotationAgainstInventory extracts items from an uploaded PDF/image/CSV bid document
-// and verifies whether each item exists in the authenticated contractor's material table.
+// evaluateContractorInventoryForSubmission runs full backend inventory validation for a contractor's
+// quotation lines (INV-01..05). Returns the report and an optional blocking AppError if strict
+// enforcement is requested (STRICT_INVENTORY_ENFORCEMENT=true or enforce_inventory=true).
+func evaluateContractorInventoryForSubmission(
+	db *gorm.DB,
+	contractorID uint,
+	qItems []models.QuotationItem,
+	enforceStrict bool,
+) (*services.InventoryValidationReport, *apperrors.AppError) {
+	if contractorID == 0 || len(qItems) == 0 {
+		return nil, nil
+	}
+	inventory, err := loadAllContractorInventory(db, contractorID)
+	if err != nil {
+		return nil, apperrors.Internal("Failed to load contractor inventory for validation.", err)
+	}
+	if len(inventory) == 0 {
+		return nil, nil
+	}
+
+	inputs := make([]services.InventoryCheckInput, 0, len(qItems))
+	for _, it := range qItems {
+		inputs = append(inputs, services.InventoryCheckInput{
+			RawDescription: it.RawDescription,
+			Quantity:       it.Quantity,
+			Unit:           it.UnitOfMeasure,
+		})
+	}
+	report := services.EvaluateInventoryForLines(inputs, inventory)
+
+	strict := enforceStrict || strings.EqualFold(strings.TrimSpace(os.Getenv("STRICT_INVENTORY_ENFORCEMENT")), "true")
+	if strict && !report.CanSubmit {
+		var details []apperrors.FieldDetail
+		for idx, line := range report.Items {
+			if line.Status == services.InventoryStatusMatched {
+				continue
+			}
+			msg := fmt.Sprintf("%s: %s (required %v %s, available %v, shortage %v)",
+				line.RawDescription, line.Status, line.CombinedRequiredQuantity, line.NormalizedUnit, line.AvailableQuantity, line.ShortageQuantity)
+			if line.ReviewReason != "" {
+				msg += " [" + line.ReviewReason + "]"
+			}
+			details = append(details, apperrors.FieldDetail{
+				Field:   fmt.Sprintf("item_%d", idx+1),
+				Message: msg,
+			})
+		}
+		appErr := apperrors.New(
+			fiber.StatusUnprocessableEntity,
+			apperrors.CodeValidationFailed,
+			"Quotation failed warehouse inventory validation.",
+		)
+		appErr.Details = details
+		return &report, appErr
+	}
+	return &report, nil
+}
+
+// PrecheckQuotationAgainstInventory extracts items from one or more uploaded PDF/image/CSV bid documents
+// and validates material specs, units, aggregated demand, and stock availability against the caller's
+// complete inventory (INV-01..05, INV-08).
 func PrecheckQuotationAgainstInventory(c *fiber.Ctx) error {
 	userID, _ := currentActor(c)
 	if userID == 0 {
 		return apperrors.New(fiber.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
 	}
 
-	fh, err := c.FormFile("file")
-	if err != nil || fh == nil {
+	var fileHeaders []*multipart.FileHeader
+	if form, err := c.MultipartForm(); err == nil && form != nil {
+		if len(form.File["files"]) > 0 {
+			fileHeaders = append(fileHeaders, form.File["files"]...)
+		}
+		if len(form.File["file"]) > 0 {
+			fileHeaders = append(fileHeaders, form.File["file"]...)
+		}
+	}
+	if len(fileHeaders) == 0 {
+		if fh, err := c.FormFile("file"); err == nil && fh != nil {
+			fileHeaders = append(fileHeaders, fh)
+		}
+	}
+	if len(fileHeaders) == 0 {
 		return apperrors.BadRequest("Document file is required.")
 	}
-	if fh.Size <= 0 || fh.Size > services.MaxUploadBytes {
-		return apperrors.BadRequest("File exceeds maximum allowed size.")
-	}
-	f, err := fh.Open()
-	if err != nil {
-		return apperrors.Internal("Failed to open document.", err)
-	}
-	defer f.Close()
-	rawBytes, err := io.ReadAll(io.LimitReader(f, services.MaxUploadBytes+1))
-	if err != nil {
-		return apperrors.Internal("Failed to read document.", err)
+	if len(fileHeaders) > defaultMaxBatchFiles {
+		return apperrors.BadRequest(fmt.Sprintf("Pre-check supports at most %d files per request.", defaultMaxBatchFiles))
 	}
 
-	validated, appErr := services.ValidateUpload(fh.Filename, rawBytes, services.PurposeQuotation)
-	if appErr != nil {
-		return appErr
-	}
-
-	ext := strings.ToLower(filepath.Ext(validated.SanitizedName))
-	var extractedLines []services.ExtractedQuotationLine
+	var allInputs []services.InventoryCheckInput
+	var filenames []string
 	source := "csv"
 
-	if ext == ".csv" {
-		parsed, parseErr := services.ParseQuotationCSV(validated.Bytes)
-		if parseErr != nil {
-			return parseErr.ToAppError()
+	for _, fh := range fileHeaders {
+		if fh.Size <= 0 || fh.Size > services.MaxUploadBytes {
+			return apperrors.New(fiber.StatusRequestEntityTooLarge, apperrors.CodeFileTooLarge, messages.ErrFileTooLarge)
 		}
-		for _, item := range parsed {
-			extractedLines = append(extractedLines, services.ExtractedQuotationLine{
-				RawDescription:       item.Description,
-				Quantity:             item.Quantity,
-				UnitOfMeasure:        item.Unit,
-				QuotedUnitPriceMinor: item.UnitPrice,
-			})
+		f, err := fh.Open()
+		if err != nil {
+			return apperrors.Internal("Failed to open document.", err)
 		}
-	} else {
-		source = "ai"
-		if !services.HasAIProviderConfigured() {
-			return apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction service is currently unavailable. Please upload a CSV file or try again later.")
+		rawBytes, readErr := io.ReadAll(io.LimitReader(f, services.MaxUploadBytes+1))
+		_ = f.Close()
+		if readErr != nil {
+			return apperrors.Internal("Failed to read document.", readErr)
 		}
-		extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), validated.Bytes, ext)
-		if aiErr != nil {
-			log.Printf("inventory precheck extraction failed for contractor %d: %v", userID, aiErr)
-			return apperrors.New(fiber.StatusBadGateway, apperrors.CodeExtractionFailed, "Document extraction provider failed. Please try again later or upload a CSV file.")
+
+		validated, appErr := services.ValidateUpload(fh.Filename, rawBytes, services.PurposeQuotation)
+		if appErr != nil {
+			return appErr
 		}
-		extractedLines = extracted.Items
+		filenames = append(filenames, validated.SanitizedName)
+
+		ext := strings.ToLower(filepath.Ext(validated.SanitizedName))
+		if ext == ".csv" {
+			parsed, parseErr := services.ParseQuotationCSV(validated.Bytes)
+			if parseErr != nil {
+				return parseErr.ToAppError()
+			}
+			for _, item := range parsed {
+				allInputs = append(allInputs, services.InventoryCheckInput{
+					ItemCode:       item.ItemCode,
+					RawDescription: item.Description,
+					Quantity:       item.Quantity,
+					Unit:           item.Unit,
+				})
+			}
+		} else {
+			source = "ai"
+			if !services.HasAIProviderConfigured() {
+				return apperrors.New(fiber.StatusServiceUnavailable, apperrors.CodeExtractionUnavailable, "Document extraction service is currently unavailable. Please upload a CSV file or try again later.")
+			}
+			extracted, aiErr := services.ExtractQuotationDocument(c.UserContext(), validated.Bytes, ext)
+			if aiErr != nil {
+				log.Printf("inventory precheck extraction failed for contractor %d: %v", userID, aiErr)
+				return apperrors.New(fiber.StatusBadGateway, apperrors.CodeExtractionFailed, "Document extraction provider failed. Please try again later or upload a CSV file.")
+			}
+			for _, line := range extracted.Items {
+				allInputs = append(allInputs, services.InventoryCheckInput{
+					RawDescription: line.RawDescription,
+					Quantity:       line.Quantity,
+					Unit:           line.UnitOfMeasure,
+				})
+			}
+		}
 	}
 
-	if len(extractedLines) == 0 {
+	if len(allInputs) == 0 {
 		return apperrors.New(fiber.StatusUnprocessableEntity, apperrors.CodeExtractionNeedsRev, "No line items could be extracted from the uploaded document. Please review the file or upload a CSV.")
 	}
 
-	var inventory []models.ContractorInventoryItem
-	if err := config.DB.Where("contractor_id = ?", userID).Find(&inventory).Error; err != nil {
+	inventory, err := loadAllContractorInventory(config.DB, userID)
+	if err != nil {
 		return apperrors.Internal("Failed to load contractor inventory.", err)
 	}
 
-	results := make([]InventoryPrecheckLineResult, 0, len(extractedLines))
-	matchedCount := 0
-	missingCount := 0
-
-	for _, line := range extractedLines {
-		matched, matchType := matchInventoryItem(line.RawDescription, inventory)
-		entry := InventoryPrecheckLineResult{
-			RawDescription: line.RawDescription,
-			Quantity:       line.Quantity,
-			Unit:           line.UnitOfMeasure,
-			InInventory:    matched != nil,
-			MatchType:      matchType,
-		}
-		if matched != nil {
-			idCopy := matched.ID
-			entry.MatchedItemID = &idCopy
-			entry.MatchedItemName = matched.ItemName
-			entry.StockQuantity = matched.StockQuantity
-			matchedCount++
-		} else {
-			missingCount++
-		}
-		results = append(results, entry)
-	}
-
-	canSubmit := matchedCount > 0 && missingCount == 0
+	report := services.EvaluateInventoryForLines(allInputs, inventory)
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
-		"filename":           validated.SanitizedName,
+		"filename":           strings.Join(filenames, ", "),
+		"filenames":          filenames,
 		"extraction_source":  source,
-		"inventory_size":     len(inventory),
-		"total_items":        len(extractedLines),
-		"matched_count":      matchedCount,
-		"missing_count":      missingCount,
-		"can_submit":         canSubmit,
-		"requires_inventory": len(inventory) > 0,
-		"items":              results,
+		"inventory_size":     report.InventorySize,
+		"total_items":        report.TotalItems,
+		"matched_count":      report.MatchedCount,
+		"insufficient_count": report.InsufficientCount,
+		"out_of_stock_count": report.OutOfStockCount,
+		"missing_count":      report.MissingCount,
+		"needs_review_count": report.NeedsReviewCount,
+		"can_submit":         report.CanSubmit,
+		"requires_inventory": report.RequiresInventory,
+		"items":              report.Items,
+		"aggregated_by_item": report.AggregatedByItem,
 	}, "Inventory pre-check completed.")
 }

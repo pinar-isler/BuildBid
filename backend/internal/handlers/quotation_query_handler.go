@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -258,7 +260,7 @@ func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	}
 
 	var quotation models.VendorQuotation
-	if err := db.Select("id, procurement_project_id, vendor_name").First(&quotation, uint(id)).Error; err != nil {
+	if err := db.Select("id, procurement_project_id, vendor_name, stored_file_path").First(&quotation, uint(id)).Error; err != nil {
 		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
 
@@ -287,9 +289,83 @@ func deleteQuotationWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	if err != nil {
 		return apperrors.Internal("Failed to delete vendor quotation.", err)
 	}
+	// Clean up private uploaded document after DB commit (only within the configured upload root).
+	if p := strings.TrimSpace(quotation.StoredFilePath); p != "" {
+		if safePath, ok := resolveSafeUploadPath(p); ok {
+			_ = os.Remove(safePath)
+		}
+	}
 	services.InvalidateMatrixCache(quotation.ProcurementProjectID)
 	RecordProjectActivity(db, quotation.ProcurementProjectID, models.ActivityBidDeleted, &quotation.ID, quotation.VendorName, userID, role,
 		fmt.Sprintf("Removed bid for %s.", quotation.VendorName))
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{"id": quotation.ID}, "Vendor quotation deleted successfully.")
+}
+
+func resolveSafeUploadPath(rawPath string) (string, bool) {
+	uploadDir := strings.TrimSpace(os.Getenv("UPLOAD_DIR"))
+	if uploadDir == "" {
+		uploadDir = filepath.Join(os.TempDir(), "buildbid-uploads")
+	}
+	absRoot, err1 := filepath.Abs(uploadDir)
+	absTarget, err2 := filepath.Abs(rawPath)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return absTarget, true
+}
+
+// DownloadQuotationDocument serves the private uploaded quotation file only to the project owner,
+// admin, or the contractor who submitted that specific quotation (TEN-04).
+func DownloadQuotationDocument(c *fiber.Ctx) error {
+	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
+	if err != nil || id == 0 {
+		return apperrors.BadRequest(messages.ErrInvalidID)
+	}
+
+	var quotation models.VendorQuotation
+	if err := config.DB.First(&quotation, uint(id)).Error; err != nil {
+		return apperrors.NotFound(messages.ErrQuotationNotFound)
+	}
+
+	userID, role := currentActor(c)
+	isSubmitter := (quotation.SubmittedByUserID != nil && *quotation.SubmittedByUserID == userID) ||
+		(quotation.ContractorID != nil && *quotation.ContractorID == userID)
+	if !isSubmitter {
+		if _, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessOwnerOrAdmin); err != nil {
+			return err
+		}
+	}
+
+	if strings.TrimSpace(quotation.StoredFilePath) == "" {
+		return apperrors.NotFound("No stored document file is attached to this quotation.")
+	}
+	safePath, ok := resolveSafeUploadPath(quotation.StoredFilePath)
+	if !ok {
+		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, "Stored file path is outside the allowed upload root.")
+	}
+	data, readErr := os.ReadFile(safePath)
+	if readErr != nil {
+		return apperrors.NotFound("Stored document file could not be found.")
+	}
+	filename := services.SanitizeFilename(quotation.QuotationID + filepath.Ext(safePath))
+	c.Set("X-Content-Type-Options", "nosniff")
+	c.Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	switch strings.ToLower(filepath.Ext(safePath)) {
+	case ".pdf":
+		c.Set("Content-Type", "application/pdf")
+	case ".csv":
+		c.Set("Content-Type", "text/csv; charset=utf-8")
+	case ".png":
+		c.Set("Content-Type", "image/png")
+	case ".jpg", ".jpeg":
+		c.Set("Content-Type", "image/jpeg")
+	default:
+		c.Set("Content-Type", "application/octet-stream")
+	}
+	return c.Status(fiber.StatusOK).Send(data)
 }

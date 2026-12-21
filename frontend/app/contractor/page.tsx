@@ -11,7 +11,7 @@ import { LiveTenderFeed } from '@/components/contractor/LiveTenderFeed';
 import { MyBidsPanel } from '@/components/contractor/MyBidsPanel';
 import { ButtonSpinner, Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, apiRequestList } from '@/lib/api';
 import { uploadQuotationBatch } from '@/lib/uploadQuotations';
 import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
@@ -52,6 +52,11 @@ export default function ContractorPortalPage() {
   const [vendorName, setVendorName] = useState('');
   const [companies, setCompanies] = useState<Array<{ id: number; name: string; is_default: boolean }>>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
+  const [inventoryTotal, setInventoryTotal] = useState(0);
+  const [inventoryPage, setInventoryPage] = useState(1);
+  const [inventoryTotalPages, setInventoryTotalPages] = useState(1);
+  const [inventorySearch, setInventorySearch] = useState('');
+  const [inventoryVersion, setInventoryVersion] = useState(0);
   const [invLoading, setInvLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -79,17 +84,45 @@ export default function ContractorPortalPage() {
     }
   }, []);
 
-  const loadInventory = useCallback(async () => {
+  const loadInventory = useCallback(async (page = 1, q = '', bumpVersion = false) => {
     setInvLoading(true);
     try {
-      const items = await apiRequest<InventoryItem[]>('/contractor/inventory');
-      setInventory(Array.isArray(items) ? items : []);
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: '50',
+      });
+      if (q.trim()) params.set('q', q.trim());
+      const res = await apiRequestList<InventoryItem>(`/contractor/inventory?${params.toString()}`);
+      setInventory(res.data);
+      setInventoryTotal(res.meta.total);
+      setInventoryPage(res.meta.page);
+      setInventoryTotalPages(res.meta.total_pages ?? 1);
+      if (bumpVersion) {
+        setInventoryVersion((v) => v + 1);
+      }
     } catch {
       // ignore if unauthenticated or empty
     } finally {
       setInvLoading(false);
     }
   }, []);
+
+  const searchTimerRef = useRef<number | null>(null);
+  const handleInventorySearchChange = (q: string) => {
+    setInventorySearch(q);
+    if (searchTimerRef.current) window.clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = window.setTimeout(() => {
+      void loadInventory(1, q, false);
+    }, 250);
+  };
+
+  const handleInventoryPageChange = (nextPage: number) => {
+    void loadInventory(nextPage, inventorySearch, false);
+  };
+
+  const handleInventoryMutated = async () => {
+    await loadInventory(inventoryPage, inventorySearch, true);
+  };
 
   const loadFeed = useCallback(async () => {
     try {
@@ -317,7 +350,7 @@ export default function ContractorPortalPage() {
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                {tr('contractor.inventory')} ({inventory.length})
+                {tr('contractor.inventory')} ({inventoryTotal})
               </button>
             </div>
           </div>
@@ -327,8 +360,14 @@ export default function ContractorPortalPage() {
           ) : activeTab === 'inventory' ? (
             <ContractorInventoryPanel
               inventory={inventory}
+              totalCount={inventoryTotal}
+              page={inventoryPage}
+              totalPages={inventoryTotalPages}
+              searchQuery={inventorySearch}
+              onSearchChange={handleInventorySearchChange}
+              onPageChange={handleInventoryPageChange}
               loading={invLoading}
-              onRefresh={loadInventory}
+              onRefresh={handleInventoryMutated}
               onNotify={notify}
             />
           ) : (
@@ -392,7 +431,8 @@ export default function ContractorPortalPage() {
                 selectedTender={selectedTender}
                 vendorName={vendorName}
                 companies={companies}
-                inventoryCount={inventory.length}
+                inventoryCount={inventoryTotal}
+                inventoryVersion={inventoryVersion}
                 onVendorNameChange={setVendorName}
                 submitting={submitting}
                 onSubmit={handleUploadQuotations}

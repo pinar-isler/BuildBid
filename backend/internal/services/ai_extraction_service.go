@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -51,21 +52,33 @@ type ExtractionCacheEntry struct {
 }
 
 type ExtractedQuotationLine struct {
-	RawDescription       string
-	Quantity             float64
-	UnitOfMeasure        string
-	QuotedUnitPriceMinor int64
-	IsTaxIncluded        bool
+	RawDescription          string
+	Quantity                float64
+	UnitOfMeasure           string
+	QuotedUnitPriceMinor    int64
+	ExtractedLineTotalMinor *int64
+	IsTaxIncluded           bool
+	TaxRatePct              *float64
 }
 
 type ExtractedQuotation struct {
-	VendorName      string
-	QuotationDate   time.Time
-	Currency        string
-	Items           []ExtractedQuotationLine
-	TotalMinor      int64
-	Status          string // "Completed" or "NeedsReview"
-	UnavailableInfo []extraction.UnavailableField
+	VendorName                string
+	QuotationDate             time.Time
+	Currency                  string
+	TaxRatePct                *float64
+	Items                     []ExtractedQuotationLine
+	TotalMinor                int64
+	PrintedSubtotalMinor      *int64
+	CalculatedSubtotalMinor   int64
+	DiscountMinor             int64
+	DiscountPct               *float64
+	VATAmountMinor            *int64
+	PrintedGrandTotalMinor    *int64
+	CalculatedGrandTotalMinor int64
+	FinancialDiscrepancyMinor int64
+	FinancialWarning          string
+	Status                    string // "Completed" or "NeedsReview"
+	UnavailableInfo           []extraction.UnavailableField
 }
 
 type ExtractedShareholder struct {
@@ -78,9 +91,12 @@ type ExtractedShareholder struct {
 type ExtractedTitleDeed struct {
 	Province        string
 	District        string
+	Neighborhood    string
 	BlockNo         string
 	ParcelNo        string
+	SheetNo         string
 	TotalAreaM2     float64
+	LandUseType     string
 	Shareholders    []ExtractedShareholder
 	Status          string
 	UnavailableInfo []extraction.UnavailableField
@@ -139,17 +155,70 @@ func resolveSchemasDir() (string, error) {
 	return "", errors.New("canonical Schemas directory not found")
 }
 
-func activeModelName() string {
-	if m := strings.TrimSpace(os.Getenv("GEMINI_MODEL")); m != "" {
-		return m
+func activeProviderName() string {
+	p := strings.ToLower(strings.TrimSpace(os.Getenv("AI_PROVIDER")))
+	if p == "" {
+		return "gemini"
 	}
-	return providers.DefaultGeminiModel
+	return p
+}
+
+func activeModelName() string {
+	switch activeProviderName() {
+	case "openai":
+		if m := strings.TrimSpace(os.Getenv("OPENAI_MODEL")); m != "" {
+			return m
+		}
+		return providers.DefaultOpenAIModel
+	default:
+		if m := strings.TrimSpace(os.Getenv("GEMINI_MODEL")); m != "" {
+			return m
+		}
+		return providers.DefaultGeminiModel
+	}
+}
+
+// ValidateAIProviderConfig verifies provider-specific credentials for the selected AI_PROVIDER (SEC-05).
+func ValidateAIProviderConfig() error {
+	switch activeProviderName() {
+	case "gemini":
+		if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) == "" && strings.TrimSpace(os.Getenv("GOOGLE_API_KEY")) == "" {
+			return errors.New("AI_PROVIDER=gemini requires GEMINI_API_KEY or GOOGLE_API_KEY")
+		}
+		return nil
+	case "openai":
+		if strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) == "" {
+			return errors.New("AI_PROVIDER=openai requires OPENAI_API_KEY")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported AI_PROVIDER: %s", activeProviderName())
+	}
 }
 
 func HasAIProviderConfigured() bool {
-	return strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" ||
-		strings.TrimSpace(os.Getenv("GOOGLE_API_KEY")) != "" ||
-		strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != ""
+	return ValidateAIProviderConfig() == nil
+}
+
+// BuildExtractionCacheKey computes a cache key incorporating content hash, kind, provider,
+// actual model identity, prompt version, schema version, and processing settings (SEC-05).
+func BuildExtractionCacheKey(docHash string, kind extraction.Kind, providerName, modelName, promptVersion, schemaVersion, settings string) string {
+	return ComputeSHA256([]byte(fmt.Sprintf(
+		"%s|%s|%s|%s|%s|%s|%s",
+		docHash, kind, strings.ToLower(strings.TrimSpace(providerName)), strings.TrimSpace(modelName),
+		strings.TrimSpace(promptVersion), strings.TrimSpace(schemaVersion), strings.TrimSpace(settings),
+	)))
+}
+
+// InvalidateExtractionCache removes cached extraction rows for a document hash (or all rows if empty).
+func InvalidateExtractionCache(db *gorm.DB, docHash string) error {
+	if db == nil {
+		return nil
+	}
+	if strings.TrimSpace(docHash) == "" {
+		return db.Where("1 = 1").Delete(&ExtractionCacheEntry{}).Error
+	}
+	return db.Where("document_sha256 = ?", strings.TrimSpace(docHash)).Delete(&ExtractionCacheEntry{}).Error
 }
 
 func loadCachedSchemas() (string, *extraction.Validators, error) {
@@ -255,8 +324,10 @@ func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind 
 	}
 	ensureCacheTable()
 	docHash := ComputeSHA256(rawBytes)
+	providerName := activeProviderName()
 	modelName := activeModelName()
-	cacheKey := ComputeSHA256([]byte(fmt.Sprintf("%s|%s|%s|%s|%s", docHash, kind, providers.PromptVersion, modelName, SchemaVersion)))
+	processingSettings := fmt.Sprintf("max=%d|fallback=%s", MaxUploadSize, strings.ToLower(strings.TrimSpace(os.Getenv("AI_FALLBACK_PROVIDER"))))
+	cacheKey := BuildExtractionCacheKey(docHash, kind, providerName, modelName, providers.PromptVersion, SchemaVersion, processingSettings)
 
 	if config.DB != nil {
 		var cached ExtractionCacheEntry
@@ -343,15 +414,23 @@ func ExtractQuotationDocument(ctx context.Context, rawBytes []byte, ext string) 
 	}
 
 	var parsed struct {
-		VendorName     string `json:"vendorName"`
-		QuotationDate  string `json:"quotationDate"`
-		Currency       string `json:"currency"`
-		ExtractedItems []struct {
-			RawDescription  string  `json:"rawDescription"`
-			Quantity        float64 `json:"quantity"`
-			UnitOfMeasure   string  `json:"unitOfMeasure"`
-			QuotedUnitPrice float64 `json:"quotedUnitPrice"`
-			IsTaxIncluded   bool    `json:"isTaxIncluded"`
+		VendorName      string   `json:"vendorName"`
+		QuotationDate   string   `json:"quotationDate"`
+		Currency        string   `json:"currency"`
+		TaxRatePct      *float64 `json:"taxRatePct"`
+		PrintedSubtotal *float64 `json:"subtotal"`
+		DiscountAmount  *float64 `json:"discountAmount"`
+		DiscountPct     *float64 `json:"discountPct"`
+		VATAmount       *float64 `json:"vatAmount"`
+		PrintedTotal    *float64 `json:"grandTotal"`
+		ExtractedItems  []struct {
+			RawDescription  string   `json:"rawDescription"`
+			Quantity        float64  `json:"quantity"`
+			UnitOfMeasure   string   `json:"unitOfMeasure"`
+			QuotedUnitPrice float64  `json:"quotedUnitPrice"`
+			LineTotal       *float64 `json:"lineTotal"`
+			IsTaxIncluded   bool     `json:"isTaxIncluded"`
+			TaxRatePct      *float64 `json:"taxRatePct"`
 		} `json:"extractedItems"`
 	}
 	if err := json.Unmarshal(rawJSON, &parsed); err != nil {
@@ -371,23 +450,87 @@ func ExtractQuotationDocument(ctx context.Context, rawBytes []byte, ext string) 
 	out := &ExtractedQuotation{
 		VendorName:      strings.TrimSpace(parsed.VendorName),
 		QuotationDate:   subDate,
-		Currency:        strings.TrimSpace(parsed.Currency),
+		Currency:        strings.ToUpper(strings.TrimSpace(parsed.Currency)),
+		TaxRatePct:      parsed.TaxRatePct,
+		DiscountPct:     parsed.DiscountPct,
 		Items:           make([]ExtractedQuotationLine, 0, len(parsed.ExtractedItems)),
 		Status:          status,
 		UnavailableInfo: res.UnavailableFields,
 	}
 
+	finLines := make([]FinancialLineInput, 0, len(parsed.ExtractedItems))
 	for _, it := range parsed.ExtractedItems {
-		unitMinor := int64(math.Round(it.QuotedUnitPrice * 100.0))
-		out.TotalMinor += int64(math.Round(it.Quantity * float64(unitMinor)))
+		unitMinor := ToMinorUnits(it.QuotedUnitPrice)
+		var extLineMinor *int64
+		if it.LineTotal != nil {
+			m := ToMinorUnits(*it.LineTotal)
+			extLineMinor = &m
+		}
+		lineTax := it.TaxRatePct
+		if lineTax == nil {
+			lineTax = parsed.TaxRatePct
+		}
 		uom := strings.TrimSpace(it.UnitOfMeasure)
 		out.Items = append(out.Items, ExtractedQuotationLine{
-			RawDescription:       strings.TrimSpace(it.RawDescription),
-			Quantity:             it.Quantity,
-			UnitOfMeasure:        uom,
-			QuotedUnitPriceMinor: unitMinor,
-			IsTaxIncluded:        it.IsTaxIncluded,
+			RawDescription:          strings.TrimSpace(it.RawDescription),
+			Quantity:                it.Quantity,
+			UnitOfMeasure:           uom,
+			QuotedUnitPriceMinor:    unitMinor,
+			ExtractedLineTotalMinor: extLineMinor,
+			IsTaxIncluded:           it.IsTaxIncluded,
+			TaxRatePct:              lineTax,
 		})
+		finLines = append(finLines, FinancialLineInput{
+			Description:             strings.TrimSpace(it.RawDescription),
+			Quantity:                it.Quantity,
+			UnitPriceMinor:          unitMinor,
+			ExtractedLineTotalMinor: extLineMinor,
+			IsTaxIncluded:           it.IsTaxIncluded,
+		})
+	}
+
+	var printedSub, vatMinor, printedGrand *int64
+	if parsed.PrintedSubtotal != nil {
+		m := ToMinorUnits(*parsed.PrintedSubtotal)
+		printedSub = &m
+	}
+	if parsed.VATAmount != nil {
+		m := ToMinorUnits(*parsed.VATAmount)
+		vatMinor = &m
+	}
+	if parsed.PrintedTotal != nil {
+		m := ToMinorUnits(*parsed.PrintedTotal)
+		printedGrand = &m
+	}
+	var discMinor int64
+	if parsed.DiscountAmount != nil && *parsed.DiscountAmount > 0 {
+		discMinor = ToMinorUnits(*parsed.DiscountAmount)
+	}
+
+	finRes := ReconcileQuotationFinancials(FinancialReconciliationInput{
+		Lines:                  finLines,
+		PrintedSubtotalMinor:   printedSub,
+		DiscountMinor:          discMinor,
+		DiscountPct:            parsed.DiscountPct,
+		TaxRatePct:             parsed.TaxRatePct,
+		PrintedVATAmountMinor:  vatMinor,
+		PrintedGrandTotalMinor: printedGrand,
+	})
+	out.PrintedSubtotalMinor = printedSub
+	out.CalculatedSubtotalMinor = finRes.CalculatedSubtotalMinor
+	out.DiscountMinor = finRes.DiscountMinor
+	out.VATAmountMinor = vatMinor
+	out.PrintedGrandTotalMinor = printedGrand
+	out.CalculatedGrandTotalMinor = finRes.CalculatedGrandTotalMinor
+	out.FinancialDiscrepancyMinor = finRes.DiscrepancyMinor
+	out.FinancialWarning = strings.Join(finRes.Warnings, "; ")
+	if printedGrand != nil {
+		out.TotalMinor = *printedGrand
+	} else {
+		out.TotalMinor = finRes.CalculatedGrandTotalMinor
+	}
+	if finRes.NeedsReview {
+		out.Status = "NeedsReview"
 	}
 
 	return out, nil
@@ -407,9 +550,20 @@ func ExtractTitleDeedDocument(ctx context.Context, rawBytes []byte, ext string) 
 
 	var parsed struct {
 		City         string  `json:"city"`
+		Province     string  `json:"province"`
 		District     string  `json:"district"`
+		Neighborhood string  `json:"neighborhood"`
+		Mahalle      string  `json:"mahalle"`
 		BlockAda     string  `json:"blockAda"`
+		BlockNo      string  `json:"blockNo"`
 		ParcelParsel string  `json:"parcelParsel"`
+		ParcelNo     string  `json:"parcelNo"`
+		SheetNo      string  `json:"sheetNo"`
+		SheetPafta   string  `json:"sheetPafta"`
+		Pafta        string  `json:"pafta"`
+		LandUseType  string  `json:"landUseType"`
+		LandUse      string  `json:"landUse"`
+		Nitelik      string  `json:"nitelik"`
 		TotalAreaM2  float64 `json:"totalAreaM2"`
 		Shareholders []struct {
 			NationalID    string `json:"nationalId"`
@@ -421,33 +575,80 @@ func ExtractTitleDeedDocument(ctx context.Context, rawBytes []byte, ext string) 
 		return nil, err
 	}
 
+	firstNonEmpty := func(vals ...string) string {
+		for _, v := range vals {
+			if t := strings.TrimSpace(v); t != "" {
+				return t
+			}
+		}
+		return ""
+	}
+
 	status := "Completed"
-	if res.Status == extraction.NeedsReview {
+	if res.Status == extraction.NeedsReview || len(res.UnavailableFields) > 0 {
 		status = "NeedsReview"
 	}
 
 	out := &ExtractedTitleDeed{
-		Province:        strings.TrimSpace(parsed.City),
+		Province:        firstNonEmpty(parsed.City, parsed.Province),
 		District:        strings.TrimSpace(parsed.District),
-		BlockNo:         strings.TrimSpace(parsed.BlockAda),
-		ParcelNo:        strings.TrimSpace(parsed.ParcelParsel),
+		Neighborhood:    firstNonEmpty(parsed.Neighborhood, parsed.Mahalle),
+		BlockNo:         firstNonEmpty(parsed.BlockAda, parsed.BlockNo),
+		ParcelNo:        firstNonEmpty(parsed.ParcelParsel, parsed.ParcelNo),
+		SheetNo:         firstNonEmpty(parsed.SheetNo, parsed.SheetPafta, parsed.Pafta),
 		TotalAreaM2:     parsed.TotalAreaM2,
+		LandUseType:     firstNonEmpty(parsed.LandUseType, parsed.LandUse, parsed.Nitelik),
 		Shareholders:    make([]ExtractedShareholder, 0, len(parsed.Shareholders)),
 		Status:          status,
 		UnavailableInfo: res.UnavailableFields,
 	}
 
+	valInputs := make([]TapuShareholderValidationInput, 0, len(parsed.Shareholders))
 	for _, sh := range parsed.Shareholders {
-		area := computeFractionArea(sh.ShareFraction, parsed.TotalAreaM2)
+		valInputs = append(valInputs, TapuShareholderValidationInput{
+			FullName:         strings.TrimSpace(sh.FullName),
+			MaskedNationalID: sh.NationalID,
+			ShareFraction:    strings.TrimSpace(sh.ShareFraction),
+		})
+	}
+	valRes := ValidateTapuOwnership(parsed.TotalAreaM2, valInputs)
+	if !valRes.Valid || valRes.NeedsReview {
+		out.Status = "NeedsReview"
+	}
+	withIDCount := 0
+	for idx, sh := range parsed.Shareholders {
+		area := 0.0
+		if idx < len(valRes.Shareholders) {
+			area = valRes.Shareholders[idx].DerivedAreaM2
+		}
+		maskedID := MaskNationalIDKVKK(sh.NationalID)
+		if maskedID == "" {
+			// Fallback: if the model placed an already-masked ID or 11-digit ID inside fullName, extract it.
+			if extracted := extractEmbeddedID(sh.FullName); extracted != "" {
+				maskedID = MaskNationalIDKVKK(extracted)
+			}
+		}
+		if maskedID != "" {
+			withIDCount++
+		}
 		out.Shareholders = append(out.Shareholders, ExtractedShareholder{
 			FullName:         strings.TrimSpace(sh.FullName),
-			MaskedNationalID: MaskNationalIDKVKK(sh.NationalID),
+			MaskedNationalID: maskedID,
 			ShareFraction:    strings.TrimSpace(sh.ShareFraction),
 			ComputedAreaM2:   area,
 		})
 	}
+	log.Printf("Tapu extracted: province=%q district=%q block=%q parcel=%q shareholders=%d with_id=%d status=%s",
+		out.Province, out.District, out.BlockNo, out.ParcelNo, len(out.Shareholders), withIDCount, out.Status)
 
 	return out, nil
+}
+
+var embeddedIDRe = regexp.MustCompile(`(\*{2,}[-*]?\*{2,}[-*]?[0-9A-Za-z]{2,}|[1-9][0-9]{1,2}\*{5,7}[0-9]{2}|[1-9][0-9]{10})`)
+
+func extractEmbeddedID(text string) string {
+	m := embeddedIDRe.FindString(text)
+	return strings.TrimSpace(m)
 }
 
 func computeFractionArea(fraction string, totalArea float64) float64 {
@@ -517,6 +718,21 @@ func ReconcileWithValidationMatcher(qItems []models.QuotationItem, boqItems []mo
 			status = "PendingReview"
 		case matching.Unmatched:
 			status = "DiscardedOrUncataloged"
+		}
+
+		// FIN-06 deterministic safety gate: technical spec conflicts never auto-match,
+		// and unverified specs or incompatible units require human review.
+		if status == "AutoMatched" || status == "PendingReview" {
+			spec := CheckMaterialSpecCompatibility(qItem.RawDescription, bestBOQ.Description)
+			if !spec.Compatible {
+				status = "DiscardedOrUncataloged"
+				confidence = 0
+			} else if status == "AutoMatched" {
+				unitOK, _ := UnitsCompatible(qItem.UnitOfMeasure, bestBOQ.UnitOfMeasure)
+				if spec.NeedsReview || !unitOK {
+					status = "PendingReview"
+				}
+			}
 		}
 
 		records = append(records, models.ReconciliationRecord{

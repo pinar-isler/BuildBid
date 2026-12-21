@@ -415,6 +415,9 @@ func awardProjectWithDB(db *gorm.DB, c *fiber.Ctx, now time.Time) error {
 			Message: messages.ErrAwardQuotationMismatch,
 		})
 	}
+	if strings.EqualFold(strings.TrimSpace(quotation.BidStatus), models.QuotationStatusWithdrawn) {
+		return apperrors.New(fiber.StatusConflict, apperrors.CodeInvalidTransition, "A withdrawn quotation cannot be awarded.")
+	}
 
 	openItems, err := services.CountQuotationOpenReviewItems(db, quotation.ID)
 	if err != nil {
@@ -431,15 +434,20 @@ func awardProjectWithDB(db *gorm.DB, c *fiber.Ctx, now time.Time) error {
 	nowUTC := now.UTC()
 	var toPublish []models.Notification
 	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.ProcurementProject{}).
-			Where("id = ?", project.ID).
+		// TEN-02 atomic conditional update prevents concurrent duplicate or conflicting awards.
+		upd := tx.Model(&models.ProcurementProject{}).
+			Where("id = ? AND status = ? AND awarded_quotation_id IS NULL", project.ID, models.ProjectStatusClosed).
 			Updates(map[string]any{
 				"status":               models.ProjectStatusAwarded,
 				"awarded_quotation_id": quotation.ID,
 				"awarded_at":           nowUTC,
 				"award_note":           note,
-			}).Error; err != nil {
-			return err
+			})
+		if upd.Error != nil {
+			return upd.Error
+		}
+		if upd.RowsAffected == 0 {
+			return apperrors.New(fiber.StatusConflict, apperrors.CodeInvalidTransition, messages.ErrInvalidStateTransition)
 		}
 
 		if err := recordProjectEventInTx(tx, project.ID, &userID, "TENDER_AWARDED", map[string]any{
@@ -475,9 +483,9 @@ func awardProjectWithDB(db *gorm.DB, c *fiber.Ctx, now time.Time) error {
 			toPublish = append(toPublish, n)
 		}
 
-		// Notify other contractors who submitted quotations (strictly without winner/price details).
+		// Notify other contractors who submitted active (non-withdrawn) quotations (strictly without winner/price details).
 		var allQuotations []models.VendorQuotation
-		if err := tx.Where("procurement_project_id = ?", project.ID).Find(&allQuotations).Error; err != nil {
+		if err := tx.Where("procurement_project_id = ? AND COALESCE(UPPER(bid_status), '') <> ?", project.ID, models.QuotationStatusWithdrawn).Find(&allQuotations).Error; err != nil {
 			return err
 		}
 		notified := make(map[uint]bool)
@@ -516,6 +524,9 @@ func awardProjectWithDB(db *gorm.DB, c *fiber.Ctx, now time.Time) error {
 		return nil
 	})
 	if err != nil {
+		if appErr, ok := err.(*apperrors.AppError); ok {
+			return appErr
+		}
 		return apperrors.Internal("Failed to award tender.", err)
 	}
 

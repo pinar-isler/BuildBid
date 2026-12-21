@@ -26,15 +26,23 @@ services:
     depends_on:
       postgres_db:
         condition: service_healthy
+    # For production, mount a real .env file instead of .env.example and set strong JWT_SECRET / ADMIN_PASSWORD.
     env_file:
       - ./backend/.env.example
     environment:
       DATABASE_URL: postgres://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@postgres_db:5432/${DB_NAME:-buildbid}?sslmode=disable
       UPLOAD_DIR: /app/uploads
+      APP_ENV: ${APP_ENV:-development}
     ports:
       - "8080:8080"
     volumes:
       - uploads_data:/app/uploads
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
 
   frontend:
     build:
@@ -46,7 +54,8 @@ services:
     container_name: buildbid_frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     env_file:
       - ./frontend/.env.local.example
     environment:

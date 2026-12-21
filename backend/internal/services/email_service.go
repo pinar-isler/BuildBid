@@ -18,8 +18,30 @@ import (
 	"time"
 )
 
-// GenerateOTPCode returns a cryptographically random 6-digit numeric code (e.g. "482910").
+// fixedDevOTPCode returns a configured 6-digit temporary demo/dev OTP when APP_ENV is not production.
+func fixedDevOTPCode() string {
+	env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
+	if env == "production" || env == "prod" {
+		return ""
+	}
+	fixed := strings.TrimSpace(os.Getenv("OTP_FIXED_CODE"))
+	if len(fixed) != 6 {
+		return ""
+	}
+	for i := 0; i < 6; i++ {
+		if fixed[i] < '0' || fixed[i] > '9' {
+			return ""
+		}
+	}
+	return fixed
+}
+
+// GenerateOTPCode returns a cryptographically random 6-digit numeric code (e.g. "482910"),
+// or OTP_FIXED_CODE when explicitly configured outside production for temporary demos/testing.
 func GenerateOTPCode() (string, error) {
+	if fixed := fixedDevOTPCode(); fixed != "" {
+		return fixed, nil
+	}
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
 	if err != nil {
 		return "", err
@@ -104,6 +126,11 @@ func SendVerificationCodeEmail(toEmail, purpose, code string) (deliveredViaSMTP 
 	} else if strings.EqualFold(purpose, "PASSWORD_RESET") {
 		subject = "Reset your BuildBid password"
 		actionLabel = "reset the password for your BuildBid account"
+	}
+
+	if fixedDevOTPCode() != "" {
+		log.Printf("[DEV OTP] using configured temporary OTP_FIXED_CODE for purpose=%s (non-production)", purpose)
+		return false, nil
 	}
 
 	resendKey := strings.TrimSpace(os.Getenv("RESEND_API_KEY"))

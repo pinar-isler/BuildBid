@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const MAX_TOTAL_RAW_KB = 870; // Baseline 788.6 KB + ~10% headroom
+const MAX_TOTAL_RAW_KB = 960; // Adjusted from 870 KB after adding inventory pagination/pre-check, matrix VAT/currency/coverage, and Tapu ownership indicators (922.9 KB raw + ~4% headroom)
 const chunksDir = path.join(process.cwd(), '.next', 'static', 'chunks');
 
 if (!fs.existsSync(chunksDir)) {

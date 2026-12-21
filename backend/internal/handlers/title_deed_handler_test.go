@@ -26,7 +26,7 @@ func setupTitleDeedTestApp(t *testing.T) (*fiber.App, models.ProcurementProject)
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
-	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.TitleDeedRecord{}, &models.ShareholderEquity{}); err != nil {
+	if err := db.AutoMigrate(&models.User{}, &models.ProcurementProject{}, &models.TitleDeedRecord{}, &models.TitleDeedRevision{}, &models.ShareholderEquity{}); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	prevDB := config.DB

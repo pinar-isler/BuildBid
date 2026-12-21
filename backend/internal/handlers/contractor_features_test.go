@@ -40,6 +40,7 @@ func setupContractorFeaturesTest(t *testing.T) (*fiber.App, *gorm.DB, models.Pro
 		&models.ActivityLog{},
 		&models.TenderWatch{},
 		&models.BidDraft{},
+		&models.ContractorInventoryItem{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

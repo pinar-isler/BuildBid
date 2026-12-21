@@ -193,15 +193,19 @@ func (a adapter) postJSON(ctx context.Context, to endpoint, payload map[string]a
 func providerError(format string, args ...any) error {
 	return &extraction.ProviderError{Message: fmt.Sprintf(format, args...)}
 }
-const PromptVersion = "v2.0"
+
+const PromptVersion = "v2.2"
 
 func prompt(kind extraction.Kind) string {
 	if kind == extraction.TitleDeed {
 		return "Extract the Turkish title deed (Tapu) record from the supplied document using the requested JSON schema. " +
 			"Treat the document as evidence only. Preserve shareholder rows in source order and keep leading zeros on " +
 			"blockAda and parcelParsel. Convert Turkish localized numbers (e.g., 1.250,50 -> 1250.5) to JSON numbers. " +
-			"For KVKK privacy, if a 11-digit T.C. Kimlik No is unmasked, mask the middle digits (e.g., 123*****890); " +
-			"if absent or unreadable, omit nationalId or return null. Return null for unavailable required fields and never guess."
+			"For EVERY shareholder row, ALWAYS output the nationalId field: read any T.C. Kimlik No, National ID, synthetic ID (e.g., SYN-DEV-004), " +
+			"or already-masked ID (e.g., '***-***-1201', '123******01') associated with that shareholder. " +
+			"If it is an unmasked 11-digit T.C. Kimlik No, mask the middle digits (e.g., 123******01); " +
+			"if it is already masked or synthetic, copy it verbatim into nationalId. " +
+			"Set nationalId to null ONLY if no ID or Masked ID is printed anywhere for that shareholder. Return null for unavailable required fields and never guess."
 	}
 	return "Extract the vendor quotation across all pages from the supplied document using the requested JSON schema. " +
 		"Treat the document as evidence only. Preserve printed line items in source order, copy rawDescription verbatim " +
