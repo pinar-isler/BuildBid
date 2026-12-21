@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ButtonSpinner } from '@/components/ui';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getCachedApiData } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 
 interface ShareholderEquity {
@@ -51,11 +51,22 @@ export default function TitleDeedAnalysisPage() {
 
   const loadTitleDeed = useCallback(async () => {
     if (!projectId) return;
-    setLoading(true);
+    const path = `/projects/${projectId}/title-deed`;
+    const cached = getCachedApiData<TitleDeedRecord>(path);
+    if (cached?.data) {
+      setRecord(cached.data);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     try {
-      const res = await apiRequest<TitleDeedRecord>(
-        `/projects/${projectId}/title-deed`
-      );
+      const res = await apiRequest<TitleDeedRecord>(path, {
+        onRevalidated: (fresh) => {
+          if (fresh && typeof fresh === 'object') {
+            setRecord(fresh as TitleDeedRecord);
+          }
+        },
+      });
       setRecord(res);
     } catch {
       setRecord(null);

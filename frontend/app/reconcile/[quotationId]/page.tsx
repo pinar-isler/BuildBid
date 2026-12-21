@@ -9,11 +9,13 @@ import {
   ReconcileItemsTable,
 } from '@/components/reconcile/ReconcileItemsTable';
 import { ButtonSpinner, ConfirmDialog, Toast, type ToastVariant } from '@/components/ui';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getCachedApiData } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { useSession } from '@/lib/sessionContext';
 
 export default function ReconcilePage() {
   const { t } = useI18n();
+  const { user } = useSession();
   const params = useParams<{ quotationId: string }>();
   const router = useRouter();
   const quotationId = params?.quotationId || '';
@@ -24,7 +26,7 @@ export default function ReconcilePage() {
   const [items, setItems] = useState<ReconciliationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
-  const [userRole, setUserRole] = useState<string | null>(null);
+  const userRole = String(user?.role || '').toUpperCase() || null;
   const [rerunning, setRerunning] = useState(false);
   const [bulkLoading, setBulkLoading] = useState<'approve_all' | 'discard_all' | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -33,86 +35,89 @@ export default function ReconcilePage() {
 
   useEffect(() => {
     let active = true;
-    async function loadReconciliations() {
-      if (!quotationId) return;
-      try {
-        setLoading(true);
-        const [qRes, meRes] = await Promise.all([
-          apiRequest<Record<string, unknown>>(`/quotations/${quotationId}`),
-          userRole
-            ? Promise.resolve({ role: userRole })
-            : apiRequest<{ role?: string }>('/auth/me').catch(() => null),
-        ]);
-        const projId = Number(qRes.procurement_project_id ?? qRes.ProcurementProjectID ?? 0);
-        const qCode = String(qRes.quotation_id ?? qRes.QuotationID ?? quotationId);
-        const vName = String(qRes.vendor_name ?? qRes.VendorName ?? 'Vendor');
 
-        const boqMap = new Map<number, string>();
-        const currentRole = String(meRes?.role ?? userRole ?? '').toUpperCase() || null;
-        if (active && currentRole && currentRole !== userRole) {
-          setUserRole(currentRole);
-        }
-        if (projId > 0 && currentRole !== 'CONTRACTOR') {
-          try {
-            const projRes = await apiRequest<Record<string, unknown>>(`/projects/${projId}`);
-            const boqList = (projRes.master_boq_items ?? projRes.MasterBOQItems) as
-              | Record<string, unknown>[]
+    const applyQuotationResponse = (qRes: Record<string, unknown>) => {
+      const projId = Number(qRes.procurement_project_id ?? qRes.ProcurementProjectID ?? 0);
+      const qCode = String(qRes.quotation_id ?? qRes.QuotationID ?? quotationId);
+      const vName = String(qRes.vendor_name ?? qRes.VendorName ?? 'Vendor');
+      const qItems = (qRes.quotation_items ?? qRes.QuotationItems) as
+        | Record<string, unknown>[]
+        | undefined;
+
+      // PERF #7: Matched BOQ code & description are embedded directly in the quotation/reconciliation response,
+      // eliminating the sequential GET /projects/:id full-project waterfall.
+      const mapped: ReconciliationItem[] = Array.isArray(qItems)
+        ? qItems.map((qi, idx) => {
+            const rec = (qi.reconciliation_record ?? qi.ReconciliationRecord) as
+              | Record<string, unknown>
               | undefined;
-            if (Array.isArray(boqList)) {
-              for (const b of boqList) {
-                const bId = Number(b.id ?? b.ID ?? 0);
-                const bCode = String(b.item_code ?? b.ItemCode ?? '');
-                const bDesc = String(b.description ?? b.Description ?? '');
-                if (bId > 0) boqMap.set(bId, bCode ? `[${bCode}] ${bDesc}` : bDesc);
+            const recId = rec ? Number(rec.id ?? rec.ID ?? 0) : null;
+            const masterBoqId = rec ? Number(rec.master_boq_item_id ?? rec.MasterBOQItemID ?? 0) : 0;
+            const boqCode = rec ? String(rec.matched_boq_code ?? rec.MatchedBOQCode ?? '').trim() : '';
+            const boqDesc = rec ? String(rec.matched_boq_description ?? rec.MatchedBOQDescription ?? '').trim() : '';
+            const rawConf = rec ? Number(rec.confidence_score ?? rec.ConfidenceScore ?? 0) : 0;
+            const normalizedConf = rawConf <= 1 ? rawConf * 100 : rawConf;
+            const rawStatus = rec
+              ? String(rec.match_status ?? rec.MatchStatus ?? 'PendingReview')
+              : 'PendingReview';
+            const verified = rec
+              ? Boolean(rec.is_human_verified ?? rec.IsHumanVerified ?? false)
+              : false;
+
+            let matchedLabel = 'Unmatched / Discarded';
+            if (masterBoqId > 0) {
+              if (boqCode && boqDesc) {
+                matchedLabel = `[${boqCode}] ${boqDesc}`;
+              } else if (boqDesc) {
+                matchedLabel = boqDesc;
+              } else if (boqCode) {
+                matchedLabel = `[${boqCode}]`;
+              } else {
+                matchedLabel = `Master BOQ #${masterBoqId}`;
               }
             }
-          } catch {
-            // Fallback to ID label if project lookup fails
-          }
-        }
 
-        const qItems = (qRes.quotation_items ?? qRes.QuotationItems) as
-          | Record<string, unknown>[]
-          | undefined;
+            return {
+              id: String(recId ?? qi.id ?? qi.ID ?? idx + 1),
+              reconciliationRecordId: recId && recId > 0 ? recId : null,
+              quoteItemCode: String(qi.quote_item_id ?? qi.QuoteItemID ?? `QI-${idx + 1}`),
+              vendorDescription: String(qi.raw_description ?? qi.RawDescription ?? ''),
+              matchedBoq: matchedLabel,
+              confidence: normalizedConf,
+              status: rawStatus,
+              isHumanVerified: verified,
+            };
+          })
+        : [];
 
-        const mapped: ReconciliationItem[] = Array.isArray(qItems)
-          ? qItems.map((qi, idx) => {
-              const rec = (qi.reconciliation_record ?? qi.ReconciliationRecord) as
-                | Record<string, unknown>
-                | undefined;
-              const recId = rec ? Number(rec.id ?? rec.ID ?? 0) : null;
-              const masterBoqId = rec ? Number(rec.master_boq_item_id ?? rec.MasterBOQItemID ?? 0) : 0;
-              const rawConf = rec ? Number(rec.confidence_score ?? rec.ConfidenceScore ?? 0) : 0;
-              const normalizedConf = rawConf <= 1 ? rawConf * 100 : rawConf;
-              const rawStatus = rec
-                ? String(rec.match_status ?? rec.MatchStatus ?? 'PendingReview')
-                : 'PendingReview';
-              const verified = rec
-                ? Boolean(rec.is_human_verified ?? rec.IsHumanVerified ?? false)
-                : false;
+      if (active) {
+        setProjectId(projId > 0 ? projId : null);
+        setQuotationCode(qCode);
+        setVendorName(vName);
+        setItems(mapped);
+      }
+    };
 
-              return {
-                id: String(recId ?? qi.id ?? qi.ID ?? idx + 1),
-                reconciliationRecordId: recId && recId > 0 ? recId : null,
-                quoteItemCode: String(qi.quote_item_id ?? qi.QuoteItemID ?? `QI-${idx + 1}`),
-                vendorDescription: String(qi.raw_description ?? qi.RawDescription ?? ''),
-                matchedBoq:
-                  masterBoqId > 0
-                    ? boqMap.get(masterBoqId) ?? `Master BOQ #${masterBoqId}`
-                    : 'Unmatched / Discarded',
-                confidence: normalizedConf,
-                status: rawStatus,
-                isHumanVerified: verified,
-              };
-            })
-          : [];
-
-        if (active) {
-          setProjectId(projId > 0 ? projId : null);
-          setQuotationCode(qCode);
-          setVendorName(vName);
-          setItems(mapped);
-        }
+    async function loadReconciliations() {
+      if (!quotationId) return;
+      const path = `/quotations/${quotationId}`;
+      const cached = reloadTick === 0 ? getCachedApiData<Record<string, unknown>>(path) : null;
+      if (cached?.data) {
+        applyQuotationResponse(cached.data);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
+      try {
+        const qRes = await apiRequest<Record<string, unknown>>(path, {
+          forceRefresh: reloadTick > 0,
+          onRevalidated: (fresh) => {
+            if (active && fresh && typeof fresh === 'object') {
+              applyQuotationResponse(fresh as Record<string, unknown>);
+            }
+          },
+        });
+        applyQuotationResponse(qRes);
       } catch (err) {
         if (active) {
           setItems([]);
@@ -130,7 +135,6 @@ export default function ReconcilePage() {
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quotationId, reloadTick]);
 
   async function handleRerunFuzzyMatch() {

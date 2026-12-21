@@ -275,7 +275,7 @@ func loadPrivateChatProject(db *gorm.DB, userID uint, role string, projectID uin
 
 // ListChatThreads returns tender-scoped landowner-contractor conversations visible to the caller.
 func ListChatThreads(c *fiber.Ctx) error {
-	return listChatThreadsWithDB(config.DB, c)
+	return listChatThreadsWithDB(config.DB.WithContext(c.UserContext()), c)
 }
 
 func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
@@ -485,7 +485,7 @@ func listChatThreadsWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 // ListChatMessages returns the newest page of messages (or older via before_id) in chronological order.
 func ListChatMessages(c *fiber.Ctx) error {
-	return listChatMessagesWithDB(config.DB, c)
+	return listChatMessagesWithDB(config.DB.WithContext(c.UserContext()), c)
 }
 
 func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
@@ -563,7 +563,7 @@ func listChatMessagesWithDB(db *gorm.DB, c *fiber.Ctx) error {
 
 // SendChatMessage persists a new message in a tender-contractor conversation and notifies the other party.
 func SendChatMessage(c *fiber.Ctx) error {
-	return sendChatMessageWithDB(config.DB, c)
+	return sendChatMessageWithDB(config.DB.WithContext(c.UserContext()), c)
 }
 
 func sendChatMessageWithDB(db *gorm.DB, c *fiber.Ctx) error {

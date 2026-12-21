@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { useI18n } from '@/lib/i18n';
 
 export interface ReconciliationItem {
@@ -25,7 +26,7 @@ interface ReconcileItemsTableProps {
   ) => void;
 }
 
-export function ReconcileItemsTable({
+export const ReconcileItemsTable = memo(function ReconcileItemsTable({
   quotationId,
   items,
   loading,
@@ -129,4 +130,4 @@ export function ReconcileItemsTable({
       )}
     </section>
   );
-}
+});

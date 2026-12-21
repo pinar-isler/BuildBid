@@ -9,7 +9,7 @@ import {
   ComparisonTable,
   VendorSummaryCards,
 } from '@/components/comparison/ComparisonTable';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getCachedApiData } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
 import {
@@ -36,22 +36,36 @@ export default function ComparisonMatrixPage() {
 
   useEffect(() => {
     let active = true;
+    type MatrixWithMeta = ComparisonMatrixResponse & {
+      project_status?: string;
+      awarded_quotation_id?: number | null;
+    };
+    const applyMatrix = (res: MatrixWithMeta) => {
+      if (!active) return;
+      setMatrix(res);
+      setProjectStatus(String(res?.project_status || '').toUpperCase());
+      setAwardedQuotationId(res?.awarded_quotation_id ?? null);
+    };
     async function loadMatrix() {
       if (!projectId) return;
-      try {
+      const path = `/projects/${projectId}/comparison-matrix`;
+      const cached = getCachedApiData<MatrixWithMeta>(path);
+      if (cached?.data) {
+        applyMatrix(cached.data);
+        setLoading(false);
+      } else {
         setLoading(true);
+      }
+      try {
         setError(null);
-        const res = await apiRequest<
-          ComparisonMatrixResponse & {
-            project_status?: string;
-            awarded_quotation_id?: number | null;
-          }
-        >(`/projects/${projectId}/comparison-matrix`);
-        if (active) {
-          setMatrix(res);
-          setProjectStatus(String(res?.project_status || '').toUpperCase());
-          setAwardedQuotationId(res?.awarded_quotation_id ?? null);
-        }
+        const res = await apiRequest<MatrixWithMeta>(path, {
+          onRevalidated: (fresh) => {
+            if (fresh && typeof fresh === 'object') {
+              applyMatrix(fresh as MatrixWithMeta);
+            }
+          },
+        });
+        applyMatrix(res);
       } catch (err) {
         if (active) {
           setMatrix(null);

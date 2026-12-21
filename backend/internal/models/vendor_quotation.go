@@ -43,6 +43,13 @@ type VendorQuotation struct {
 	DeliveryDays              int       `gorm:"not null;default:0" json:"delivery_days"`
 	ReceiptSHA256             string    `gorm:"type:varchar(64);default:''" json:"receipt_sha256,omitempty"`
 
+	// Aggregated counts populated by GetProjectByID to avoid loading nested quotation items/reconciliations.
+	ItemCount       int `gorm:"-" json:"item_count,omitempty"`
+	ReconciledCount int `gorm:"-" json:"reconciled_count,omitempty"`
+	MatchedCount    int `gorm:"-" json:"matched_count,omitempty"`
+	PendingCount    int `gorm:"-" json:"pending_count,omitempty"`
+	DiscardedCount  int `gorm:"-" json:"discarded_count,omitempty"`
+
 	// Associations
 	ProcurementProject ProcurementProject `gorm:"foreignKey:ProcurementProjectID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
 	QuotationItems     []QuotationItem    `gorm:"foreignKey:VendorQuotationID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"quotation_items,omitempty"`

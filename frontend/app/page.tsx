@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { ButtonSpinner, StatusPill } from '@/components/ui';
 import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getCachedApiData, prefetchApi } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { useSession } from '@/lib/sessionContext';
 
 interface TenderSummary {
   id: number;
@@ -42,10 +43,10 @@ function defaultDeadlineLocalInput(daysAhead = 14): string {
 export default function TendersOverviewPage() {
   const router = useRouter();
   const { t: tr } = useI18n();
+  const { unreadByProject, reviewSummary, refreshUnreadByProject } = useSession();
+  const reviewByProject = reviewSummary.by_project;
 
   const [tenders, setTenders] = useState<TenderSummary[]>([]);
-  const [unreadByProject, setUnreadByProject] = useState<Record<string, number>>({});
-  const [reviewByProject, setReviewByProject] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(null);
@@ -59,27 +60,24 @@ export default function TendersOverviewPage() {
   const [newDeadline, setNewDeadline] = useState(() => defaultDeadlineLocalInput(14));
   const [creatingTender, setCreatingTender] = useState(false);
 
-  const loadUnreadSummary = useCallback(async () => {
-    try {
-      const [summary, reviewSum] = await Promise.all([
-        apiRequest<Record<string, number>>('/projects/unread-summary'),
-        apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
-      ]);
-      setUnreadByProject(summary && typeof summary === 'object' ? summary : {});
-      setReviewByProject(reviewSum?.by_project && typeof reviewSum.by_project === 'object' ? reviewSum.by_project : {});
-    } catch {
-      // ignore transient summary error
+  const loadTenders = useCallback(async (force = false) => {
+    const cached = !force ? getCachedApiData<Record<string, unknown>[]>('/projects') : null;
+    if (cached && Array.isArray(cached.data)) {
+      setTenders(cached.data.map(normalizeTender));
+      setLoading(false);
+    } else {
+      setLoading((prev) => prev && tenders.length === 0);
     }
-  }, []);
-
-  const loadTenders = useCallback(async () => {
-    setLoading(true);
     setError(null);
     try {
-      const [listRaw] = await Promise.all([
-        apiRequest<Record<string, unknown>[]>('/projects'),
-        loadUnreadSummary(),
-      ]);
+      const listRaw = await apiRequest<Record<string, unknown>[]>('/projects', {
+        forceRefresh: force,
+        onRevalidated: (fresh) => {
+          if (Array.isArray(fresh)) {
+            setTenders((fresh as Record<string, unknown>[]).map(normalizeTender));
+          }
+        },
+      });
       const list = Array.isArray(listRaw) ? listRaw.map(normalizeTender) : [];
       setTenders(list);
     } catch (err) {
@@ -87,28 +85,45 @@ export default function TendersOverviewPage() {
     } finally {
       setLoading(false);
     }
-  }, [loadUnreadSummary]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadTenders();
     }, 0);
-    const onRefresh = () => {
-      void loadUnreadSummary();
-    };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void loadUnreadSummary();
+        void refreshUnreadByProject();
       }
     };
-    window.addEventListener('notifications:refresh', onRefresh);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener('notifications:refresh', onRefresh);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [loadTenders, loadUnreadSummary]);
+  }, [loadTenders, refreshUnreadByProject]);
+
+  // PERF #11: Idle-prefetch top 2 tenders so clicking into a workspace feels instant.
+  useEffect(() => {
+    if (tenders.length === 0) return;
+    const topIds = tenders.slice(0, 2).map((t) => t.id);
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const run = () => {
+      for (const id of topIds) {
+        prefetchApi(`/projects/${id}`);
+      }
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(run, { timeout: 2500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(run, 1200);
+    return () => window.clearTimeout(timer);
+  }, [tenders]);
 
   const handleOpenWorkspace = (id: number) => {
     try {
@@ -162,7 +177,7 @@ export default function TendersOverviewPage() {
           // ignore storage errors
         }
       }
-      await loadTenders();
+      await loadTenders(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create tender');
     } finally {
@@ -170,19 +185,13 @@ export default function TendersOverviewPage() {
     }
   };
 
-  if (loading) {
-    return (
-      <main className="max-w-7xl mx-auto px-6 py-12 text-slate-400 text-sm">
-        {tr('loading.tenders')}
-      </main>
-    );
-  }
-
   return (
     <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-6">
         <div>
-          <h1 className="text-2xl font-bold text-white">{tr('home.title')} ({tenders.length})</h1>
+          <h1 className="text-2xl font-bold text-white">
+            {tr('home.title')} {loading && tenders.length === 0 ? '' : `(${tenders.length})`}
+          </h1>
           <p className="text-xs text-slate-400 mt-1">
             {tr('home.subtitle')}
           </p>
@@ -282,7 +291,27 @@ export default function TendersOverviewPage() {
         </form>
       )}
 
-      {tenders.length === 0 ? (
+      {loading && tenders.length === 0 ? (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" aria-busy="true">
+          {[0, 1, 2].map((idx) => (
+            <div
+              key={idx}
+              className="rounded-2xl border border-slate-800 bg-slate-900 p-5 space-y-3 animate-pulse"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="h-5 w-24 rounded-md bg-slate-800" />
+                <div className="h-5 w-16 rounded-full bg-slate-800" />
+              </div>
+              <div className="h-5 w-3/4 rounded bg-slate-800" />
+              <div className="h-3.5 w-2/3 rounded bg-slate-800/80" />
+              <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
+                <div className="h-4 w-20 rounded bg-slate-800" />
+                <div className="h-7 w-28 rounded-xl bg-slate-800" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : tenders.length === 0 ? (
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 text-sm text-slate-400">
           {tr('home.noTenders')} {tr('home.noTendersHint')}
         </div>
@@ -294,6 +323,7 @@ export default function TendersOverviewPage() {
             return (
             <div
               key={t.id}
+              onMouseEnter={() => prefetchApi(`/projects/${t.id}`)}
               className="rounded-2xl border border-slate-800 bg-slate-900 p-5 flex flex-col justify-between gap-4"
             >
               <div className="space-y-2">
@@ -333,12 +363,16 @@ export default function TendersOverviewPage() {
               <div className="flex items-center justify-between pt-3 border-t border-slate-800">
                 <Link
                   href={`/title-deed-analysis/${t.id}`}
+                  onMouseEnter={() => prefetchApi(`/projects/${t.id}/title-deed`)}
+                  onFocus={() => prefetchApi(`/projects/${t.id}/title-deed`)}
                   className="text-xs text-slate-400 hover:text-white transition"
                 >
                   {tr('ws.tapuAnalysis')}
                 </Link>
                 <button
                   type="button"
+                  onMouseEnter={() => prefetchApi(`/projects/${t.id}`)}
+                  onFocus={() => prefetchApi(`/projects/${t.id}`)}
                   onClick={() => handleOpenWorkspace(t.id)}
                   className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-1.5 text-xs font-semibold text-slate-950 transition"
                 >

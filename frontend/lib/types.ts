@@ -63,6 +63,11 @@ export interface VendorQuotation {
   contractor_id: number | null;
   submitted_by_role: string;
   submitted_by_username: string;
+  item_count?: number;
+  reconciled_count?: number;
+  matched_count?: number;
+  pending_count?: number;
+  discarded_count?: number;
   quotation_items: QuotationItemSummary[];
 }
 

@@ -18,18 +18,19 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog, EmptyState, Spinner, Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getCachedApiData } from '@/lib/api';
 import { formatDaySeparator, generateClientId, renderSafeMessageText } from '@/lib/chatUtils';
 import { formatTime } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
-import type { ChatMessageItem, ChatThread, NotificationItem, SessionUser } from '@/lib/types';
+import { useSession } from '@/lib/sessionContext';
+import type { ChatMessageItem, ChatThread, NotificationItem } from '@/lib/types';
 
 const CHAT_PAGE_SIZE = 50;
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export default function ChatPage() {
   const { t: tr } = useI18n();
-  const [me, setMe] = useState<SessionUser | null>(null);
+  const { user: me } = useSession();
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [selectedThread, setSelectedThread] = useState<ChatThread | null>(null);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
@@ -64,9 +65,30 @@ export default function ChatPage() {
     selectedThreadRef.current = selectedThread;
   }, [selectedThread]);
 
-  const loadThreads = useCallback(async () => {
+  const loadThreads = useCallback(async (force = false) => {
+    const cached = !force ? getCachedApiData<ChatThread[]>('/chat/threads') : null;
+    if (cached && Array.isArray(cached.data)) {
+      setThreads(cached.data);
+      setSelectedThread((prev) => {
+        if (prev) {
+          const match = cached.data.find(
+            (t) => t.project_id === prev.project_id && t.contractor_id === prev.contractor_id
+          );
+          if (match) return match;
+        }
+        return cached.data[0] ?? null;
+      });
+      setLoadingThreads(false);
+    }
     try {
-      const data = await apiRequest<ChatThread[]>('/chat/threads');
+      const data = await apiRequest<ChatThread[]>('/chat/threads', {
+        forceRefresh: force,
+        onRevalidated: (fresh) => {
+          if (Array.isArray(fresh)) {
+            setThreads(fresh as ChatThread[]);
+          }
+        },
+      });
       const list = Array.isArray(data) ? data : [];
       setThreads(list);
       setSelectedThread((prev) => {
@@ -160,20 +182,12 @@ export default function ChatPage() {
     }
   }, [hasMoreOlder, loadingOlder, messages]);
 
+  // PERF #10: Start loading threads immediately without awaiting /auth/me sequentially.
   useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const user = await apiRequest<SessionUser>('/auth/me');
-        if (active) setMe(user);
-      } catch {
-        // handled by proxy/API
-      }
-      if (active) await loadThreads();
-    })();
-    return () => {
-      active = false;
-    };
+    const timer = window.setTimeout(() => {
+      void loadThreads();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadThreads]);
 
   useEffect(() => {
@@ -526,7 +540,7 @@ export default function ChatPage() {
               </div>
               <button
                 type="button"
-                onClick={() => void loadThreads()}
+                onClick={() => void loadThreads(true)}
                 className="rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 p-1.5 text-slate-300 transition"
                 title={tr('common.refresh')}
               >

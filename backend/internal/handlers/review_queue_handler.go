@@ -2,9 +2,9 @@ package handlers
 
 import (
 	"math"
-	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"buildbid/backend/internal/config"
@@ -60,24 +60,24 @@ type ReviewQueueItem struct {
 	CreatedAt         time.Time               `json:"created_at"`
 }
 
-type reviewLineJoinRow struct {
-	ItemID          uint
-	ItemCreatedAt   time.Time
-	RawDescription  string
-	UnitOfMeasure   string
-	Quantity        float64
-	QuotedUnitPrice int64
+type reviewUnifiedRow struct {
+	RowKind         string
+	RowReason       string
+	ItemID          *uint
+	RecID           *uint
+	CreatedAt       time.Time
+	SortConfidence  float64
+	ConfidenceScore *float64
+	RawDescription  *string
+	UnitOfMeasure   *string
+	Quantity        *float64
+	QuotedUnitPrice *int64
 	QuotationID     uint
 	VendorName      string
 	ProjectID       uint
 	ProjectCode     string
 	ProjectTitle    string
 	ProjectCurrency string
-	RecID           *uint
-	RecCreatedAt    *time.Time
-	MatchStatus     *string
-	ConfidenceScore *float64
-	IsHumanVerified *bool
 	MasterBOQItemID *uint
 	BOQCode         *string
 	BOQDescription  *string
@@ -85,183 +85,173 @@ type reviewLineJoinRow struct {
 	BOQEstUnitPrice *float64
 }
 
-type reviewExtractionJoinRow struct {
-	QuotationID     uint
-	VendorName      string
-	CreatedAt       time.Time
-	ProjectID       uint
-	ProjectCode     string
-	ProjectTitle    string
-	ProjectCurrency string
+type reviewKindCountRow struct {
+	RowKind string
+	Cnt     int
 }
 
-func loadReviewQueueItems(db *gorm.DB, userID uint, role string) ([]ReviewQueueItem, error) {
-	items := make([]ReviewQueueItem, 0)
+type reviewProjectKindCountRow struct {
+	ProjectID uint
+	RowKind   string
+	Cnt       int
+}
 
-	// 1. Joined query for PENDING_MATCH and UNMATCHED quotation lines in OPEN/CLOSED tenders.
-	lineQuery := db.Table("quotation_items qi").
-		Select(`
-			qi.id AS item_id,
-			qi.created_at AS item_created_at,
-			qi.raw_description AS raw_description,
-			qi.unit_of_measure AS unit_of_measure,
-			qi.quantity AS quantity,
-			qi.quoted_unit_price AS quoted_unit_price,
-			vq.id AS quotation_id,
-			vq.vendor_name AS vendor_name,
-			pp.id AS project_id,
-			pp.project_id AS project_code,
-			pp.title AS project_title,
-			pp.currency AS project_currency,
-			rr.id AS rec_id,
-			rr.created_at AS rec_created_at,
-			rr.match_status AS match_status,
-			rr.confidence_score AS confidence_score,
-			rr.is_human_verified AS is_human_verified,
-			mb.id AS master_boq_item_id,
-			mb.item_code AS boq_code,
-			mb.description AS boq_description,
-			mb.unit_of_measure AS boq_unit,
-			mb.estimated_unit_price AS boq_est_unit_price
-		`).
-		Joins("JOIN vendor_quotations vq ON vq.id = qi.vendor_quotation_id AND vq.deleted_at IS NULL").
-		Joins("JOIN procurement_projects pp ON pp.id = vq.procurement_project_id AND pp.deleted_at IS NULL").
-		Joins("LEFT JOIN reconciliation_records rr ON rr.quotation_item_id = qi.id AND rr.deleted_at IS NULL").
-		Joins("LEFT JOIN master_boq_items mb ON mb.id = rr.master_boq_item_id AND mb.deleted_at IS NULL").
-		Where("qi.deleted_at IS NULL").
-		Where("UPPER(pp.status) IN ?", []string{models.ProjectStatusOpen, models.ProjectStatusClosed}).
-		Where("(rr.id IS NULL OR rr.match_status = ? OR (rr.match_status = ? AND rr.is_human_verified = ?))",
-			"PendingReview", "DiscardedOrUncataloged", false)
+// buildReviewQueueUnionSQL builds the database-filtered UNION ALL subquery covering
+// PENDING_MATCH, UNMATCHED, and EXTRACTION_REVIEW items so filtering, counting, sorting,
+// and pagination execute entirely inside SQL (PERF #8).
+func buildReviewQueueUnionSQL(
+	userID uint,
+	role string,
+	projectID *uint64,
+	quotationID *uint64,
+	vendorSubstr string,
+	kindFilter string,
+	reasonFilter string,
+) (string, []any) {
+	args := make([]any, 0, 16)
+	parts := make([]string, 0, 2)
 
-	if role != models.RoleAdmin {
-		lineQuery = lineQuery.Where("pp.owner_id = ?", userID)
+	includeLines := kindFilter == "" || kindFilter == "PENDING_MATCH" || kindFilter == "UNMATCHED"
+	if reasonFilter == "MISSING_FIELDS" {
+		includeLines = false
+	}
+	includeExt := kindFilter == "" || kindFilter == "EXTRACTION_REVIEW"
+	if reasonFilter != "" && reasonFilter != "MISSING_FIELDS" {
+		includeExt = false
 	}
 
-	var lineRows []reviewLineJoinRow
-	if err := lineQuery.Scan(&lineRows).Error; err != nil {
-		return nil, err
-	}
-
-	for _, r := range lineRows {
-		kind := "UNMATCHED"
-		reason := "UNMATCHED"
-		idStr := "item:" + strconv.FormatUint(uint64(r.ItemID), 10)
-		createdAt := r.ItemCreatedAt
-
-		if r.RecID != nil && r.MatchStatus != nil && *r.MatchStatus == "PendingReview" {
-			kind = "PENDING_MATCH"
-			idStr = "rec:" + strconv.FormatUint(uint64(*r.RecID), 10)
-			if r.RecCreatedAt != nil && !r.RecCreatedAt.IsZero() {
-				createdAt = *r.RecCreatedAt
-			}
-			conf := 0.0
-			if r.ConfidenceScore != nil {
-				conf = *r.ConfidenceScore
-			}
-			// Handle either 0..1 or 0..100 confidence scale
-			if (conf <= 1.0 && conf < 0.70) || (conf > 1.0 && conf < 70.0) {
-				reason = "LOW_CONFIDENCE"
-			} else {
-				reason = "AMBIGUOUS"
-			}
+	if includeLines {
+		var sb strings.Builder
+		sb.WriteString(`
+			SELECT
+				CASE WHEN rr.id IS NOT NULL AND rr.match_status = 'PendingReview' THEN 'PENDING_MATCH' ELSE 'UNMATCHED' END AS row_kind,
+				CASE
+					WHEN rr.id IS NOT NULL AND rr.match_status = 'PendingReview' THEN
+						CASE WHEN ((COALESCE(rr.confidence_score, 0) <= 1.0 AND COALESCE(rr.confidence_score, 0) < 0.70)
+						        OR (COALESCE(rr.confidence_score, 0) > 1.0 AND COALESCE(rr.confidence_score, 0) < 70.0))
+						     THEN 'LOW_CONFIDENCE' ELSE 'AMBIGUOUS' END
+					ELSE 'UNMATCHED'
+				END AS row_reason,
+				qi.id AS item_id,
+				rr.id AS rec_id,
+				COALESCE(rr.created_at, qi.created_at) AS created_at,
+				COALESCE(rr.confidence_score, 9999.0) AS sort_confidence,
+				rr.confidence_score AS confidence_score,
+				qi.raw_description AS raw_description,
+				qi.unit_of_measure AS unit_of_measure,
+				qi.quantity AS quantity,
+				qi.quoted_unit_price AS quoted_unit_price,
+				vq.id AS quotation_id,
+				vq.vendor_name AS vendor_name,
+				pp.id AS project_id,
+				pp.project_id AS project_code,
+				pp.title AS project_title,
+				pp.currency AS project_currency,
+				mb.id AS master_boq_item_id,
+				mb.item_code AS boq_code,
+				mb.description AS boq_description,
+				mb.unit_of_measure AS boq_unit,
+				mb.estimated_unit_price AS boq_est_unit_price
+			FROM quotation_items qi
+			JOIN vendor_quotations vq ON vq.id = qi.vendor_quotation_id AND vq.deleted_at IS NULL
+			JOIN procurement_projects pp ON pp.id = vq.procurement_project_id AND pp.deleted_at IS NULL
+			LEFT JOIN reconciliation_records rr ON rr.quotation_item_id = qi.id AND rr.deleted_at IS NULL
+			LEFT JOIN master_boq_items mb ON mb.id = rr.master_boq_item_id AND mb.deleted_at IS NULL
+			WHERE qi.deleted_at IS NULL
+			  AND UPPER(pp.status) IN (?, ?)
+			  AND (rr.id IS NULL OR rr.match_status = ? OR (rr.match_status = ? AND rr.is_human_verified = ?))
+		`)
+		args = append(args, models.ProjectStatusOpen, models.ProjectStatusClosed, "PendingReview", "DiscardedOrUncataloged", false)
+		if role != models.RoleAdmin {
+			sb.WriteString(" AND pp.owner_id = ?")
+			args = append(args, userID)
 		}
-
-		var boqRef *ReviewQueueBOQRef
-		var priceDiff *float64
-		if r.MasterBOQItemID != nil && *r.MasterBOQItemID > 0 && r.BOQCode != nil {
-			estMinor := int64(0)
-			if r.BOQEstUnitPrice != nil {
-				estMinor = int64(math.Round(*r.BOQEstUnitPrice * 100.0))
-			}
-			boqRef = &ReviewQueueBOQRef{
-				ID:                      *r.MasterBOQItemID,
-				Code:                    *r.BOQCode,
-				Description:             derefStr(r.BOQDescription),
-				Unit:                    derefStr(r.BOQUnit),
-				EstimatedUnitPriceMinor: estMinor,
-			}
-			if estMinor > 0 {
-				diff := (float64(r.QuotedUnitPrice-estMinor) / float64(estMinor)) * 100.0
-				rounded := math.Round(diff*100) / 100
-				priceDiff = &rounded
-			}
+		if projectID != nil {
+			sb.WriteString(" AND pp.id = ?")
+			args = append(args, *projectID)
 		}
-
-		qItemID := r.ItemID
-		items = append(items, ReviewQueueItem{
-			ID:               idStr,
-			ReconciliationID: r.RecID,
-			QuotationItemID:  &qItemID,
-			Kind:             kind,
-			Reason:           reason,
-			Project: ReviewQueueProjectRef{
-				ID:    r.ProjectID,
-				Title: r.ProjectTitle,
-				Code:  r.ProjectCode,
-			},
-			Quotation: ReviewQueueQuotationRef{
-				ID:         r.QuotationID,
-				VendorName: r.VendorName,
-				Currency:   r.ProjectCurrency,
-			},
-			VendorLine: &ReviewQueueVendorLine{
-				Description:    r.RawDescription,
-				Unit:           r.UnitOfMeasure,
-				Quantity:       r.Quantity,
-				UnitPriceMinor: r.QuotedUnitPrice,
-			},
-			SuggestedBOQ:     boqRef,
-			Confidence:       r.ConfidenceScore,
-			PriceDiffPercent: priceDiff,
-			CreatedAt:        createdAt,
-		})
+		if quotationID != nil {
+			sb.WriteString(" AND vq.id = ?")
+			args = append(args, *quotationID)
+		}
+		if vendorSubstr != "" {
+			sb.WriteString(" AND LOWER(vq.vendor_name) LIKE ?")
+			args = append(args, "%"+vendorSubstr+"%")
+		}
+		if kindFilter == "PENDING_MATCH" {
+			sb.WriteString(" AND rr.id IS NOT NULL AND rr.match_status = ?")
+			args = append(args, "PendingReview")
+		} else if kindFilter == "UNMATCHED" {
+			sb.WriteString(" AND (rr.id IS NULL OR rr.match_status <> ?)")
+			args = append(args, "PendingReview")
+		}
+		switch reasonFilter {
+		case "LOW_CONFIDENCE":
+			sb.WriteString(" AND rr.id IS NOT NULL AND rr.match_status = 'PendingReview' AND ((COALESCE(rr.confidence_score, 0) <= 1.0 AND COALESCE(rr.confidence_score, 0) < 0.70) OR (COALESCE(rr.confidence_score, 0) > 1.0 AND COALESCE(rr.confidence_score, 0) < 70.0))")
+		case "AMBIGUOUS":
+			sb.WriteString(" AND rr.id IS NOT NULL AND rr.match_status = 'PendingReview' AND NOT ((COALESCE(rr.confidence_score, 0) <= 1.0 AND COALESCE(rr.confidence_score, 0) < 0.70) OR (COALESCE(rr.confidence_score, 0) > 1.0 AND COALESCE(rr.confidence_score, 0) < 70.0))")
+		case "UNMATCHED":
+			sb.WriteString(" AND (rr.id IS NULL OR rr.match_status <> 'PendingReview')")
+		}
+		parts = append(parts, sb.String())
 	}
 
-	// 2. Joined query for EXTRACTION_REVIEW quotations in OPEN/CLOSED tenders.
-	extQuery := db.Table("vendor_quotations vq").
-		Select(`
-			vq.id AS quotation_id,
-			vq.vendor_name AS vendor_name,
-			vq.created_at AS created_at,
-			pp.id AS project_id,
-			pp.project_id AS project_code,
-			pp.title AS project_title,
-			pp.currency AS project_currency
-		`).
-		Joins("JOIN procurement_projects pp ON pp.id = vq.procurement_project_id AND pp.deleted_at IS NULL").
-		Where("vq.deleted_at IS NULL AND vq.extraction_status = ?", "NeedsReview").
-		Where("UPPER(pp.status) IN ?", []string{models.ProjectStatusOpen, models.ProjectStatusClosed})
-
-	if role != models.RoleAdmin {
-		extQuery = extQuery.Where("pp.owner_id = ?", userID)
+	if includeExt {
+		var sb strings.Builder
+		sb.WriteString(`
+			SELECT
+				'EXTRACTION_REVIEW' AS row_kind,
+				'MISSING_FIELDS' AS row_reason,
+				NULL AS item_id,
+				NULL AS rec_id,
+				vq.created_at AS created_at,
+				9999.0 AS sort_confidence,
+				NULL AS confidence_score,
+				NULL AS raw_description,
+				NULL AS unit_of_measure,
+				NULL AS quantity,
+				NULL AS quoted_unit_price,
+				vq.id AS quotation_id,
+				vq.vendor_name AS vendor_name,
+				pp.id AS project_id,
+				pp.project_id AS project_code,
+				pp.title AS project_title,
+				pp.currency AS project_currency,
+				NULL AS master_boq_item_id,
+				NULL AS boq_code,
+				NULL AS boq_description,
+				NULL AS boq_unit,
+				NULL AS boq_est_unit_price
+			FROM vendor_quotations vq
+			JOIN procurement_projects pp ON pp.id = vq.procurement_project_id AND pp.deleted_at IS NULL
+			WHERE vq.deleted_at IS NULL
+			  AND vq.extraction_status = ?
+			  AND UPPER(pp.status) IN (?, ?)
+		`)
+		args = append(args, "NeedsReview", models.ProjectStatusOpen, models.ProjectStatusClosed)
+		if role != models.RoleAdmin {
+			sb.WriteString(" AND pp.owner_id = ?")
+			args = append(args, userID)
+		}
+		if projectID != nil {
+			sb.WriteString(" AND pp.id = ?")
+			args = append(args, *projectID)
+		}
+		if quotationID != nil {
+			sb.WriteString(" AND vq.id = ?")
+			args = append(args, *quotationID)
+		}
+		if vendorSubstr != "" {
+			sb.WriteString(" AND LOWER(vq.vendor_name) LIKE ?")
+			args = append(args, "%"+vendorSubstr+"%")
+		}
+		parts = append(parts, sb.String())
 	}
 
-	var extRows []reviewExtractionJoinRow
-	if err := extQuery.Scan(&extRows).Error; err != nil {
-		return nil, err
+	if len(parts) == 0 {
+		return "", nil
 	}
-
-	for _, er := range extRows {
-		items = append(items, ReviewQueueItem{
-			ID:     "ext:" + strconv.FormatUint(uint64(er.QuotationID), 10),
-			Kind:   "EXTRACTION_REVIEW",
-			Reason: "MISSING_FIELDS",
-			Project: ReviewQueueProjectRef{
-				ID:    er.ProjectID,
-				Title: er.ProjectTitle,
-				Code:  er.ProjectCode,
-			},
-			Quotation: ReviewQueueQuotationRef{
-				ID:         er.QuotationID,
-				VendorName: er.VendorName,
-				Currency:   er.ProjectCurrency,
-			},
-			UnavailableFields: []string{"line_items_or_totals"},
-			CreatedAt:         er.CreatedAt,
-		})
-	}
-
-	return items, nil
+	return strings.Join(parts, " UNION ALL "), args
 }
 
 func derefStr(s *string) string {
@@ -282,13 +272,26 @@ func getReviewQueueWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 	}
 
-	allItems, err := loadReviewQueueItems(db, userID, role)
-	if err != nil {
-		return apperrors.Internal("Failed to load review queue.", err)
-	}
+	db = db.WithContext(c.UserContext())
 
-	projectFilter := strings.TrimSpace(c.Query("project_id"))
-	quotationFilter := strings.TrimSpace(c.Query("quotation_id"))
+	var projectFilterPtr *uint64
+	if raw := strings.TrimSpace(c.Query("project_id")); raw != "" {
+		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			projectFilterPtr = &parsed
+		} else {
+			zero := uint64(0)
+			projectFilterPtr = &zero
+		}
+	}
+	var quotationFilterPtr *uint64
+	if raw := strings.TrimSpace(c.Query("quotation_id")); raw != "" {
+		if parsed, err := strconv.ParseUint(raw, 10, 64); err == nil {
+			quotationFilterPtr = &parsed
+		} else {
+			zero := uint64(0)
+			quotationFilterPtr = &zero
+		}
+	}
 	kindFilter := strings.ToUpper(strings.TrimSpace(c.Query("kind")))
 	reasonFilter := strings.ToUpper(strings.TrimSpace(c.Query("reason")))
 	vendorFilter := strings.ToLower(strings.TrimSpace(c.Query("vendor")))
@@ -310,64 +313,162 @@ func getReviewQueueWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		}
 	}
 
-	filtered := make([]ReviewQueueItem, 0, len(allItems))
 	countsByKind := map[string]int{
 		"PENDING_MATCH":     0,
 		"UNMATCHED":         0,
 		"EXTRACTION_REVIEW": 0,
 	}
 
-	for _, it := range allItems {
-		if projectFilter != "" && strconv.FormatUint(uint64(it.Project.ID), 10) != projectFilter {
-			continue
-		}
-		if quotationFilter != "" && strconv.FormatUint(uint64(it.Quotation.ID), 10) != quotationFilter {
-			continue
-		}
-		if kindFilter != "" && it.Kind != kindFilter {
-			continue
-		}
-		if reasonFilter != "" && it.Reason != reasonFilter {
-			continue
-		}
-		if vendorFilter != "" && !strings.Contains(strings.ToLower(it.Quotation.VendorName), vendorFilter) {
-			continue
-		}
-		countsByKind[it.Kind]++
-		filtered = append(filtered, it)
+	unionSQL, unionArgs := buildReviewQueueUnionSQL(userID, role, projectFilterPtr, quotationFilterPtr, vendorFilter, kindFilter, reasonFilter)
+	if unionSQL == "" {
+		return apperrors.WriteList(
+			c,
+			fiber.StatusOK,
+			[]ReviewQueueItem{},
+			fiber.Map{
+				"total":          0,
+				"counts_by_kind": countsByKind,
+				"page":           page,
+				"page_size":      pageSize,
+			},
+			messages.MsgReviewQueueListed,
+		)
 	}
 
+	orderBy := "created_at ASC, quotation_id ASC"
 	if sortParam == "confidence_asc" {
-		sort.SliceStable(filtered, func(i, j int) bool {
-			ci := 9999.0
-			cj := 9999.0
-			if filtered[i].Confidence != nil {
-				ci = *filtered[i].Confidence
-			}
-			if filtered[j].Confidence != nil {
-				cj = *filtered[j].Confidence
-			}
-			if ci == cj {
-				return filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
-			}
-			return ci < cj
-		})
-	} else {
-		sort.SliceStable(filtered, func(i, j int) bool {
-			return filtered[i].CreatedAt.Before(filtered[j].CreatedAt)
-		})
+		orderBy = "sort_confidence ASC, created_at ASC, quotation_id ASC"
 	}
 
-	total := len(filtered)
-	start := (page - 1) * pageSize
-	if start > total {
-		start = total
+	// Query 1: SQL COUNT + GROUP BY kind across filtered result set.
+	// Query 2: SQL ORDER BY + LIMIT/OFFSET for the requested page only.
+	countSQL := "SELECT row_kind, COUNT(*) AS cnt FROM (" + unionSQL + ") AS rq GROUP BY row_kind"
+	pageSQL := "SELECT * FROM (" + unionSQL + ") AS rq ORDER BY " + orderBy + " LIMIT ? OFFSET ?"
+	pageArgs := append(append([]any{}, unionArgs...), pageSize, (page-1)*pageSize)
+
+	var kindRows []reviewKindCountRow
+	var pageRows []reviewUnifiedRow
+	var countErr, pageErr error
+
+	if db.Dialector.Name() == "postgres" {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			countErr = db.Raw(countSQL, unionArgs...).Scan(&kindRows).Error
+		}()
+		go func() {
+			defer wg.Done()
+			pageErr = db.Raw(pageSQL, pageArgs...).Scan(&pageRows).Error
+		}()
+		wg.Wait()
+	} else {
+		countErr = db.Raw(countSQL, unionArgs...).Scan(&kindRows).Error
+		if countErr == nil {
+			pageErr = db.Raw(pageSQL, pageArgs...).Scan(&pageRows).Error
+		}
 	}
-	end := start + pageSize
-	if end > total {
-		end = total
+	if countErr != nil {
+		return apperrors.Internal("Failed to count review queue.", countErr)
 	}
-	paged := filtered[start:end]
+	if pageErr != nil {
+		return apperrors.Internal("Failed to load review queue.", pageErr)
+	}
+
+	total := 0
+	for _, kr := range kindRows {
+		countsByKind[kr.RowKind] = kr.Cnt
+		total += kr.Cnt
+	}
+
+	paged := make([]ReviewQueueItem, 0, len(pageRows))
+	for _, r := range pageRows {
+		if r.RowKind == "EXTRACTION_REVIEW" {
+			paged = append(paged, ReviewQueueItem{
+				ID:     "ext:" + strconv.FormatUint(uint64(r.QuotationID), 10),
+				Kind:   "EXTRACTION_REVIEW",
+				Reason: "MISSING_FIELDS",
+				Project: ReviewQueueProjectRef{
+					ID:    r.ProjectID,
+					Title: r.ProjectTitle,
+					Code:  r.ProjectCode,
+				},
+				Quotation: ReviewQueueQuotationRef{
+					ID:         r.QuotationID,
+					VendorName: r.VendorName,
+					Currency:   r.ProjectCurrency,
+				},
+				UnavailableFields: []string{"line_items_or_totals"},
+				CreatedAt:         r.CreatedAt,
+			})
+			continue
+		}
+
+		idStr := "item:"
+		if r.ItemID != nil {
+			idStr += strconv.FormatUint(uint64(*r.ItemID), 10)
+		}
+		if r.RowKind == "PENDING_MATCH" && r.RecID != nil {
+			idStr = "rec:" + strconv.FormatUint(uint64(*r.RecID), 10)
+		}
+
+		var boqRef *ReviewQueueBOQRef
+		var priceDiff *float64
+		quotedUnitPrice := int64(0)
+		if r.QuotedUnitPrice != nil {
+			quotedUnitPrice = *r.QuotedUnitPrice
+		}
+		if r.MasterBOQItemID != nil && *r.MasterBOQItemID > 0 && r.BOQCode != nil {
+			estMinor := int64(0)
+			if r.BOQEstUnitPrice != nil {
+				estMinor = int64(math.Round(*r.BOQEstUnitPrice * 100.0))
+			}
+			boqRef = &ReviewQueueBOQRef{
+				ID:                      *r.MasterBOQItemID,
+				Code:                    *r.BOQCode,
+				Description:             derefStr(r.BOQDescription),
+				Unit:                    derefStr(r.BOQUnit),
+				EstimatedUnitPriceMinor: estMinor,
+			}
+			if estMinor > 0 {
+				diff := (float64(quotedUnitPrice-estMinor) / float64(estMinor)) * 100.0
+				rounded := math.Round(diff*100) / 100
+				priceDiff = &rounded
+			}
+		}
+
+		qty := 0.0
+		if r.Quantity != nil {
+			qty = *r.Quantity
+		}
+		paged = append(paged, ReviewQueueItem{
+			ID:               idStr,
+			ReconciliationID: r.RecID,
+			QuotationItemID:  r.ItemID,
+			Kind:             r.RowKind,
+			Reason:           r.RowReason,
+			Project: ReviewQueueProjectRef{
+				ID:    r.ProjectID,
+				Title: r.ProjectTitle,
+				Code:  r.ProjectCode,
+			},
+			Quotation: ReviewQueueQuotationRef{
+				ID:         r.QuotationID,
+				VendorName: r.VendorName,
+				Currency:   r.ProjectCurrency,
+			},
+			VendorLine: &ReviewQueueVendorLine{
+				Description:    derefStr(r.RawDescription),
+				Unit:           derefStr(r.UnitOfMeasure),
+				Quantity:       qty,
+				UnitPriceMinor: quotedUnitPrice,
+			},
+			SuggestedBOQ:     boqRef,
+			Confidence:       r.ConfidenceScore,
+			PriceDiffPercent: priceDiff,
+			CreatedAt:        r.CreatedAt,
+		})
+	}
 
 	return apperrors.WriteList(
 		c,
@@ -383,7 +484,7 @@ func getReviewQueueWithDB(db *gorm.DB, c *fiber.Ctx) error {
 	)
 }
 
-// GetReviewQueueSummary returns counts (total, by_kind, by_project) for nav and tender badges.
+// GetReviewQueueSummary returns counts (total, by_kind, by_project) using pure SQL COUNT + GROUP BY (PERF #8).
 func GetReviewQueueSummary(c *fiber.Ctx) error {
 	return getReviewQueueSummaryWithDB(config.DB, c)
 }
@@ -394,9 +495,74 @@ func getReviewQueueSummaryWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 	}
 
-	items, err := loadReviewQueueItems(db, userID, role)
-	if err != nil {
-		return apperrors.Internal("Failed to load review queue summary.", err)
+	db = db.WithContext(c.UserContext())
+
+	lineArgs := []any{models.ProjectStatusOpen, models.ProjectStatusClosed, "PendingReview", "DiscardedOrUncataloged", false}
+	lineOwnerClause := ""
+	if role != models.RoleAdmin {
+		lineOwnerClause = " AND pp.owner_id = ?"
+		lineArgs = append(lineArgs, userID)
+	}
+	lineSQL := `
+		SELECT
+			pp.id AS project_id,
+			CASE WHEN rr.id IS NOT NULL AND rr.match_status = 'PendingReview' THEN 'PENDING_MATCH' ELSE 'UNMATCHED' END AS row_kind,
+			COUNT(*) AS cnt
+		FROM quotation_items qi
+		JOIN vendor_quotations vq ON vq.id = qi.vendor_quotation_id AND vq.deleted_at IS NULL
+		JOIN procurement_projects pp ON pp.id = vq.procurement_project_id AND pp.deleted_at IS NULL
+		LEFT JOIN reconciliation_records rr ON rr.quotation_item_id = qi.id AND rr.deleted_at IS NULL
+		WHERE qi.deleted_at IS NULL
+		  AND UPPER(pp.status) IN (?, ?)
+		  AND (rr.id IS NULL OR rr.match_status = ? OR (rr.match_status = ? AND rr.is_human_verified = ?))` + lineOwnerClause + `
+		GROUP BY pp.id, CASE WHEN rr.id IS NOT NULL AND rr.match_status = 'PendingReview' THEN 'PENDING_MATCH' ELSE 'UNMATCHED' END`
+
+	extArgs := []any{"NeedsReview", models.ProjectStatusOpen, models.ProjectStatusClosed}
+	extOwnerClause := ""
+	if role != models.RoleAdmin {
+		extOwnerClause = " AND pp.owner_id = ?"
+		extArgs = append(extArgs, userID)
+	}
+	extSQL := `
+		SELECT
+			pp.id AS project_id,
+			'EXTRACTION_REVIEW' AS row_kind,
+			COUNT(*) AS cnt
+		FROM vendor_quotations vq
+		JOIN procurement_projects pp ON pp.id = vq.procurement_project_id AND pp.deleted_at IS NULL
+		WHERE vq.deleted_at IS NULL
+		  AND vq.extraction_status = ?
+		  AND UPPER(pp.status) IN (?, ?)` + extOwnerClause + `
+		GROUP BY pp.id`
+
+	var lineCounts []reviewProjectKindCountRow
+	var extCounts []reviewProjectKindCountRow
+	var lineErr, extErr error
+
+	if db.Dialector.Name() == "postgres" {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			lineErr = db.Raw(lineSQL, lineArgs...).Scan(&lineCounts).Error
+		}()
+		go func() {
+			defer wg.Done()
+			extErr = db.Raw(extSQL, extArgs...).Scan(&extCounts).Error
+		}()
+		wg.Wait()
+	} else {
+		lineErr = db.Raw(lineSQL, lineArgs...).Scan(&lineCounts).Error
+		if lineErr == nil {
+			extErr = db.Raw(extSQL, extArgs...).Scan(&extCounts).Error
+		}
+	}
+
+	if lineErr != nil {
+		return apperrors.Internal("Failed to load review queue summary.", lineErr)
+	}
+	if extErr != nil {
+		return apperrors.Internal("Failed to load review queue summary.", extErr)
 	}
 
 	byKind := map[string]int{
@@ -405,15 +571,17 @@ func getReviewQueueSummaryWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		"EXTRACTION_REVIEW": 0,
 	}
 	byProject := make(map[string]int)
+	total := 0
 
-	for _, it := range items {
-		byKind[it.Kind]++
-		pid := strconv.FormatUint(uint64(it.Project.ID), 10)
-		byProject[pid]++
+	for _, row := range append(lineCounts, extCounts...) {
+		byKind[row.RowKind] += row.Cnt
+		pid := strconv.FormatUint(uint64(row.ProjectID), 10)
+		byProject[pid] += row.Cnt
+		total += row.Cnt
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
-		"total":      len(items),
+		"total":      total,
 		"by_kind":    byKind,
 		"by_project": byProject,
 	}, messages.MsgReviewQueueSummary)

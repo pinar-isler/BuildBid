@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { ButtonSpinner, Card } from '@/components/ui';
+import { prefetchApi } from '@/lib/api';
 import { formatMoneyFromMinor } from '@/lib/format';
 import { useI18n } from '@/lib/i18n';
 import type { VendorQuotation } from '@/lib/types';
@@ -54,15 +55,19 @@ export function QuotationListSection({
       ) : (
         <div className="divide-y divide-slate-800">
           {quotations.map((q) => {
-            const hasAnyRecord = q.quotation_items.some((item) => item.match_status !== null);
+            const hasAggregates = typeof q.item_count === 'number';
+            const lineItemCount = hasAggregates ? (q.item_count ?? 0) : q.quotation_items.length;
+            const reconciledCount = hasAggregates
+              ? (q.reconciled_count ?? 0)
+              : q.quotation_items.filter((item) => item.match_status !== null).length;
+            const pendingCount = hasAggregates
+              ? (q.pending_count ?? 0)
+              : q.quotation_items.filter((item) => item.match_status === 'PendingReview').length;
+
+            const hasAnyRecord = reconciledCount > 0;
             const isMatched =
-              q.quotation_items.length > 0 &&
-              q.quotation_items.every(
-                (item) => item.match_status !== null && item.match_status !== 'PendingReview'
-              );
-            const hasPendingReview =
-              hasAnyRecord &&
-              q.quotation_items.some((item) => item.match_status === 'PendingReview');
+              lineItemCount > 0 && reconciledCount === lineItemCount && pendingCount === 0;
+            const hasPendingReview = hasAnyRecord && pendingCount > 0;
 
             return (
               <div
@@ -102,7 +107,7 @@ export function QuotationListSection({
                     )}
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {t('ws.lineItems', { count: q.quotation_items.length })} · {t('common.total')}:{' '}
+                    {t('ws.lineItems', { count: lineItemCount })} · {t('common.total')}:{' '}
                     <span className="font-mono text-slate-200">
                       {formatMoneyFromMinor(q.total_quoted_amount, currency)}
                     </span>
@@ -131,6 +136,8 @@ export function QuotationListSection({
                   </button>
                   <Link
                     href={`/reconcile/${q.id}`}
+                    onMouseEnter={() => prefetchApi(`/quotations/${q.id}`)}
+                    onFocus={() => prefetchApi(`/quotations/${q.id}`)}
                     className="rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 transition"
                   >
                     {t('common.inspect')}

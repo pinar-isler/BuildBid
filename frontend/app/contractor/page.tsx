@@ -1,21 +1,58 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { BidBuilderPanel } from '@/components/contractor/BidBuilderPanel';
-import {
-  ContractorInventoryPanel,
-  type InventoryItem,
-} from '@/components/contractor/ContractorInventoryPanel';
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { InventoryItem } from '@/components/contractor/ContractorInventoryPanel';
 import { ContractorUploadCard } from '@/components/contractor/ContractorUploadCard';
 import { LiveTenderFeed } from '@/components/contractor/LiveTenderFeed';
-import { MyBidsPanel } from '@/components/contractor/MyBidsPanel';
 import { ButtonSpinner, Toast, type ToastVariant } from '@/components/ui';
 import { usePolling } from '@/hooks/usePolling';
-import { apiRequest, apiRequestList } from '@/lib/api';
+import {
+  apiRequest,
+  apiRequestList,
+  getCachedApiData,
+  getCachedApiList,
+  prefetchApi,
+} from '@/lib/api';
 import { uploadQuotationBatch } from '@/lib/uploadQuotations';
 import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
-import type { SessionUser, TenderSummary } from '@/lib/types';
+import { useSession } from '@/lib/sessionContext';
+import type { TenderSummary } from '@/lib/types';
+
+// PERF #11: Lazy-load heavy secondary contractor tabs & guided bid builder.
+const MyBidsPanel = dynamic(
+  () => import('@/components/contractor/MyBidsPanel').then((m) => m.MyBidsPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 animate-pulse h-48" />
+    ),
+  }
+);
+
+const ContractorInventoryPanel = dynamic(
+  () =>
+    import('@/components/contractor/ContractorInventoryPanel').then(
+      (m) => m.ContractorInventoryPanel
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 animate-pulse h-48" />
+    ),
+  }
+);
+
+const BidBuilderPanel = dynamic(
+  () => import('@/components/contractor/BidBuilderPanel').then((m) => m.BidBuilderPanel),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 animate-pulse h-40" />
+    ),
+  }
+);
 
 const FEED_POLL_MS = 15_000;
 
@@ -36,6 +73,7 @@ function normalizeTender(raw: Record<string, unknown>, idx = 0): TenderSummary {
 
 export default function ContractorPortalPage() {
   const { t: tr } = useI18n();
+  const { user: sessionUser } = useSession();
   const [activeTab, setActiveTab] = useState<'submit' | 'my-bids' | 'inventory'>('submit');
   const [searchCode, setSearchCode] = useState('');
   const [joinedTenders, setJoinedTenders] = useState<TenderSummary[]>([]);
@@ -49,8 +87,26 @@ export default function ContractorPortalPage() {
   const knownFeedIdsRef = useRef<Set<number> | null>(null);
 
   const [joiningId, setJoiningId] = useState<number | null>(null);
-  const [vendorName, setVendorName] = useState('');
-  const [companies, setCompanies] = useState<Array<{ id: number; name: string; is_default: boolean }>>([]);
+  const [selectedVendorName, setSelectedVendorName] = useState('');
+  const companies = useMemo(() => {
+    if (!sessionUser) return [] as Array<{ id: number; name: string; is_default: boolean }>;
+    const rawCompanies = Array.isArray(sessionUser.companies) ? sessionUser.companies : [];
+    if (rawCompanies.length > 0) return rawCompanies;
+    const preferredName = (sessionUser.company_name || sessionUser.full_name || '').trim();
+    return preferredName ? [{ id: 0, name: preferredName, is_default: true }] : [];
+  }, [sessionUser]);
+
+  const vendorName = useMemo(() => {
+    if (selectedVendorName) {
+      if (companies.length === 0 || companies.some((c) => c.name === selectedVendorName)) {
+        return selectedVendorName;
+      }
+    }
+    if (companies.length > 0) {
+      return (companies.find((c) => c.is_default) ?? companies[0]).name;
+    }
+    return '';
+  }, [selectedVendorName, companies]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [inventoryTotal, setInventoryTotal] = useState(0);
   const [inventoryPage, setInventoryPage] = useState(1);
@@ -67,8 +123,29 @@ export default function ContractorPortalPage() {
   };
 
   const loadJoinedTenders = useCallback(async () => {
+    const cached = getCachedApiData<Record<string, unknown>[]>('/projects');
+    if (cached && Array.isArray(cached.data)) {
+      const normalized = cached.data.map((item, idx) => ({
+        ...normalizeTender(item, idx),
+        joined: true,
+      }));
+      setJoinedTenders(normalized);
+      setSelectedTender((prev) =>
+        prev ? normalized.find((t) => t.id === prev.id) ?? prev : normalized[0] ?? null
+      );
+    }
     try {
-      const listRaw = await apiRequest<Record<string, unknown>[]>('/projects');
+      const listRaw = await apiRequest<Record<string, unknown>[]>('/projects', {
+        onRevalidated: (fresh) => {
+          if (Array.isArray(fresh)) {
+            const normalized = (fresh as Record<string, unknown>[]).map((item, idx) => ({
+              ...normalizeTender(item, idx),
+              joined: true,
+            }));
+            setJoinedTenders(normalized);
+          }
+        },
+      });
       if (Array.isArray(listRaw)) {
         const normalized = listRaw.map((item, idx) => ({
           ...normalizeTender(item, idx),
@@ -85,14 +162,36 @@ export default function ContractorPortalPage() {
   }, []);
 
   const loadInventory = useCallback(async (page = 1, q = '', bumpVersion = false) => {
-    setInvLoading(true);
+    const params = new URLSearchParams({
+      page: String(page),
+      page_size: '50',
+    });
+    if (q.trim()) params.set('q', q.trim());
+    const invPath = `/contractor/inventory?${params.toString()}`;
+    const cached = !bumpVersion ? getCachedApiList<InventoryItem>(invPath) : null;
+    if (cached?.data) {
+      setInventory(cached.data.data);
+      setInventoryTotal(cached.data.meta.total);
+      setInventoryPage(cached.data.meta.page);
+      setInventoryTotalPages(cached.data.meta.total_pages ?? 1);
+      setInvLoading(false);
+    } else {
+      setInvLoading(true);
+    }
     try {
-      const params = new URLSearchParams({
-        page: String(page),
-        page_size: '50',
+      const res = await apiRequestList<InventoryItem>(invPath, {
+        forceRefresh: bumpVersion,
+        onRevalidated: (freshRaw) => {
+          const fresh = freshRaw as {
+            data: InventoryItem[];
+            meta: { total: number; page: number; total_pages?: number };
+          };
+          setInventory(fresh.data);
+          setInventoryTotal(fresh.meta.total);
+          setInventoryPage(fresh.meta.page);
+          setInventoryTotalPages(fresh.meta.total_pages ?? 1);
+        },
       });
-      if (q.trim()) params.set('q', q.trim());
-      const res = await apiRequestList<InventoryItem>(`/contractor/inventory?${params.toString()}`);
       setInventory(res.data);
       setInventoryTotal(res.meta.total);
       setInventoryPage(res.meta.page);
@@ -124,9 +223,22 @@ export default function ContractorPortalPage() {
     await loadInventory(inventoryPage, inventorySearch, true);
   };
 
-  const loadFeed = useCallback(async () => {
+  const loadFeed = useCallback(async (force = false) => {
+    const path = '/projects/feed?limit=50';
+    const cached = !force ? getCachedApiData<Record<string, unknown>[]>(path) : null;
+    if (cached && Array.isArray(cached.data)) {
+      setFeed(cached.data.map(normalizeTender));
+      setFeedLoading(false);
+    }
     try {
-      const rawFeed = await apiRequest<Record<string, unknown>[]>('/projects/feed?limit=50');
+      const rawFeed = await apiRequest<Record<string, unknown>[]>(path, {
+        forceRefresh: force,
+        onRevalidated: (fresh) => {
+          if (Array.isArray(fresh)) {
+            setFeed((fresh as Record<string, unknown>[]).map(normalizeTender));
+          }
+        },
+      });
       const items = Array.isArray(rawFeed) ? rawFeed.map(normalizeTender) : [];
       setFeed(items);
       setFeedError(null);
@@ -153,42 +265,19 @@ export default function ContractorPortalPage() {
     }
   }, []);
 
+  // PERF #10: Launch joined tenders, live feed, and inventory immediately without waiting for /auth/me.
   useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const me = await apiRequest<
-          SessionUser & {
-            companies?: Array<{ id: number; name: string; is_default: boolean }>;
-          }
-        >('/auth/me');
-        if (!active) return;
-        const rawCompanies = Array.isArray(me.companies) ? me.companies : [];
-        if (rawCompanies.length > 0) {
-          setCompanies(rawCompanies);
-          const def = rawCompanies.find((c) => c.is_default) ?? rawCompanies[0];
-          setVendorName(def.name);
-        } else {
-          const preferredName = (me.company_name || me.full_name || '').trim();
-          if (preferredName) {
-            setCompanies([{ id: 0, name: preferredName, is_default: true }]);
-            setVendorName(preferredName);
-          } else {
-            setCompanies([]);
-          }
-        }
-      } catch {
-        // ignore
-      }
-      if (!active) return;
-      await Promise.all([loadJoinedTenders(), loadFeed(), loadInventory()]);
-    })();
-    return () => {
-      active = false;
-    };
+    const timer = window.setTimeout(() => {
+      void Promise.all([loadJoinedTenders(), loadFeed(), loadInventory()]);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [loadFeed, loadInventory, loadJoinedTenders]);
 
-  usePolling(loadFeed, FEED_POLL_MS);
+  const pollFeed = useCallback(() => {
+    void loadFeed(true);
+  }, [loadFeed]);
+
+  usePolling(pollFeed, FEED_POLL_MS);
 
   const joinAndSelectTender = async (tender: TenderSummary) => {
     setNewFeedIds((prev) => prev.filter((id) => id !== tender.id));
@@ -306,7 +395,7 @@ export default function ContractorPortalPage() {
           selectedTenderId={selectedTender?.id}
           newFeedIds={newFeedIds}
           joiningId={joiningId}
-          onRefresh={() => void loadFeed()}
+          onRefresh={() => void loadFeed(true)}
           onSelectTender={(t) => void joinAndSelectTender(t)}
         />
 
@@ -332,6 +421,8 @@ export default function ContractorPortalPage() {
               </button>
               <button
                 type="button"
+                onMouseEnter={() => prefetchApi('/contractor/my-bids')}
+                onFocus={() => prefetchApi('/contractor/my-bids')}
                 onClick={() => setActiveTab('my-bids')}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   activeTab === 'my-bids'
@@ -433,7 +524,7 @@ export default function ContractorPortalPage() {
                 companies={companies}
                 inventoryCount={inventoryTotal}
                 inventoryVersion={inventoryVersion}
-                onVendorNameChange={setVendorName}
+                onVendorNameChange={setSelectedVendorName}
                 submitting={submitting}
                 onSubmit={handleUploadQuotations}
                 onValidationError={(msg) => msg && notify(msg, 'error')}

@@ -163,11 +163,14 @@ func Logout(c *fiber.Ctx) error {
 	return apperrors.WriteSuccess(c, fiber.StatusOK, nil, "Signed out successfully.")
 }
 
-func loadUserWithCompanies(userID uint) (*models.User, error) {
+func loadUserWithCompanies(db *gorm.DB, userID uint) (*models.User, error) {
+	if db == nil {
+		db = config.DB
+	}
 	var user models.User
-	if err := config.DB.
-		Preload("Companies", func(db *gorm.DB) *gorm.DB {
-			return db.Order("is_default DESC, id ASC")
+	if err := db.
+		Preload("Companies", func(tx *gorm.DB) *gorm.DB {
+			return tx.Order("is_default DESC, id ASC")
 		}).
 		First(&user, userID).Error; err != nil {
 		return nil, err
@@ -190,7 +193,12 @@ func Me(c *fiber.Ctx) error {
 	if !ok || user == nil {
 		return apperrors.New(http.StatusUnauthorized, apperrors.CodeAuthUnauthorized, messages.ErrUnauthorized)
 	}
-	if full, err := loadUserWithCompanies(user.ID); err == nil {
+	now := time.Now()
+	if cached, found := services.GetCachedUserProfile(user.ID, now); found {
+		return apperrors.WriteSuccess(c, fiber.StatusOK, cached, "Session verified.")
+	}
+	if full, err := loadUserWithCompanies(config.DB.WithContext(c.UserContext()), user.ID); err == nil {
+		services.SetCachedUserProfile(*full, now)
 		return apperrors.WriteSuccess(c, fiber.StatusOK, full, "Session verified.")
 	}
 	return apperrors.WriteSuccess(c, fiber.StatusOK, user, "Session verified.")
@@ -248,7 +256,8 @@ func UpdateProfile(c *fiber.Ctx) error {
 			return apperrors.Internal(messages.ErrInternal, err)
 		}
 	}
-	user, err := loadUserWithCompanies(actorID)
+	services.InvalidateUserCache(actorID)
+	user, err := loadUserWithCompanies(config.DB.WithContext(c.UserContext()), actorID)
 	if err != nil {
 		return apperrors.NotFound("User not found.")
 	}
@@ -296,7 +305,8 @@ func UploadProfileLogo(c *fiber.Ctx) error {
 	if err := config.DB.Model(&models.User{}).Where("id = ?", actorID).Update("company_logo_url", dataURL).Error; err != nil {
 		return apperrors.Internal("Failed to save company logo.", err)
 	}
-	user, err := loadUserWithCompanies(actorID)
+	services.InvalidateUserCache(actorID)
+	user, err := loadUserWithCompanies(config.DB.WithContext(c.UserContext()), actorID)
 	if err != nil {
 		return apperrors.NotFound("User not found.")
 	}
@@ -311,7 +321,8 @@ func DeleteProfileLogo(c *fiber.Ctx) error {
 	if err := config.DB.Model(&models.User{}).Where("id = ?", actorID).Update("company_logo_url", "").Error; err != nil {
 		return apperrors.Internal("Failed to remove company logo.", err)
 	}
-	user, err := loadUserWithCompanies(actorID)
+	services.InvalidateUserCache(actorID)
+	user, err := loadUserWithCompanies(config.DB.WithContext(c.UserContext()), actorID)
 	if err != nil {
 		return apperrors.NotFound("User not found.")
 	}
@@ -404,7 +415,8 @@ func AddUserCompany(c *fiber.Ctx) error {
 		return err
 	}
 
-	user, err := loadUserWithCompanies(actorID)
+	services.InvalidateUserCache(actorID)
+	user, err := loadUserWithCompanies(config.DB.WithContext(c.UserContext()), actorID)
 	if err != nil {
 		return apperrors.NotFound("User not found.")
 	}
@@ -433,7 +445,8 @@ func SetDefaultUserCompany(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	user, err := loadUserWithCompanies(actorID)
+	services.InvalidateUserCache(actorID)
+	user, err := loadUserWithCompanies(config.DB.WithContext(c.UserContext()), actorID)
 	if err != nil {
 		return apperrors.NotFound("User not found.")
 	}
@@ -459,7 +472,8 @@ func DeleteUserCompany(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	user, err := loadUserWithCompanies(actorID)
+	services.InvalidateUserCache(actorID)
+	user, err := loadUserWithCompanies(config.DB.WithContext(c.UserContext()), actorID)
 	if err != nil {
 		return apperrors.NotFound("User not found.")
 	}

@@ -28,8 +28,6 @@ func PerfLogger() fiber.Handler {
 
 		ctx, stats := config.WithQueryStats(c.UserContext())
 		c.SetUserContext(ctx)
-		config.SetFallbackQueryStats(stats)
-		defer config.SetFallbackQueryStats(nil)
 
 		start := time.Now()
 		err := c.Next()

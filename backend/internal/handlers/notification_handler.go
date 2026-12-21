@@ -250,15 +250,15 @@ func markProjectNotificationsReadWithDB(db *gorm.DB, c *fiber.Ctx) error {
 }
 
 func GetUnreadNotificationCount(c *fiber.Ctx) error {
-	return getUnreadNotificationCountWithDB(config.DB, c)
+	return getUnreadNotificationCountWithDB(config.DB.WithContext(c.UserContext()), c)
 }
 
 func GetProjectUnreadSummary(c *fiber.Ctx) error {
-	return getProjectUnreadSummaryWithDB(config.DB, c)
+	return getProjectUnreadSummaryWithDB(config.DB.WithContext(c.UserContext()), c)
 }
 
 func MarkProjectNotificationsRead(c *fiber.Ctx) error {
-	return markProjectNotificationsReadWithDB(config.DB, c)
+	return markProjectNotificationsReadWithDB(config.DB.WithContext(c.UserContext()), c)
 }
 
 func (h *NotificationHandler) List(c *fiber.Ctx) error {
@@ -267,10 +267,11 @@ func (h *NotificationHandler) List(c *fiber.Ctx) error {
 		return apperrors.New(fiber.StatusUnauthorized, "UNAUTHORIZED", messages.ErrUnauthorized)
 	}
 
+	db := h.conn().WithContext(c.UserContext())
 	var items []models.Notification
 	listQ := excludeArchivedChatNotifications(
-		h.conn().Where("user_id = ?", userID),
-		h.conn(),
+		db.Where("user_id = ?", userID),
+		db,
 	)
 	if err := listQ.
 		Order("created_at DESC, id DESC").
@@ -281,8 +282,8 @@ func (h *NotificationHandler) List(c *fiber.Ctx) error {
 
 	var unreadCount int64
 	countQ := excludeArchivedChatNotifications(
-		h.conn().Model(&models.Notification{}).Where("user_id = ? AND is_read = ?", userID, false),
-		h.conn(),
+		db.Model(&models.Notification{}).Where("user_id = ? AND is_read = ?", userID, false),
+		db,
 	)
 	if err := countQ.Count(&unreadCount).Error; err != nil {
 		return apperrors.Internal("Failed to count unread notifications.", err)

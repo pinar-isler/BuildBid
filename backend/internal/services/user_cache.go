@@ -41,9 +41,38 @@ type cachedUserEntry struct {
 }
 
 var (
-	userCacheMu sync.RWMutex
-	userCache   = make(map[uint]cachedUserEntry)
+	userCacheMu    sync.RWMutex
+	userCache      = make(map[uint]cachedUserEntry)
+	userProfileMap = make(map[uint]cachedUserEntry)
 )
+
+// GetCachedUserProfile returns a cached User with preloaded Companies if present and unexpired.
+func GetCachedUserProfile(userID uint, now time.Time) (models.User, bool) {
+	if userID == 0 || !IsCacheEnabled() {
+		return models.User{}, false
+	}
+	userCacheMu.RLock()
+	entry, ok := userProfileMap[userID]
+	userCacheMu.RUnlock()
+	if !ok || now.After(entry.expiresAt) {
+		return models.User{}, false
+	}
+	return entry.user, true
+}
+
+// SetCachedUserProfile stores an active User with preloaded Companies in the short-lived auth cache.
+func SetCachedUserProfile(user models.User, now time.Time) {
+	if user.ID == 0 || !user.IsActive || !IsCacheEnabled() {
+		return
+	}
+	user.PasswordHash = ""
+	userCacheMu.Lock()
+	userProfileMap[user.ID] = cachedUserEntry{
+		user:      user,
+		expiresAt: now.Add(getUserCacheTTL()),
+	}
+	userCacheMu.Unlock()
+}
 
 // GetCachedUser returns a shallow copy of the cached active User if present and unexpired.
 func GetCachedUser(userID uint, now time.Time) (models.User, bool) {
@@ -81,5 +110,6 @@ func InvalidateUserCache(userID uint) {
 	}
 	userCacheMu.Lock()
 	delete(userCache, userID)
+	delete(userProfileMap, userID)
 	userCacheMu.Unlock()
 }

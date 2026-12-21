@@ -136,22 +136,29 @@ func TestQueryCounts_MainEndpointsBounded(t *testing.T) {
 		return err
 	})
 	app.Get("/projects", GetProjects)
+	app.Get("/projects/:id", GetProjectByID)
 	app.Get("/projects/:projectId/quotations", GetQuotationsByProject)
 	app.Get("/projects/:projectId/comparison-matrix", GetComparisonMatrix)
+	app.Get("/quotations/:id", GetQuotationByID)
 	app.Get("/quotations/:id/reconciliations", GetReconciliationsByQuotation)
 	app.Get("/chat/threads", ListChatThreads)
 	app.Get("/review-queue", GetReviewQueue)
+	app.Get("/review-queue/summary", GetReviewQueueSummary)
 
 	checks := []struct {
 		path      string
 		maxCounts int64
 	}{
 		{"/projects", 3},
+		{fmt.Sprintf("/projects/%d", projID), 3},
+		{fmt.Sprintf("/projects/%d?include=summary", projID), 2},
 		{fmt.Sprintf("/projects/%d/quotations", projID), 3},
 		{fmt.Sprintf("/projects/%d/comparison-matrix", projID), 4},
+		{"/quotations/1", 3},
 		{"/quotations/1/reconciliations", 3},
 		{"/chat/threads", 3},
-		{"/review-queue", 3},
+		{"/review-queue", 2},
+		{"/review-queue/summary", 2},
 	}
 
 	for _, tc := range checks {

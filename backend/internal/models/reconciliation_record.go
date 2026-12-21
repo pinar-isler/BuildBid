@@ -21,6 +21,11 @@ type ReconciliationRecord struct {
 	MatchStatus      string  `gorm:"type:varchar(50);not null;index" json:"match_status"`
 	IsHumanVerified  bool    `gorm:"default:false" json:"is_human_verified"`
 
+	// Embedded BOQ metadata populated via LEFT JOIN to avoid sequential full-project fetches (PERF #7).
+	MatchedBOQCode        string `gorm:"-" json:"matched_boq_code,omitempty"`
+	MatchedBOQDescription string `gorm:"-" json:"matched_boq_description,omitempty"`
+	MatchedBOQUnit        string `gorm:"-" json:"matched_boq_unit,omitempty"`
+
 	// Relationships
 	QuotationItem QuotationItem `gorm:"foreignKey:QuotationItemID;constraint:OnUpdate:CASCADE,OnDelete:CASCADE" json:"-"`
 	MasterBOQItem MasterBOQItem `gorm:"foreignKey:MasterBOQItemID;constraint:OnUpdate:CASCADE,OnDelete:RESTRICT" json:"-"`

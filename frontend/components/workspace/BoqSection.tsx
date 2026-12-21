@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { UploadDropzone } from '@/components/UploadDropzone';
 import { ButtonSpinner, Card } from '@/components/ui';
 import { ALLOWED_BOQ_EXTENSIONS } from '@/lib/messages';
@@ -64,7 +64,7 @@ export function BoqUploadCard({
   );
 }
 
-export function BoqItemsTable({
+export const BoqItemsTable = memo(function BoqItemsTable({
   boqItems,
   currency,
 }: Pick<BoqSectionProps, 'boqItems' | 'currency'>) {
@@ -104,4 +104,4 @@ export function BoqItemsTable({
       )}
     </Card>
   );
-}
+});

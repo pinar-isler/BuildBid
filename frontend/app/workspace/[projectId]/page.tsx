@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -8,13 +9,26 @@ import { DeadlineBadge } from '@/components/ui/DeadlineBadge';
 import { BoqItemsTable, BoqUploadCard } from '@/components/workspace/BoqSection';
 import { QuotationListSection } from '@/components/workspace/QuotationListSection';
 import { QuotationUploadCard } from '@/components/workspace/QuotationUploadCard';
-import { TenderActivityLog } from '@/components/workspace/TenderActivityLog';
 import { TenderLifecycleControls } from '@/components/workspace/TenderLifecycleControls';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, getCachedApiData, prefetchApi } from '@/lib/api';
 import { uploadQuotationBatch } from '@/lib/uploadQuotations';
 import { useI18n } from '@/lib/i18n';
 import { formatAccessError } from '@/lib/messages';
+import { useSession } from '@/lib/sessionContext';
 import type { MasterBOQItem, ProjectDetail, VendorQuotation } from '@/lib/types';
+
+// PERF #11: Lazy-load secondary activity log panel so it never blocks workspace first paint.
+const TenderActivityLog = dynamic(
+  () => import('@/components/workspace/TenderActivityLog').then((m) => m.TenderActivityLog),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="rounded-2xl border border-slate-800 bg-slate-900 p-6 animate-pulse">
+        <div className="h-4 w-36 rounded bg-slate-800" />
+      </div>
+    ),
+  }
+);
 
 function normalizeBOQItem(raw: Record<string, unknown>, idx: number): MasterBOQItem {
   return {
@@ -38,6 +52,11 @@ function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQu
     | undefined;
   const subUserRaw = raw.submitted_by_user_id ?? raw.SubmittedByUserID;
   const contractorRaw = raw.contractor_id ?? raw.ContractorID;
+  const itemCountRaw = raw.item_count ?? raw.ItemCount;
+  const reconciledCountRaw = raw.reconciled_count ?? raw.ReconciledCount;
+  const matchedCountRaw = raw.matched_count ?? raw.MatchedCount;
+  const pendingCountRaw = raw.pending_count ?? raw.PendingCount;
+  const discardedCountRaw = raw.discarded_count ?? raw.DiscardedCount;
   return {
     id: Number(raw.id ?? raw.ID ?? idx + 1),
     quotation_id: String(raw.quotation_id ?? raw.QuotationID ?? ''),
@@ -48,6 +67,11 @@ function normalizeQuotation(raw: Record<string, unknown>, idx: number): VendorQu
     contractor_id: contractorRaw != null ? Number(contractorRaw) : null,
     submitted_by_role: String(raw.submitted_by_role ?? raw.SubmittedByRole ?? '').toUpperCase(),
     submitted_by_username: String(raw.submitted_by_username ?? raw.SubmittedByUsername ?? ''),
+    item_count: itemCountRaw != null ? Number(itemCountRaw) : undefined,
+    reconciled_count: reconciledCountRaw != null ? Number(reconciledCountRaw) : undefined,
+    matched_count: matchedCountRaw != null ? Number(matchedCountRaw) : undefined,
+    pending_count: pendingCountRaw != null ? Number(pendingCountRaw) : undefined,
+    discarded_count: discardedCountRaw != null ? Number(discardedCountRaw) : undefined,
     quotation_items: Array.isArray(itemsRaw)
       ? itemsRaw.map((it, i) => {
           const rec = it.reconciliation_record ?? it.ReconciliationRecord;
@@ -99,6 +123,9 @@ export default function ProjectWorkspacePage() {
   const router = useRouter();
   const projectId = String(params?.projectId || '');
 
+  const { reviewSummary } = useSession();
+  const reviewCount = Number(reviewSummary.by_project?.[String(projectId)] ?? 0);
+
   const [project, setProject] = useState<ProjectDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<{ message: string; variant: ToastVariant } | null>(null);
@@ -108,7 +135,6 @@ export default function ProjectWorkspacePage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deletingQuoteId, setDeletingQuoteId] = useState<number | null>(null);
-  const [reviewCount, setReviewCount] = useState(0);
   const [smartMatchingAll, setSmartMatchingAll] = useState(false);
   const [quotationSort, setQuotationSort] = useState<
     'newest' | 'oldest' | 'name_asc' | 'total_asc' | 'total_desc'
@@ -118,19 +144,29 @@ export default function ProjectWorkspacePage() {
     setToast({ message, variant });
   };
 
-  const loadProject = useCallback(async () => {
+  const loadProject = useCallback(async (force = false) => {
     if (!projectId) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const path = `/projects/${projectId}`;
+    const cached = !force ? getCachedApiData<Record<string, unknown>>(path) : null;
+    if (cached && cached.data) {
+      setProject(normalizeProjectDetail(cached.data));
+      setLoading(false);
+    } else {
+      setLoading((prev) => prev && !project);
+    }
     try {
-      const [data, reviewSum] = await Promise.all([
-        apiRequest<Record<string, unknown>>(`/projects/${projectId}`),
-        apiRequest<{ by_project?: Record<string, number> }>('/review-queue/summary').catch(() => null),
-      ]);
+      const data = await apiRequest<Record<string, unknown>>(path, {
+        forceRefresh: force,
+        onRevalidated: (fresh) => {
+          if (fresh && typeof fresh === 'object') {
+            setProject(normalizeProjectDetail(fresh as Record<string, unknown>));
+          }
+        },
+      });
       setProject(normalizeProjectDetail(data));
-      setReviewCount(Number(reviewSum?.by_project?.[String(projectId)] ?? 0));
       try {
         localStorage.setItem('buildbid_active_project', projectId);
         localStorage.setItem('buildbid_active_project_id', projectId);
@@ -142,6 +178,7 @@ export default function ProjectWorkspacePage() {
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
   useEffect(() => {
@@ -150,6 +187,26 @@ export default function ProjectWorkspacePage() {
     }, 0);
     return () => clearTimeout(timer);
   }, [loadProject]);
+
+  // PERF #11: Prefetch Tapu and Comparison Matrix during browser idle time once workspace loads.
+  useEffect(() => {
+    if (!project?.id) return;
+    const pid = project.id;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const run = () => {
+      prefetchApi(`/projects/${pid}/comparison-matrix`);
+      prefetchApi(`/projects/${pid}/title-deed`);
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(run, { timeout: 2500 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(run, 1200);
+    return () => window.clearTimeout(timer);
+  }, [project?.id]);
 
   useEffect(() => {
     if (!projectId) return;
@@ -209,7 +266,7 @@ export default function ProjectWorkspacePage() {
           : `Uploaded Master BOQ from "${file.name}".`,
         'success'
       );
-      await loadProject();
+      await loadProject(true);
       return true;
     } catch (err) {
       notify(formatAccessError(err, 'Failed to upload Master BOQ'), 'error');
@@ -263,7 +320,7 @@ export default function ProjectWorkspacePage() {
           );
         }
       }
-      await loadProject();
+      await loadProject(true);
       return true;
     } catch (err) {
       notify(formatAccessError(err, 'Failed to upload vendor quotation'), 'error');
@@ -297,7 +354,7 @@ export default function ProjectWorkspacePage() {
         `Smart Match complete across ${res?.processed_quotations ?? 0} quotation(s): ${res?.matched_items ?? 0} item(s) matched.`,
         'success'
       );
-      await loadProject();
+      await loadProject(true);
     } catch (err) {
       notify(formatAccessError(err, 'Bulk Smart Match failed'), 'error');
     } finally {
@@ -310,7 +367,7 @@ export default function ProjectWorkspacePage() {
     try {
       await apiRequest(`/quotations/${quotationId}`, { method: 'DELETE' });
       notify('Quotation removed.', 'success');
-      await loadProject();
+      await loadProject(true);
     } catch (err) {
       notify(formatAccessError(err, 'Failed to remove quotation'), 'error');
     } finally {
@@ -318,10 +375,35 @@ export default function ProjectWorkspacePage() {
     }
   };
 
-  if (loading) {
+  if (!project && loading) {
     return (
-      <main className="max-w-7xl mx-auto px-6 py-12 text-slate-400 text-sm">
-        {t('loading.project')}
+      <main className="max-w-7xl mx-auto px-6 py-8 space-y-8" aria-busy="true">
+        <div className="space-y-4 border-b border-slate-800 pb-6">
+          <div>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-200 transition"
+            >
+              &larr; Back to Tenders
+            </Link>
+          </div>
+          <div className="space-y-2 animate-pulse">
+            <div className="flex items-center gap-3">
+              <div className="h-5 w-28 rounded-md bg-slate-800" />
+              <div className="h-5 w-16 rounded-full bg-slate-800" />
+            </div>
+            <div className="h-7 w-72 rounded bg-slate-800" />
+            <div className="h-3.5 w-64 rounded bg-slate-800/80" />
+          </div>
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2 animate-pulse">
+          <div className="h-56 rounded-2xl border border-slate-800 bg-slate-900" />
+          <div className="h-56 rounded-2xl border border-slate-800 bg-slate-900" />
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2 animate-pulse">
+          <div className="h-44 rounded-2xl border border-slate-800 bg-slate-900" />
+          <div className="h-44 rounded-2xl border border-slate-800 bg-slate-900" />
+        </div>
       </main>
     );
   }
@@ -413,17 +495,21 @@ export default function ProjectWorkspacePage() {
           <div className="flex flex-wrap items-center gap-3">
             <TenderLifecycleControls
               project={project}
-              onUpdated={loadProject}
+              onUpdated={() => void loadProject(true)}
               onNotify={notify}
             />
             <Link
               href={`/title-deed-analysis/${project.id}`}
+              onMouseEnter={() => prefetchApi(`/projects/${project.id}/title-deed`)}
+              onFocus={() => prefetchApi(`/projects/${project.id}/title-deed`)}
               className="rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition"
             >
               {t('ws.tapuAnalysis')}
             </Link>
             <Link
               href={`/comparison-matrix/${project.id}`}
+              onMouseEnter={() => prefetchApi(`/projects/${project.id}/comparison-matrix`)}
+              onFocus={() => prefetchApi(`/projects/${project.id}/comparison-matrix`)}
               className="rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 transition"
             >
               {t('ws.openMatrix')}

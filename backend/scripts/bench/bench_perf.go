@@ -100,13 +100,17 @@ func main() {
 		{"GET /auth/me", owner, "/api/v1/auth/me"},
 		{"GET /projects", owner, "/api/v1/projects"},
 		{"GET /projects/:id", owner, fmt.Sprintf("/api/v1/projects/%d", perfProjID)},
+		{"GET /projects/:id?include=summary", owner, fmt.Sprintf("/api/v1/projects/%d?include=summary", perfProjID)},
 		{"GET /projects/feed", contractor, "/api/v1/projects/feed"},
 		{"GET /projects/unread-summary", owner, "/api/v1/projects/unread-summary"},
 		{"GET /notifications", owner, "/api/v1/notifications"},
 		{"GET /notifications/unread-count", owner, "/api/v1/notifications/unread-count"},
 		{"GET /projects/:id/quotations", owner, fmt.Sprintf("/api/v1/projects/%d/quotations", perfProjID)},
 		{"GET /projects/:id/comparison-matrix", owner, fmt.Sprintf("/api/v1/projects/%d/comparison-matrix", perfProjID)},
+		{"GET /quotations/:id", owner, fmt.Sprintf("/api/v1/quotations/%d", perfQuoteID)},
 		{"GET /quotations/:id/reconciliations", owner, fmt.Sprintf("/api/v1/quotations/%d/reconciliations", perfQuoteID)},
+		{"GET /review-queue", owner, "/api/v1/review-queue"},
+		{"GET /review-queue/summary", owner, "/api/v1/review-queue/summary"},
 		{"GET /chat/threads", owner, "/api/v1/chat/threads"},
 	}
 

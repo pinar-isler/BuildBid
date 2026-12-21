@@ -552,6 +552,7 @@ func UploadContractorInventoryCSV(c *fiber.Ctx) error {
 			"item_code", "item_name", "normalized_name", "description", "category", "unit", "stock_quantity", "unit_price", "currency", "is_available", "updated_at",
 		}),
 	}).CreateInBatches(&batch, 100).Error; err != nil {
+		log.Printf("UploadContractorInventoryCSV upsert failed for contractor %d (%d rows): %v", userID, len(batch), err)
 		return apperrors.Internal("Failed to import inventory CSV.", err)
 	}
 

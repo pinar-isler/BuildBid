@@ -6,14 +6,16 @@ import { useState } from 'react';
 import { ButtonSpinner } from '@/components/ui';
 import { LanguageToggle } from '@/components/ui/LanguageToggle';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
-import { apiRequest, invalidateApiCache } from '@/lib/api';
+import { apiRequest, setApiCacheUserScope } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
+import { useSession } from '@/lib/sessionContext';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080/api/v1';
 
 export default function LoginPage() {
   const router = useRouter();
   const { t } = useI18n();
+  const { refreshSession } = useSession();
   const [mode, setMode] = useState<'login' | 'change-password'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -52,13 +54,19 @@ export default function LoginPage() {
         }),
       });
 
-      const payload = await res.json();
+      const payload = await res.json().catch(() => null);
       if (!res.ok) {
-        setError(payload?.error?.message || 'Invalid email or password.');
+        setError(
+          payload?.error?.message ||
+            (res.status >= 500
+              ? `Authentication service returned HTTP ${res.status}. Please check that the backend server is running.`
+              : 'Invalid email or password.')
+        );
         return;
       }
 
-      invalidateApiCache();
+      setApiCacheUserScope(payload?.data?.id ?? null);
+      void refreshSession(true);
       const role = String(payload?.data?.role || 'LANDOWNER').toUpperCase();
       if (role === 'ADMIN') {
         router.push('/admin');

@@ -3,6 +3,7 @@ package handlers
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"buildbid/backend/internal/config"
@@ -225,7 +226,7 @@ func GetProjects(c *fiber.Ctx) error {
 
 // GetAvailableTendersFeed returns a newest-first summary feed of open landowner tenders without exposing bids or BOQ data.
 func GetAvailableTendersFeed(c *fiber.Ctx) error {
-	return getAvailableTendersFeedWithDB(config.DB, c)
+	return getAvailableTendersFeedWithDB(config.DB.WithContext(c.UserContext()), c)
 }
 
 func getAvailableTendersFeedWithDB(db *gorm.DB, c *fiber.Ctx) error {
@@ -356,14 +357,16 @@ func joinProjectWithDB(db *gorm.DB, c *fiber.Ctx, now time.Time) error {
 }
 
 // GetProjectByID retrieves a single tender project after verifying access rights.
+// Uses lightweight aggregated quotation statistics instead of nested QuotationItems/ReconciliationRecord preloads (PERF #2).
 func GetProjectByID(c *fiber.Ctx) error {
 	id, err := strconv.ParseUint(c.Params("id"), 10, 64)
 	if err != nil {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
+	db := config.DB.WithContext(c.UserContext())
 	userID, role := currentActor(c)
-	project, err := services.LoadProjectForUser(config.DB, userID, role, uint(id), services.AccessParticipantOrOwner)
+	project, err := services.LoadProjectForUser(db, userID, role, uint(id), services.AccessParticipantOrOwner)
 	if err != nil {
 		return err
 	}
@@ -384,26 +387,138 @@ func GetProjectByID(c *fiber.Ctx) error {
 		}, messages.MsgProjectRetrieved)
 	}
 
-	var full models.ProcurementProject
-	err = config.DB.WithContext(c.UserContext()).
-		Preload("MasterBOQItems", func(db *gorm.DB) *gorm.DB {
-			return db.Select("id, procurement_project_id, item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price").Order("id ASC")
-		}).
-		Preload("VendorQuotations", func(db *gorm.DB) *gorm.DB {
-			q := db.Select("id, procurement_project_id, contractor_id, submitted_by_user_id, submitted_by_role, submitted_by_username, quotation_id, vendor_name, total_quoted_amount, extraction_status, submission_date, created_at")
-			return applyQuotationSort(q, c.Query("sort"))
-		}).
-		Preload("VendorQuotations.QuotationItems", func(db *gorm.DB) *gorm.DB {
-			return db.Select("id, vendor_quotation_id")
-		}).
-		Preload("VendorQuotations.QuotationItems.ReconciliationRecord", func(db *gorm.DB) *gorm.DB {
-			return db.Select("id, quotation_item_id, match_status")
-		}).
-		First(&full, project.ID).Error
-	if err != nil {
-		return apperrors.NotFound(messages.ErrProjectNotFound)
+	includeMode := strings.ToLower(strings.TrimSpace(c.Query("include")))
+	summaryOnly := includeMode == "summary"
+
+	type aggregatedQuotationRow struct {
+		ID                   uint      `gorm:"column:id"`
+		ProcurementProjectID uint      `gorm:"column:procurement_project_id"`
+		ContractorID         *uint     `gorm:"column:contractor_id"`
+		SubmittedByUserID    *uint     `gorm:"column:submitted_by_user_id"`
+		SubmittedByRole      string    `gorm:"column:submitted_by_role"`
+		SubmittedByUsername  string    `gorm:"column:submitted_by_username"`
+		QuotationID          string    `gorm:"column:quotation_id"`
+		VendorName           string    `gorm:"column:vendor_name"`
+		Currency             string    `gorm:"column:currency"`
+		TotalQuotedAmount    int64     `gorm:"column:total_quoted_amount"`
+		ExtractionStatus     string    `gorm:"column:extraction_status"`
+		BidStatus            string    `gorm:"column:bid_status"`
+		SubmissionDate       time.Time `gorm:"column:submission_date"`
+		CreatedAt            time.Time `gorm:"column:created_at"`
+		ResolvedUsername     string    `gorm:"column:resolved_username"`
+		ResolvedLogoURL      string    `gorm:"column:resolved_logo_url"`
+		ItemCount            int       `gorm:"column:item_count"`
+		ReconciledCount      int       `gorm:"column:reconciled_count"`
+		MatchedCount         int       `gorm:"column:matched_count"`
+		PendingCount         int       `gorm:"column:pending_count"`
+		DiscardedCount       int       `gorm:"column:discarded_count"`
 	}
-	populateQuotationSubmitterNames(config.DB, full.VendorQuotations)
+
+	orderClause := "vq.created_at DESC, vq.id DESC"
+	switch strings.ToLower(strings.TrimSpace(c.Query("sort"))) {
+	case "oldest":
+		orderClause = "vq.created_at ASC, vq.id ASC"
+	case "name_asc":
+		orderClause = "LOWER(vq.vendor_name) ASC, vq.id DESC"
+	case "total_asc":
+		orderClause = "vq.total_quoted_amount ASC, vq.id DESC"
+	case "total_desc":
+		orderClause = "vq.total_quoted_amount DESC, vq.id DESC"
+	}
+
+	var boqItems []models.MasterBOQItem
+	var aggRows []aggregatedQuotationRow
+	var boqErr, quoteErr error
+
+	loadBOQ := func() {
+		if summaryOnly {
+			return
+		}
+		boqErr = db.
+			Select("id, procurement_project_id, item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price").
+			Where("procurement_project_id = ?", project.ID).
+			Order("id ASC").
+			Find(&boqItems).Error
+	}
+
+	loadAggQuotes := func() {
+		quoteErr = db.Table("vendor_quotations AS vq").
+			Select(`
+				vq.id, vq.procurement_project_id, vq.contractor_id, vq.submitted_by_user_id,
+				vq.submitted_by_role, vq.submitted_by_username, vq.quotation_id, vq.vendor_name,
+				vq.currency, vq.total_quoted_amount, vq.extraction_status, vq.bid_status,
+				vq.submission_date, vq.created_at,
+				COALESCE(NULLIF(TRIM(vq.submitted_by_username), ''), NULLIF(TRIM(u.full_name), ''), u.email, '') AS resolved_username,
+				COALESCE(u.company_logo_url, '') AS resolved_logo_url,
+				COUNT(qi.id) AS item_count,
+				COUNT(rr.id) AS reconciled_count,
+				COALESCE(SUM(CASE WHEN rr.match_status IN ('AutoMatched', 'HumanApproved', 'ManuallyOverridden') THEN 1 ELSE 0 END), 0) AS matched_count,
+				COALESCE(SUM(CASE WHEN rr.match_status = 'PendingReview' THEN 1 ELSE 0 END), 0) AS pending_count,
+				COALESCE(SUM(CASE WHEN rr.match_status = 'DiscardedOrUncataloged' THEN 1 ELSE 0 END), 0) AS discarded_count
+			`).
+			Joins("LEFT JOIN users AS u ON u.id = COALESCE(vq.submitted_by_user_id, vq.contractor_id) AND u.deleted_at IS NULL").
+			Joins("LEFT JOIN quotation_items AS qi ON qi.vendor_quotation_id = vq.id AND qi.deleted_at IS NULL").
+			Joins("LEFT JOIN reconciliation_records AS rr ON rr.quotation_item_id = qi.id AND rr.deleted_at IS NULL").
+			Where("vq.procurement_project_id = ? AND vq.deleted_at IS NULL AND COALESCE(UPPER(vq.bid_status), '') <> ?", project.ID, models.QuotationStatusWithdrawn).
+			Group("vq.id, u.full_name, u.email, u.company_logo_url").
+			Order(orderClause).
+			Scan(&aggRows).Error
+	}
+
+	if db.Dialector.Name() == "postgres" && !summaryOnly {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			loadBOQ()
+		}()
+		go func() {
+			defer wg.Done()
+			loadAggQuotes()
+		}()
+		wg.Wait()
+	} else {
+		loadBOQ()
+		loadAggQuotes()
+	}
+
+	if boqErr != nil || quoteErr != nil {
+		errToWrap := boqErr
+		if errToWrap == nil {
+			errToWrap = quoteErr
+		}
+		return apperrors.Internal("Failed to load project workspace data.", errToWrap)
+	}
+
+	quotations := make([]models.VendorQuotation, 0, len(aggRows))
+	for _, r := range aggRows {
+		quotations = append(quotations, models.VendorQuotation{
+			ID:                   r.ID,
+			ProcurementProjectID: r.ProcurementProjectID,
+			ContractorID:         r.ContractorID,
+			SubmittedByUserID:    r.SubmittedByUserID,
+			SubmittedByRole:      r.SubmittedByRole,
+			SubmittedByUsername:  r.ResolvedUsername,
+			VendorLogoURL:        r.ResolvedLogoURL,
+			QuotationID:          r.QuotationID,
+			VendorName:           r.VendorName,
+			Currency:             r.Currency,
+			TotalQuotedAmount:    r.TotalQuotedAmount,
+			ExtractionStatus:     r.ExtractionStatus,
+			BidStatus:            r.BidStatus,
+			SubmissionDate:       r.SubmissionDate,
+			CreatedAt:            r.CreatedAt,
+			ItemCount:            r.ItemCount,
+			ReconciledCount:      r.ReconciledCount,
+			MatchedCount:         r.MatchedCount,
+			PendingCount:         r.PendingCount,
+			DiscardedCount:       r.DiscardedCount,
+		})
+	}
+
+	full := *project
+	full.MasterBOQItems = boqItems
+	full.VendorQuotations = quotations
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, full, messages.MsgProjectRetrieved)
 }

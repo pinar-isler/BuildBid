@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -67,29 +68,69 @@ func MigrateContractorInventoryIdentity(db *gorm.DB) error {
 	if db == nil {
 		return nil
 	}
+	noPrep := db.Session(&gorm.Session{PrepareStmt: false})
 	if db.Dialector.Name() == "postgres" {
-		_ = db.Exec(`DROP INDEX IF EXISTS idx_contractor_inv_norm`).Error
+		_ = noPrep.Exec(`DROP INDEX IF EXISTS idx_contractor_inv_norm`).Error
 		// TEN-03: drop legacy unique index on (procurement_project_id, document_hash_sha256)
 		// so independent contractors uploading identical documents never collide.
-		_ = db.Exec(`DROP INDEX IF EXISTS idx_project_doc_hash`).Error
-		_ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_project_doc_hash ON vendor_quotations (procurement_project_id, document_hash_sha256)`).Error
+		_ = noPrep.Exec(`DROP INDEX IF EXISTS idx_project_doc_hash`).Error
+		_ = noPrep.Exec(`CREATE INDEX IF NOT EXISTS idx_project_doc_hash ON vendor_quotations (procurement_project_id, document_hash_sha256)`).Error
+
+		// Single set-based SQL backfill (fast on remote PostgreSQL / Supabase, handles collisions deterministically).
+		backfillSQL := `
+			WITH numbered AS (
+				SELECT id,
+					CASE
+						WHEN TRIM(COALESCE(item_code, '')) <> '' THEN 'code:' || LOWER(TRIM(item_code))
+						ELSE 'name:' || LOWER(TRIM(COALESCE(normalized_name, item_name, ''))) || '|u:' || LOWER(TRIM(COALESCE(unit, '')))
+					END AS base_key,
+					ROW_NUMBER() OVER (
+						PARTITION BY contractor_id,
+							CASE
+								WHEN TRIM(COALESCE(item_code, '')) <> '' THEN 'code:' || LOWER(TRIM(item_code))
+								ELSE 'name:' || LOWER(TRIM(COALESCE(normalized_name, item_name, ''))) || '|u:' || LOWER(TRIM(COALESCE(unit, '')))
+							END
+						ORDER BY id
+					) AS rn
+				FROM contractor_inventory_items
+				WHERE identity_key = '' OR identity_key IS NULL
+			)
+			UPDATE contractor_inventory_items c
+			SET identity_key = CASE WHEN n.rn = 1 THEN n.base_key ELSE n.base_key || '|id:' || n.id::text END
+			FROM numbered n
+			WHERE c.id = n.id`
+		if err := noPrep.Exec(backfillSQL).Error; err != nil {
+			log.Printf("Warning: identity_key backfill failed: %v", err)
+			return err
+		}
+		if err := noPrep.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_contractor_inv_identity ON contractor_inventory_items (contractor_id, identity_key)`).Error; err != nil {
+			log.Printf("Warning: could not create idx_contractor_inv_identity: %v", err)
+			return err
+		}
+		return nil
 	}
+
 	var legacy []models.ContractorInventoryItem
 	if err := db.Where("identity_key = '' OR identity_key IS NULL").Find(&legacy).Error; err != nil {
 		return err
 	}
+	seen := make(map[string]struct{}, len(legacy))
 	for _, it := range legacy {
 		key := "name:" + strings.TrimSpace(it.NormalizedName) + "|u:" + strings.ToLower(strings.TrimSpace(it.Unit))
 		if code := strings.ToLower(strings.TrimSpace(it.ItemCode)); code != "" {
 			key = "code:" + code
 		}
+		scoped := fmt.Sprintf("%d|%s", it.ContractorID, key)
+		if _, dup := seen[scoped]; dup {
+			key = fmt.Sprintf("%s|id:%d", key, it.ID)
+		}
+		seen[fmt.Sprintf("%d|%s", it.ContractorID, key)] = struct{}{}
 		if err := db.Model(&models.ContractorInventoryItem{}).
 			Where("id = ?", it.ID).
 			Update("identity_key", key).Error; err != nil {
-			// Fallback to include row ID on pre-existing collision so no data is ever lost.
 			_ = db.Model(&models.ContractorInventoryItem{}).
 				Where("id = ?", it.ID).
-				Update("identity_key", key+"|id:"+strings.TrimSpace(time.Now().UTC().Format("150405"))).Error
+				Update("identity_key", fmt.Sprintf("%s|id:%d", key, it.ID)).Error
 		}
 	}
 	return nil
@@ -160,11 +201,23 @@ func ConnectDatabase() {
 
 	skipMigrations := strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_STARTUP_MIGRATIONS")), "true")
 	if skipMigrations {
-		if err := EnsureRemediationSchema(db); err != nil {
-			log.Printf("Warning: fast remediation schema check failed: %v", err)
+		var alreadyReady bool
+		if db.Dialector.Name() == "postgres" {
+			_ = db.Session(&gorm.Session{PrepareStmt: false}).Raw(`
+				SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_schema = CURRENT_SCHEMA() AND table_name = 'title_deed_revisions')
+				   AND EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname = CURRENT_SCHEMA() AND indexname = 'idx_contractor_inv_identity')
+			`).Scan(&alreadyReady).Error
+		}
+		if !alreadyReady {
+			if err := EnsureRemediationSchema(db); err != nil {
+				log.Printf("Warning: fast remediation schema check failed: %v", err)
+			}
+			if err := MigrateContractorInventoryIdentity(db); err != nil {
+				log.Printf("Warning: contractor inventory identity migration failed: %v", err)
+			}
 		}
 		DB = db
-		log.Println("Database connected (SKIP_STARTUP_MIGRATIONS=true; applied fast idempotent schema guards)")
+		log.Println("Database connected (SKIP_STARTUP_MIGRATIONS=true)")
 		return
 	}
 

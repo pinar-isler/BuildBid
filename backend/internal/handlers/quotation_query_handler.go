@@ -214,7 +214,7 @@ func GetQuotationsByProject(c *fiber.Ctx) error {
 	return c.JSON(quotations)
 }
 
-// GetQuotationByID returns a single quotation with its items and reconciliation records.
+// GetQuotationByID returns a single quotation with its items, reconciliation records, and matched BOQ metadata in 2 bounded queries (PERF #7).
 func GetQuotationByID(c *fiber.Ctx) error {
 	idParam := c.Params("id")
 	id, err := strconv.ParseUint(idParam, 10, 64)
@@ -222,14 +222,15 @@ func GetQuotationByID(c *fiber.Ctx) error {
 		return apperrors.BadRequest(messages.ErrInvalidID)
 	}
 
+	db := config.DB.WithContext(c.UserContext())
+	userID, role := currentActor(c)
+
 	var quotation models.VendorQuotation
-	if err := config.DB.Preload("QuotationItems.ReconciliationRecord").
-		First(&quotation, uint(id)).Error; err != nil {
+	if err := db.First(&quotation, uint(id)).Error; err != nil {
 		return apperrors.NotFound(messages.ErrQuotationNotFound)
 	}
 
-	userID, role := currentActor(c)
-	if _, err := services.LoadProjectForUser(config.DB, userID, role, quotation.ProcurementProjectID, services.AccessParticipantOrOwner); err != nil {
+	if _, err := services.LoadProjectForUser(db, userID, role, quotation.ProcurementProjectID, services.AccessParticipantOrOwner); err != nil {
 		return err
 	}
 
@@ -243,6 +244,76 @@ func GetQuotationByID(c *fiber.Ctx) error {
 		if !isOwnerByUser && !isLegacyMatchByCompany {
 			return apperrors.New(fiber.StatusForbidden, apperrors.CodeAuthForbidden, messages.ErrForbidden)
 		}
+	}
+
+	type joinedItem struct {
+		ID                 uint    `gorm:"column:id"`
+		VendorQuotationID  uint    `gorm:"column:vendor_quotation_id"`
+		QuoteItemID        string  `gorm:"column:quote_item_id"`
+		RawDescription     string  `gorm:"column:raw_description"`
+		Quantity           float64 `gorm:"column:quantity"`
+		UnitOfMeasure      string  `gorm:"column:unit_of_measure"`
+		QuotedUnitPrice    int64   `gorm:"column:quoted_unit_price"`
+		IsTaxIncluded      bool    `gorm:"column:is_tax_included"`
+		RecID              *uint   `gorm:"column:rec_id"`
+		ReconciliationID   string  `gorm:"column:reconciliation_id"`
+		MasterBOQItemID    *uint   `gorm:"column:master_boq_item_id"`
+		ConfidenceScore    float64 `gorm:"column:confidence_score"`
+		MatchStatus        string  `gorm:"column:match_status"`
+		IsHumanVerified    bool    `gorm:"column:is_human_verified"`
+		RecQuotationItemID uint    `gorm:"column:rec_quotation_item_id"`
+		MatchedBOQCode     string  `gorm:"column:matched_boq_code"`
+		MatchedBOQDesc     string  `gorm:"column:matched_boq_description"`
+		MatchedBOQUnit     string  `gorm:"column:matched_boq_unit"`
+	}
+	var rows []joinedItem
+	if err := db.Table("quotation_items AS qi").
+		Select(`qi.id, qi.vendor_quotation_id, qi.quote_item_id, qi.raw_description, qi.quantity, qi.unit_of_measure, qi.quoted_unit_price, qi.is_tax_included,
+			rr.id AS rec_id, rr.reconciliation_id, rr.master_boq_item_id, rr.confidence_score, rr.match_status, rr.is_human_verified, rr.quotation_item_id AS rec_quotation_item_id,
+			COALESCE(mb.item_code, '') AS matched_boq_code, COALESCE(mb.description, '') AS matched_boq_description, COALESCE(mb.unit_of_measure, '') AS matched_boq_unit`).
+		Joins("LEFT JOIN reconciliation_records AS rr ON rr.quotation_item_id = qi.id AND rr.deleted_at IS NULL").
+		Joins("LEFT JOIN master_boq_items AS mb ON mb.id = rr.master_boq_item_id AND mb.deleted_at IS NULL").
+		Where("qi.vendor_quotation_id = ? AND qi.deleted_at IS NULL", quotation.ID).
+		Order("qi.id ASC").
+		Scan(&rows).Error; err != nil {
+		return apperrors.Internal("Failed to load quotation items.", err)
+	}
+	quotation.QuotationItems = make([]models.QuotationItem, 0, len(rows))
+	for _, r := range rows {
+		item := models.QuotationItem{
+			ID:                r.ID,
+			VendorQuotationID: r.VendorQuotationID,
+			QuoteItemID:       r.QuoteItemID,
+			RawDescription:    r.RawDescription,
+			Quantity:          r.Quantity,
+			UnitOfMeasure:     r.UnitOfMeasure,
+			QuotedUnitPrice:   r.QuotedUnitPrice,
+			IsTaxIncluded:     r.IsTaxIncluded,
+		}
+		if r.RecID != nil {
+			var boqID uint
+			if r.MasterBOQItemID != nil {
+				boqID = *r.MasterBOQItemID
+			}
+			// Contractors never see landowner Master BOQ descriptions/codes.
+			boqCode, boqDesc, boqUnit := r.MatchedBOQCode, r.MatchedBOQDesc, r.MatchedBOQUnit
+			if role == models.RoleContractor {
+				boqCode, boqDesc, boqUnit = "", "", ""
+			}
+			item.ReconciliationRecord = &models.ReconciliationRecord{
+				ID:                    *r.RecID,
+				ReconciliationID:      r.ReconciliationID,
+				QuotationItemID:       r.RecQuotationItemID,
+				MasterBOQItemID:       boqID,
+				ConfidenceScore:       r.ConfidenceScore,
+				MatchStatus:           r.MatchStatus,
+				IsHumanVerified:       r.IsHumanVerified,
+				MatchedBOQCode:        boqCode,
+				MatchedBOQDescription: boqDesc,
+				MatchedBOQUnit:        boqUnit,
+			}
+		}
+		quotation.QuotationItems = append(quotation.QuotationItems, item)
 	}
 
 	return c.JSON(quotation)

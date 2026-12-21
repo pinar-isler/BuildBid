@@ -31,12 +31,13 @@ func GetReconciliationsByQuotation(c *fiber.Ctx) error {
 	userID, role := currentActor(c)
 
 	// Query 1: Load quotation and verify ownership/admin in one query.
+	db := config.DB.WithContext(c.UserContext())
 	type quotationWithOwner struct {
 		models.VendorQuotation
 		ProjectOwnerID *uint `gorm:"column:project_owner_id"`
 	}
 	var qRow quotationWithOwner
-	if err := config.DB.Table("vendor_quotations AS vq").
+	if err := db.Table("vendor_quotations AS vq").
 		Select("vq.*, p.owner_id AS project_owner_id").
 		Joins("JOIN procurement_projects AS p ON p.id = vq.procurement_project_id AND p.deleted_at IS NULL").
 		Where("vq.id = ? AND vq.deleted_at IS NULL", uint(quotationID)).
@@ -53,7 +54,7 @@ func GetReconciliationsByQuotation(c *fiber.Ctx) error {
 	}
 	quotation := qRow.VendorQuotation
 
-	// Query 2: Load quotation items and their reconciliation records in a single LEFT JOIN.
+	// Query 2: Load quotation items, reconciliation records, and matched BOQ labels in a single LEFT JOIN (PERF #7).
 	type itemWithRec struct {
 		ID                 uint    `gorm:"column:id"`
 		VendorQuotationID  uint    `gorm:"column:vendor_quotation_id"`
@@ -70,12 +71,17 @@ func GetReconciliationsByQuotation(c *fiber.Ctx) error {
 		MatchStatus        string  `gorm:"column:match_status"`
 		IsHumanVerified    bool    `gorm:"column:is_human_verified"`
 		RecQuotationItemID uint    `gorm:"column:rec_quotation_item_id"`
+		MatchedBOQCode     string  `gorm:"column:matched_boq_code"`
+		MatchedBOQDesc     string  `gorm:"column:matched_boq_description"`
+		MatchedBOQUnit     string  `gorm:"column:matched_boq_unit"`
 	}
 	var joined []itemWithRec
-	if err := config.DB.Table("quotation_items AS qi").
+	if err := db.Table("quotation_items AS qi").
 		Select(`qi.id, qi.vendor_quotation_id, qi.quote_item_id, qi.raw_description, qi.quantity, qi.unit_of_measure, qi.quoted_unit_price, qi.is_tax_included,
-			rr.id AS rec_id, rr.reconciliation_id, rr.master_boq_item_id, rr.confidence_score, rr.match_status, rr.is_human_verified, rr.quotation_item_id AS rec_quotation_item_id`).
+			rr.id AS rec_id, rr.reconciliation_id, rr.master_boq_item_id, rr.confidence_score, rr.match_status, rr.is_human_verified, rr.quotation_item_id AS rec_quotation_item_id,
+			COALESCE(mb.item_code, '') AS matched_boq_code, COALESCE(mb.description, '') AS matched_boq_description, COALESCE(mb.unit_of_measure, '') AS matched_boq_unit`).
 		Joins("LEFT JOIN reconciliation_records AS rr ON rr.quotation_item_id = qi.id AND rr.deleted_at IS NULL").
+		Joins("LEFT JOIN master_boq_items AS mb ON mb.id = rr.master_boq_item_id AND mb.deleted_at IS NULL").
 		Where("qi.vendor_quotation_id = ? AND qi.deleted_at IS NULL", quotation.ID).
 		Order("qi.id ASC").
 		Scan(&joined).Error; err != nil {
@@ -99,22 +105,28 @@ func GetReconciliationsByQuotation(c *fiber.Ctx) error {
 				boqID = *r.MasterBOQItemID
 			}
 			item.ReconciliationRecord = &models.ReconciliationRecord{
-				ID:               *r.RecID,
-				ReconciliationID: r.ReconciliationID,
-				QuotationItemID:  r.RecQuotationItemID,
-				MasterBOQItemID:  boqID,
-				ConfidenceScore:  r.ConfidenceScore,
-				MatchStatus:      r.MatchStatus,
-				IsHumanVerified:  r.IsHumanVerified,
+				ID:                    *r.RecID,
+				ReconciliationID:      r.ReconciliationID,
+				QuotationItemID:       r.RecQuotationItemID,
+				MasterBOQItemID:       boqID,
+				ConfidenceScore:       r.ConfidenceScore,
+				MatchStatus:           r.MatchStatus,
+				IsHumanVerified:       r.IsHumanVerified,
+				MatchedBOQCode:        r.MatchedBOQCode,
+				MatchedBOQDescription: r.MatchedBOQDesc,
+				MatchedBOQUnit:        r.MatchedBOQUnit,
 			}
 		}
 		quotation.QuotationItems = append(quotation.QuotationItems, item)
 	}
 
-	// Query 3: Load Master BOQ items for the project.
+	// Query 3: Load Master BOQ items for the project (skippable via ?include_boq=false).
 	var boqItems []models.MasterBOQItem
-	if err := config.DB.Where("procurement_project_id = ?", quotation.ProcurementProjectID).Order("id ASC").Find(&boqItems).Error; err != nil {
-		return apperrors.Internal(messages.ErrReconcileFailed, err)
+	if !strings.EqualFold(strings.TrimSpace(c.Query("include_boq")), "false") {
+		if err := db.Select("id, procurement_project_id, item_code, description, unit_of_measure, estimated_quantity, estimated_unit_price").
+			Where("procurement_project_id = ?", quotation.ProcurementProjectID).Order("id ASC").Find(&boqItems).Error; err != nil {
+			return apperrors.Internal(messages.ErrReconcileFailed, err)
+		}
 	}
 
 	return apperrors.WriteSuccess(c, fiber.StatusOK, fiber.Map{
