@@ -115,12 +115,14 @@ var (
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
 		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: 20 * time.Second,
+		ResponseHeaderTimeout: 65 * time.Second,
 		IdleConnTimeout:       60 * time.Second,
 		MaxIdleConns:          50,
 		MaxIdleConnsPerHost:   20,
 	}
 	tcknDigitsRe = regexp.MustCompile(`\b[1-9][0-9]{10}\b`)
+	// Limit concurrent outbound AI calls to 2 to avoid Gemini/OpenAI burst 429 rate limits during batch uploads.
+	aiCallSem = make(chan struct{}, 2)
 )
 
 // MigrateExtractionCache creates the extraction cache table at startup.
@@ -129,6 +131,9 @@ func MigrateExtractionCache(db *gorm.DB) {
 		return
 	}
 	cacheMigrateOnce.Do(func() {
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("SKIP_STARTUP_MIGRATIONS")), "true") {
+			return
+		}
 		_ = db.AutoMigrate(&ExtractionCacheEntry{})
 	})
 }
@@ -254,8 +259,11 @@ func buildConfiguredPipeline() (*extraction.Pipeline, string, error) {
 
 	makeProvider := func(name, model string) (extraction.Provider, error) {
 		opts := providers.Options{
-			Model:     model,
-			LookupEnv: os.LookupEnv,
+			Model:       model,
+			Timeout:     60 * time.Second,
+			MaxRetries:  3,
+			BackoffBase: 2 * time.Second,
+			LookupEnv:   os.LookupEnv,
 		}
 		switch name {
 		case "gemini":
@@ -319,7 +327,7 @@ func sanitizeExtractionResult(kind extraction.Kind, res *extraction.Result) {
 func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind extraction.Kind) (extraction.Result, error) {
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
+		ctx, cancel = context.WithTimeout(ctx, 95*time.Second)
 		defer cancel()
 	}
 	ensureCacheTable()
@@ -368,10 +376,35 @@ func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind 
 	}
 	_ = tmpFile.Close()
 
-	res := pipeline.Run(ctx, tmpPath, kind)
+	// Acquire global AI concurrency slot so parallel batch uploads don't trigger provider burst 429s.
+	select {
+	case aiCallSem <- struct{}{}:
+		defer func() { <-aiCallSem }()
+	case <-ctx.Done():
+		return extraction.Result{}, ctx.Err()
+	}
+
+	var res extraction.Result
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(2 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return res, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		res = pipeline.Run(ctx, tmpPath, kind)
+		if res.Status != extraction.Failed {
+			break
+		}
+		errSummary := formatExtractionErrors(res.Errors)
+		log.Printf("[AI_EXTRACT] attempt %d failed (kind=%s, model=%s, sha=%s): %s", attempt+1, kind, usedModel, docHash[:8], errSummary)
+	}
 	if res.Status == extraction.Failed {
 		if len(res.Errors) > 0 {
-			return res, errors.New(res.Errors[0].Message)
+			return res, errors.New(formatExtractionErrors(res.Errors))
 		}
 		return res, errors.New("document extraction failed")
 	}
@@ -399,6 +432,23 @@ func runCachedExtraction(ctx context.Context, rawBytes []byte, ext string, kind 
 	}
 
 	return res, nil
+}
+
+func formatExtractionErrors(errs []extraction.ExtractionError) string {
+	if len(errs) == 0 {
+		return "document extraction failed"
+	}
+	parts := make([]string, 0, len(errs))
+	for _, e := range errs {
+		if e.Pointer != "" {
+			parts = append(parts, fmt.Sprintf("[%s @ %s] %s", e.Code, e.Pointer, e.Message))
+		} else if e.Code != "" {
+			parts = append(parts, fmt.Sprintf("[%s] %s", e.Code, e.Message))
+		} else {
+			parts = append(parts, e.Message)
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 // ExtractQuotationDocument runs multimodal AI extraction + validation on PDF/PNG/JPEG quotes.

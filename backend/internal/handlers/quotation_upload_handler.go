@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultMaxQuotationsPerContractor = 10
-	defaultUploadMaxBytes             = 10 * 1024 * 1024
+	defaultUploadMaxBytes             = 25 * 1024 * 1024
 	defaultMaxBatchFiles              = 20
 )
 
@@ -237,7 +237,7 @@ func processSingleQuotationUpload(
 		extracted, aiErr := services.ExtractQuotationDocument(ctx, validated.Bytes, ext)
 		if aiErr != nil {
 			_ = os.Remove(storedPath)
-			log.Printf("quotation extraction failed for project %d: %v", project.ID, aiErr)
+			log.Printf("quotation extraction failed for project %d file %s: %v", project.ID, validated.SanitizedName, aiErr)
 			return nil, apperrors.New(fiber.StatusBadGateway, apperrors.CodeExtractionFailed, "Document extraction provider failed. Please try again later or upload a CSV quotation.").Wrap(aiErr)
 		}
 		if vendorName == "" {
@@ -320,13 +320,14 @@ func processSingleQuotationUpload(
 		if role == models.RoleContractor {
 			qidSuffix = fmt.Sprintf("%s-U%d", fileHash[:8], userID)
 		}
+		qidBase := fmt.Sprintf("QUO-P%d-%s", project.ID, qidSuffix)
 		createdQuotation = models.VendorQuotation{
 			ProcurementProjectID:      project.ID,
 			ContractorID:              contractorID,
 			SubmittedByUserID:         &submitterID,
 			SubmittedByRole:           role,
 			SubmittedByUsername:       submitterUsername,
-			QuotationID:               fmt.Sprintf("QUO-P%d-%s", project.ID, qidSuffix),
+			QuotationID:               uniqueQuotationCode(tx, qidBase),
 			VendorName:                services.NeutralizeSpreadsheetCell(vendorName),
 			DocumentHashSHA256:        fileHash,
 			StoredFilePath:            storedPath,
@@ -375,6 +376,7 @@ func processSingleQuotationUpload(
 		if appErr, ok := txErr.(*apperrors.AppError); ok {
 			return nil, appErr
 		}
+		log.Printf("quotation save failed for project %d file %s: %v", project.ID, validated.SanitizedName, txErr)
 		return nil, apperrors.Internal("Failed to save uploaded vendor quotation", txErr)
 	}
 	services.InvalidateMatrixCache(project.ID)

@@ -6,6 +6,7 @@
 .env
 .env.*
 !.env.example
+!.env.local.example
 *.pem
 *.key
 
@@ -19,6 +20,8 @@ backend/tmp/
 *.dylib
 *.test
 *.out
+*.coverprofile
+coverage.out
 vendor/
 
 # --- Database & Local Storage (SQLite / PostgreSQL volumes) ---
@@ -32,19 +35,24 @@ buildbid.db
 postgres-data/
 pgdata/
 
-# --- Temporary Uploads & Processing Cache (Test files, PDFs, Excel) ---
+# --- Temporary Uploads & Processing Cache ---
 backend/uploads/
 backend/temp/
 *.log
-.vscode/
 
-# --- Frontend Dependencies & Production Builds ---
+# --- Frontend Dependencies, Build Artifacts & Generated Files ---
 frontend/node_modules/
+frontend/.next/
+frontend/out/
 frontend/build/
 frontend/dist/
 frontend/.pnp
 frontend/.pnp.js
 frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+frontend/AGENTS.md
+AGENTS.md
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -61,11 +69,7 @@ desktop.ini
 
 # --- IDEs & Tools ---
 .idea/
+.vscode/
 *.swp
 *.swo
 *~
-.vscode/*
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json

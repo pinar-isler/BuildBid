@@ -206,7 +206,7 @@ func CreateQuotation(c *fiber.Ctx) error {
 			SubmittedByUserID:         &submitterID,
 			SubmittedByRole:           role,
 			SubmittedByUsername:       submitterUsername,
-			QuotationID:               fmt.Sprintf("QUO-P%d-%s-U%d", project.ID, fileHash[:8], userID),
+			QuotationID:               uniqueQuotationCode(tx, fmt.Sprintf("QUO-P%d-%s-U%d", project.ID, fileHash[:8], userID)),
 			VendorName:                services.NeutralizeSpreadsheetCell(vendorName),
 			Currency:                  currency,
 			TaxRatePct:                req.TaxRatePct,

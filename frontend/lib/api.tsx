@@ -260,6 +260,25 @@ function extractErrorMessage(raw: string, status: number): string {
   }
 }
 
+let handlingUnauthorized = false;
+
+function handleUnauthorizedResponse(path: string) {
+  setApiCacheUserScope(null);
+  if (typeof window === 'undefined' || handlingUnauthorized) return;
+  const p = window.location.pathname || '';
+  if (p.startsWith('/login') || p.startsWith('/signup') || p.startsWith('/forgot-password')) {
+    return;
+  }
+  if (path.startsWith('/auth/')) return;
+  handlingUnauthorized = true;
+  // Clear any stale cookie before navigating to /login?expired=1 so proxy.ts never bounces back.
+  void fetch(`${API_BASE}/auth/logout`, { method: 'POST', credentials: 'include' })
+    .catch(() => {})
+    .finally(() => {
+      window.location.replace('/login?expired=1');
+    });
+}
+
 export type ApiError = Error & { status?: number };
 
 export interface ApiRequestOptions extends RequestInit {
@@ -294,7 +313,7 @@ export async function apiRequest<T>(path: string, options?: ApiRequestOptions): 
 
     if (!res.ok) {
       if (res.status === 401) {
-        setApiCacheUserScope(null);
+        handleUnauthorizedResponse(normPath);
       }
       const raw = await res.text();
       const err = new Error(extractErrorMessage(raw, res.status)) as ApiError;
@@ -437,7 +456,7 @@ export async function apiRequest<T>(path: string, options?: ApiRequestOptions): 
 
   if (!res.ok) {
     if (res.status === 401) {
-      setApiCacheUserScope(null);
+      handleUnauthorizedResponse(normPath);
     }
     const raw = await res.text();
     const err = new Error(extractErrorMessage(raw, res.status)) as ApiError;
@@ -512,7 +531,7 @@ export async function apiRequestList<T>(
     });
     if (!res.ok) {
       if (res.status === 401) {
-        setApiCacheUserScope(null);
+        handleUnauthorizedResponse(normPath);
       }
       const raw = await res.text();
       const err = new Error(extractErrorMessage(raw, res.status)) as ApiError;

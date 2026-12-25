@@ -242,7 +242,7 @@ export default function TitleDeedAnalysisPage() {
         );
       })()}
 
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
         <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-[11px] uppercase text-slate-400">{t('tapu.cityDistrict')}</p>
           <p className="text-base font-bold text-white mt-1">
@@ -272,10 +272,6 @@ export default function TitleDeedAnalysisPage() {
           <p className="text-base font-bold text-emerald-400 mt-1">
             {record ? `${Number(record.total_area_m2).toLocaleString()} m²` : '-'}
           </p>
-        </div>
-        <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-[11px] uppercase text-slate-400">{t('tapu.projectRef')}</p>
-          <p className="text-base font-bold text-blue-400 mt-1">{projectId}</p>
         </div>
       </div>
 

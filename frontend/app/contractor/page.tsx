@@ -12,6 +12,7 @@ import {
   apiRequestList,
   getCachedApiData,
   getCachedApiList,
+  invalidateApiCache,
   prefetchApi,
 } from '@/lib/api';
 import { uploadQuotationBatch } from '@/lib/uploadQuotations';
@@ -81,6 +82,7 @@ export default function ContractorPortalPage() {
 
   const [feed, setFeed] = useState<TenderSummary[]>([]);
   const [feedLoading, setFeedLoading] = useState(true);
+  const [feedRefreshing, setFeedRefreshing] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState('');
   const [newFeedIds, setNewFeedIds] = useState<number[]>([]);
@@ -122,8 +124,8 @@ export default function ContractorPortalPage() {
     setToast({ message, variant });
   };
 
-  const loadJoinedTenders = useCallback(async () => {
-    const cached = getCachedApiData<Record<string, unknown>[]>('/projects');
+  const loadJoinedTenders = useCallback(async (force = false) => {
+    const cached = !force ? getCachedApiData<Record<string, unknown>[]>('/projects') : null;
     if (cached && Array.isArray(cached.data)) {
       const normalized = cached.data.map((item, idx) => ({
         ...normalizeTender(item, idx),
@@ -136,6 +138,7 @@ export default function ContractorPortalPage() {
     }
     try {
       const listRaw = await apiRequest<Record<string, unknown>[]>('/projects', {
+        forceRefresh: force,
         onRevalidated: (fresh) => {
           if (Array.isArray(fresh)) {
             const normalized = (fresh as Record<string, unknown>[]).map((item, idx) => ({
@@ -223,8 +226,12 @@ export default function ContractorPortalPage() {
     await loadInventory(inventoryPage, inventorySearch, true);
   };
 
-  const loadFeed = useCallback(async (force = false) => {
+  const loadFeed = useCallback(async (force = false, showRefreshing = false) => {
     const path = '/projects/feed?limit=50';
+    if (showRefreshing) {
+      setFeedRefreshing(true);
+      invalidateApiCache('/projects/feed');
+    }
     const cached = !force ? getCachedApiData<Record<string, unknown>[]>(path) : null;
     if (cached && Array.isArray(cached.data)) {
       setFeed(cached.data.map(normalizeTender));
@@ -262,6 +269,9 @@ export default function ContractorPortalPage() {
       setFeedError(formatAccessError(err, 'Unable to load live tender feed.'));
     } finally {
       setFeedLoading(false);
+      if (showRefreshing) {
+        setFeedRefreshing(false);
+      }
     }
   }, []);
 
@@ -390,12 +400,15 @@ export default function ContractorPortalPage() {
         <LiveTenderFeed
           feed={feed}
           feedLoading={feedLoading}
+          refreshing={feedRefreshing}
           feedError={feedError}
           lastUpdated={lastUpdated}
           selectedTenderId={selectedTender?.id}
           newFeedIds={newFeedIds}
           joiningId={joiningId}
-          onRefresh={() => void loadFeed(true)}
+          onRefresh={() => {
+            void Promise.all([loadFeed(true, true), loadJoinedTenders(true)]);
+          }}
           onSelectTender={(t) => void joinAndSelectTender(t)}
         />
 

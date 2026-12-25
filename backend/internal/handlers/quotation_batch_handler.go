@@ -72,7 +72,7 @@ func uploadQuotationBatchWithDB(db *gorm.DB, c *fiber.Ctx) error {
 		strings.EqualFold(strings.TrimSpace(c.Query("enforce_inventory")), "true")
 
 	results := make([]BatchQuotationFileResult, len(files))
-	maxWorkers := 3
+	maxWorkers := 2
 	if db.Dialector != nil && db.Dialector.Name() == "sqlite" {
 		maxWorkers = 1
 	}

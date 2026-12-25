@@ -250,7 +250,7 @@ func SubmitBidDraft(c *fiber.Ctx) error {
 			SubmittedByUserID:         &cid,
 			SubmittedByRole:           role,
 			SubmittedByUsername:       submitterName,
-			QuotationID:               fmt.Sprintf("QUO-P%d-%s-U%d", project.ID, docHash[:8], userID),
+			QuotationID:               uniqueQuotationCode(tx, fmt.Sprintf("QUO-P%d-%s-U%d", project.ID, docHash[:8], userID)),
 			VendorName:                services.NeutralizeSpreadsheetCell(vendorName),
 			Currency:                  draftCurrency,
 			DocumentHashSHA256:        docHash,

@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -16,6 +19,24 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// uniqueQuotationCode guarantees a unique quotation_id across active, withdrawn, and soft-deleted rows
+// so re-uploading a previously deleted or withdrawn quotation document never fails with a unique constraint error.
+func uniqueQuotationCode(tx *gorm.DB, baseCode string) string {
+	candidate := baseCode
+	for attempt := 0; attempt < 6; attempt++ {
+		var count int64
+		if err := tx.Unscoped().Model(&models.VendorQuotation{}).
+			Where("quotation_id = ?", candidate).
+			Count(&count).Error; err != nil || count == 0 {
+			return candidate
+		}
+		var rnd [3]byte
+		_, _ = rand.Read(rnd[:])
+		candidate = fmt.Sprintf("%s-%s", baseCode, hex.EncodeToString(rnd[:]))
+	}
+	return fmt.Sprintf("%s-%d", baseCode, time.Now().UTC().UnixNano()%1_000_000)
+}
 
 func enforceTenderAcceptsSubmissions(project *models.ProcurementProject, now time.Time) *apperrors.AppError {
 	ok, code := services.TenderAcceptsSubmissions(project, now)
@@ -140,22 +161,29 @@ func autoReconcileOwnerQuotationInTx(
 		return 0, err
 	}
 
-	reconciledCount := 0
-	recByItemID := make(map[uint]*models.ReconciliationRecord, len(records))
+	toSave := make([]models.ReconciliationRecord, 0, len(records))
 	for i := range records {
 		if records[i].IsHumanVerified || humanVerified[records[i].QuotationItemID] {
 			continue
 		}
+		toSave = append(toSave, records[i])
+	}
+
+	if len(toSave) > 0 {
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "quotation_item_id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"master_boq_item_id", "reconciliation_id", "confidence_score", "match_status", "is_human_verified", "deleted_at"}),
-		}).Create(&records[i]).Error; err != nil {
+		}).CreateInBatches(&toSave, 100).Error; err != nil {
 			return 0, err
 		}
-		recCopy := records[i]
-		recByItemID[records[i].QuotationItemID] = &recCopy
-		reconciledCount++
 	}
+
+	recByItemID := make(map[uint]*models.ReconciliationRecord, len(toSave))
+	for i := range toSave {
+		recCopy := toSave[i]
+		recByItemID[toSave[i].QuotationItemID] = &recCopy
+	}
+	reconciledCount := len(toSave)
 
 	for i := range quotation.QuotationItems {
 		if rec, ok := recByItemID[quotation.QuotationItems[i].ID]; ok {

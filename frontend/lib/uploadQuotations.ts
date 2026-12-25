@@ -1,7 +1,7 @@
 import { apiRequest } from '@/lib/api';
 
 const SAFE_PROXY_BATCH_BYTES = 4 * 1024 * 1024;
-const MAX_PARALLEL_UPLOADS = 3;
+const MAX_PARALLEL_UPLOADS = 2;
 
 export interface BatchUploadItemResult {
   filename: string;

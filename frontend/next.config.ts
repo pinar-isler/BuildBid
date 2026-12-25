@@ -8,11 +8,6 @@ const nextConfig: NextConfig = {
   experimental: {
     proxyTimeout: 120_000,
   },
-  allowedDevOrigins: [
-    "http://192.168.1.113:3000",
-    "http://10.50.0.25:3000",
-    "https://zv9139j6-3000.euw.devtunnels.ms",
-  ],
   async rewrites() {
     const backendBase = (process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8080").replace(/\/$/, "");
     return [

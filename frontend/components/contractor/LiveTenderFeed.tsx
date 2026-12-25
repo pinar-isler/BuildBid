@@ -10,6 +10,7 @@ import type { TenderSummary } from '@/lib/types';
 interface LiveTenderFeedProps {
   feed: TenderSummary[];
   feedLoading: boolean;
+  refreshing?: boolean;
   feedError: string | null;
   lastUpdated: string;
   selectedTenderId?: number;
@@ -22,6 +23,7 @@ interface LiveTenderFeedProps {
 export function LiveTenderFeed({
   feed,
   feedLoading,
+  refreshing = false,
   feedError,
   lastUpdated,
   selectedTenderId,
@@ -109,11 +111,19 @@ export function LiveTenderFeed({
           </button>
           <button
             type="button"
-            onClick={onRefresh}
-            className="rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 px-2 py-1 text-[11px] font-medium text-slate-200 transition"
+            disabled={refreshing}
+            aria-busy={refreshing || undefined}
+            onClick={() => {
+              if (feedScrollRef.current) {
+                feedScrollRef.current.scrollTop = 0;
+              }
+              onRefresh();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 hover:bg-slate-700 disabled:opacity-60 px-2 py-1 text-[11px] font-medium text-slate-200 transition"
             title={t('common.refresh')}
           >
-            {t('common.refresh')}
+            {refreshing ? <ButtonSpinner className="h-3 w-3" /> : null}
+            <span>{refreshing ? t('feed.syncing') : t('common.refresh')}</span>
           </button>
         </div>
       </div>
@@ -126,7 +136,13 @@ export function LiveTenderFeed({
             ? t('feed.streaming')
             : t('feed.polling')}
         </span>
-        <span>{lastUpdated ? `${t('feed.updated')} ${lastUpdated}` : t('feed.syncing')}</span>
+        <span>
+          {refreshing
+            ? t('feed.syncing')
+            : lastUpdated
+              ? `${t('feed.updated')} ${lastUpdated}`
+              : t('feed.syncing')}
+        </span>
       </div>
 
       <div

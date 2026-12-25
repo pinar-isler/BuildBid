@@ -93,6 +93,14 @@ export async function proxy(request: NextRequest) {
     pathname === '/login' ||
     pathname === '/signup' ||
     pathname === '/forgot-password';
+
+  // If redirected here after a 401/expired session, clear any stale auth cookie and allow /login to render without bouncing.
+  if (isAuthPage && request.nextUrl.searchParams.get('expired') === '1') {
+    const res = NextResponse.next();
+    res.cookies.delete('buildbid_token');
+    return res;
+  }
+
   const cookieHeader = request.headers.get('cookie') || '';
 
   if (!cookieHeader) {
