@@ -111,7 +111,7 @@ jobs:
           OTP_DEV_LOG: 'false'
         run: |
           go build -o /tmp/buildbid-server ./cmd/server
-          /tmp/buildbid-server &
+          nohup /tmp/buildbid-server >/tmp/buildbid-backend.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:8080/health && break
             sleep 1
@@ -122,10 +122,11 @@ jobs:
         env:
           NEXT_PUBLIC_API_URL: http://127.0.0.1:8080/api/v1
           BACKEND_INTERNAL_URL: http://127.0.0.1:8080
+          JWT_SECRET: ci-test-jwt-secret-0123456789abcdef
         run: |
           npm ci --legacy-peer-deps
           npm run build
-          npx next start -p 3000 &
+          nohup npx next start -p 3000 >/tmp/buildbid-frontend.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:3000/login && break
             sleep 1
@@ -134,7 +135,7 @@ jobs:
       - name: Run Playwright smoke tests (mandatory gate)
         working-directory: frontend
         run: |
-          npm install --no-save @playwright/test
+          npm install --no-save --legacy-peer-deps @playwright/test
           npx playwright install --with-deps chromium
           npx playwright test --project=chromium
 
